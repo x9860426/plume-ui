@@ -13,3 +13,20 @@ Thumbs.db
 
 __pycache__/
 *.py[cod]
+
+# ---- C++ 构建产物与本地验证目录 ----
+0-Verify/
+_probe_archive/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.exe
+*.obj
+*.a
+*.lib
+*.pdb
+*.ilk
+glfw-build/
+
+# ---- 驱动/工具运行时目录 ----
+NVIDIA Corporation/
