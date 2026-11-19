@@ -15,6 +15,8 @@ __pycache__/
 *.py[cod]
 
 # ---- C++ 构建产物与本地验证目录 ----
+build/
+build-*/
 0-Verify/
 _probe_archive/
 CMakeFiles/

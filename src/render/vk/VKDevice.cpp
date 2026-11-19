@@ -244,7 +244,7 @@ bool VKDevice::createPipeline() {
 
     VkPushConstantRange pc{};
     pc.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    pc.offset = 0; pc.size = 56;
+    pc.offset = 0; pc.size = 112;
 
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -533,9 +533,9 @@ void VKDevice::popScissorRect() {
     }
 }
 
-void VKDevice::drawTriangles(const Vertex* verts, int vcount,
-                             const uint32_t* indices, int icount,
-                             uint32_t textureId, bool textured) {
+void VKDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
+                                const uint32_t* indices, int icount,
+                                uint32_t textureId, bool textured) {
     if (!ready_ || vcount <= 0 || icount <= 0) return;
     // 目标选择：录制模式写帧包（渲染线程回放），直通写成员（present 消费）。
     // 两路径命令生成逻辑完全一致（含合批判断），仅数据落点不同 → 逐位一致。
@@ -563,6 +563,13 @@ void VKDevice::drawTriangles(const Vertex* verts, int vcount,
     c.sdfRadiusBR = sdfRadiusBR_; c.sdfRadiusBL = sdfRadiusBL_;
     c.sdfThickness = sdfThickness_;
     c.aaOn = aaOn_;
+    c.pageOn = pageTransformOn() ? 1 : 0;
+    const float* pr = pageInvRows();
+    for (int k = 0; k < 3; ++k) {
+        c.pr0[k] = pr[k];
+        c.pr1[k] = pr[3 + k];
+        c.pr2[k] = pr[6 + k];
+    }
 
     uint32_t base = (uint32_t)dv.size();
     dv.reserve(dv.size() + vcount);
@@ -1022,14 +1029,19 @@ void VKDevice::presentImpl(const std::vector<Vertex>& verts,
             float resX, resY;
             int   sdfMode;
             int   _pad;
+            float p0[4], p1[4], p2[4];        // 屏幕→页面 逆单应（行向量）
             float rectX, rectY, rectW, rectH;
             float radiusTL, radiusTR, radiusBR, radiusBL;
             float borderThickness;
             float aaOn;
+            int   pageOn;
+            int   _pad2;
         } pd;
         pd.resX = (float)tw_;               // NDC 基准=离屏逻辑尺寸
         pd.resY = (float)th_;
         pd._pad = 0;
+        pd._pad2 = 0;
+        pd.p0[3] = 0.f; pd.p1[3] = 0.f; pd.p2[3] = 0.f;
         for (auto& c : cmds) {
             // 逻辑纹理 id → dset（渲染线程侧映射；0=白纹理；
             // 查不到回退白纹理，连白纹理都没有则丢弃该批——异常态防御）
@@ -1046,9 +1058,13 @@ void VKDevice::presentImpl(const std::vector<Vertex>& verts,
             pd.radiusBR = c.sdfRadiusBR; pd.radiusBL = c.sdfRadiusBL;
             pd.borderThickness = c.sdfThickness;
             pd.aaOn = c.aaOn;
+            pd.pageOn = c.pageOn;
+            pd.p0[0] = c.pr0[0]; pd.p0[1] = c.pr0[1]; pd.p0[2] = c.pr0[2];
+            pd.p1[0] = c.pr1[0]; pd.p1[1] = c.pr1[1]; pd.p1[2] = c.pr1[2];
+            pd.p2[0] = c.pr2[0]; pd.p2[1] = c.pr2[1]; pd.p2[2] = c.pr2[2];
             vkCmdPushConstants(cmd_, pipelineLayout_,
                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                               0, 56, &pd);
+                               0, 112, &pd);
             // 裁剪：按 Cmd 快照设置（VK 帧缓冲原点左上，无需 Y 翻转；
             // 手动 clamp 到离屏目标范围，完全在外 → 0 尺寸丢弃）
             VkRect2D rs{};
@@ -1358,7 +1374,7 @@ void VKDevice::replay(const FramePacket& pkt) { (void)pkt; }
 void VKDevice::requestScreenshot(const char* tag) { (void)tag; }
 uint32_t VKDevice::createTexture(int, int, const uint8_t*) { return 0; }
 void VKDevice::destroyTexture(uint32_t) {}
-void VKDevice::drawTriangles(const Vertex*, int, const uint32_t*, int, uint32_t, bool) {
+void VKDevice::drawTrianglesRaw(const Vertex*, int, const uint32_t*, int, uint32_t, bool) {
     if (!drawWarned_) { UI_LOG_WARN("Vulkan stub drawTriangles"); drawWarned_ = true; }
 }
 

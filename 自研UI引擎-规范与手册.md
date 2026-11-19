@@ -188,14 +188,17 @@ AppFwd 宏自动指向本应用）。`AppWindow::frame` 内部：泵事件 → R
 
 ### 3.5 打开/关闭/单例语义
 
-- `g_winMgr.openWindow("id")` → 单例窗已存在则**置顶复显**（保留位置/状态，
-  重新淡入），不存在则新建淡入。多实例窗（WIN_MULTI_INSTANCE）每次新建。
-- `g_layerStack.pendingOpen(configIndex, layerId=-1)` → 入队，帧末统一创建。
-  **遍历窗口列表/处理器回调中禁止直接 createWindow**。
+- `g_winMgr.openWindow("id", aboveWinId = -1)` → 单例窗已存在则**置顶复显**
+  （保留位置/状态，重新淡入），不存在则新建淡入。多实例窗
+  （WIN_MULTI_INSTANCE）每次新建。`aboveWinId` = 相对层级（见 §3.8）：
+  子窗显示在该实例之上；-1 = 不建立新关系。
+- `g_layerStack.pendingOpen(configIndex, layerId=-1, aboveWinId=-1)` → 入队，
+  帧末统一创建。**遍历窗口列表/处理器回调中禁止直接 createWindow**。
 - `g_layerStack.closeWindow(id)` → 淡出后帧末物理删除（区域/下拉/分割器/沙盘
-  状态由系统同步清理，业务零清理代码）。
+  状态由系统同步清理，业务零清理代码；指向它的相对层级关系一并清除）。
 - 布局记忆：非模态/非警告窗自动存 `layout.json`（rememberLayout=true 时），
   相对坐标 rx/ry/brx/bry 随档，旧档案自动兼容派生。
+  **相对层级不落档案**（运行期 id 关系），重启后由打开处重建。
 
 ### 3.6 帧预算申请（申请制，别自己 sleep）
 
@@ -269,6 +272,54 @@ g_frameGov.request(key, core::FrameRequest{ /*maxFps*/30, /*minFps*/3, /*stepFps
   **禁止在本模块自画滚动条或下拉浮层**。行类型只有五种：
   `RK_SLIDER / RK_TOGGLE / RK_DROPDOWN / RK_CHECKS / RK_HINT`，
   加一项 = 行表加一行（改值目标即可，绘制零改动）。
+
+### 3.8 相对层级（只高于来源窗，2026-11-17）
+
+**用途**：调色板、数字键盘这类「从某个窗里打开的子工具」，必须永远显示在
+打开它的来源窗之上；即使来源窗被图钉置顶，也不能把子工具盖掉。但子工具
+**不做全局最高、不跨 LayerId**——警告级仍永远最上，来源窗上方本来就有别的
+置顶窗时，子工具仍在那扇窗之下。
+
+**排序三层（§2.2 presentationOrder 单源）**：
+
+```
+LayerId 层序（硬边界） → 层内展示带（普通带 → 置顶带） → aboveRefId 点对点约束
+```
+
+约束的插入位置 = **参考窗正上方**（不越过参考窗上方已有窗口）。多条约束
+（A>B>C）迭代到不动点；跨层/自引用/成环在入口拒绝。
+
+**接入（两行）**：
+
+```cpp
+// A. 非遍历回调：直接打开（第二个参数 = 来源窗实例 id）
+g_winMgr.openWindow("color_picker", win.id);
+
+// B. 处理器回调/遍历窗口列表：帧末统一创建
+g_layerStack.pendingOpen(FindWindowConfigIndex("color_picker"), -1, win.id);
+
+// 运行时改绑 / 解除（同层、防成环；-1=解除）
+g_layerStack.setAboveRef(childId, refId);
+g_layerStack.setAboveRef(childId, -1);
+```
+
+**规则**：
+
+- 关系是**运行期 id 数据**：不写 WindowConfig（配置只描述静态归属层）、
+  不写 `layout.json`；来源窗物理回收时 `clearAboveRefsTo` 自动清除。
+- `aboveWinId` 必须是**已存在的实例 id**；同一帧新建来源窗+子窗时，
+  `pendingOpen` 按队列顺序执行，子窗要排在来源窗之后（或分两帧）。
+- 单例窗复显时传 `aboveWinId` 会更新关系；传 `-1` **保持**原关系
+  （避免从按钮墙单独打开一次就把子窗从父窗上拆下来）。
+- 渲染、`hitTest`、`topWindow`、`topOverlayBarrier` 全部读
+  `LayerStack::presentationOrder`；**禁止再写第二套 z 序**。
+- 图钉 `topmost` 只决定「置顶带」，不再能压住带相对层级的子窗；
+  点击被图钉压住的下层窗时，若 `bringToFront` 无法真正置顶，本次点击
+  放行直达内容（否则该窗永远点不动）。
+- 验证入口：`--zabove theme_studio:color_picker --winsize 800x600 --shot ztest`
+  （打开来源窗→模拟误触图钉→按相对层级打开子窗）。
+
+完整操作说明见根目录 `操作文档-悬浮窗相对层级.md`。
 
 ---
 
@@ -438,6 +489,8 @@ wctl::drawInput(dev, r, edit.buf.c_str(), edit.placeholder.c_str(),
   `win.x + win.w - wbtn::rightButtonsWidth(win)`（返回右侧按钮列实际占宽，
   按钮增减自动跟随）。硬减固定像素 = 被关闭键压住（历史 bug）。
 - 标题栏高：`wbtn::titleBarHeight(win)`（配置 titleBarH 驱动，别硬编码 36）。
+- 图钉按钮 = `topmost` **只决定置顶绘制带**，不改变命中/栈顶顺序（三者同源）；
+  它压不住带相对层级的子窗（§3.8），也不再让被压住的下层窗「永远点不动」。
 
 ---
 
@@ -612,6 +665,8 @@ bind({256 /*Esc*/, KMOD_NONE, ..., KSCOPE_ONLY, {"start","game"}, nullptr }); //
 | 逻辑像素/屏幕像素混用 | 单位契约（§1.3）；换算只有 `×scale` 一个因子 |
 | 改 WindowManager/LayerStack/RegionSystem 加业务特判 | 系统缺能力先补系统；业务只加表项+处理器 |
 | `if(config->id=="xxx")` 分支 | 配置表驱动，零特判 |
+| 子工具被图钉窗压住 → 偷偷改成全局置顶/提升 LayerId | 相对层级 `aboveWinId` / `setAboveRef`（只高于来源窗，§3.8） |
+| 渲染、`hitTest`、`topWindow` 各写一套 z 序 | 统一读 `LayerStack::presentationOrder`（视觉序=命中序） |
 
 ---
 

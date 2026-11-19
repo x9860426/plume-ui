@@ -73,6 +73,11 @@ void RegisterAllWindowHandlers() {
     g_handlers.registerHandler("handler_ball_demo", {
         renderBallDemo, clickBallDemo, hoverBallDemo });
 
+    // 3D 倾斜页面（tilt_page；拖拽/方向键倾倒，页面内滑条/按钮/开关真实可用）
+    g_handlers.registerHandler("handler_tilt_page", {
+        tiltpage::renderTiltPage, tiltpage::clickTiltPage, tiltpage::hoverTiltPage,
+        tiltpage::dragTiltPage, tiltpage::releaseTiltPage });
+
     }
 
 } // namespace ui

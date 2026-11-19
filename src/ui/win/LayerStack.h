@@ -16,6 +16,10 @@
 //   - vector 内「物理序 = 栈序」（尾部 = 层内最上层），排序已废除
 //   - bringToFront = 移动指针到层尾，不消耗 zOrder 空间
 //     （仅层内置顶；玩家级窗口无法通过任何调用超越层序）
+//   - 展示序（presentationOrder）= 层内 [普通带 → 置顶带] + 相对层级约束的
+//     唯一派生结果：渲染、命中、topWindow、遮罩屏障全部读同一份，视觉序=命中序
+//   - 相对层级（WindowInstance::aboveRefId）只把子窗抬到来源窗正上方，
+//     不跨 LayerId、不做全局强制最高；参考窗回收时自动清除关系
 //   - 跨帧交互状态一律以实例 id 为凭证现查，禁止缓存指针
 //
 // 窗口生命周期（规范：帧末统一回收 + 待打开队列）：
@@ -48,6 +52,7 @@ struct Layer {
 struct PendingOpen {
     int configIndex = -1;   // 配置表索引
     int layerId = -1;       // 目标层（-1 = 配置表默认层）
+    int aboveWinId = -1;    // 相对层级：新窗必须显示在该实例之上（-1 = 无关系）
 };
 
 // ====== 层级栈 ======
@@ -67,12 +72,14 @@ public:
 
     // ---- 窗口生命周期 ----
     // 创建窗口实例：尺寸/层级/单例性全部读配置表（零硬编码）。
-    // layerId 传 -1 用配置表默认层。
-    // 单例窗口（无 WIN_MULTI_INSTANCE）已存在时：置顶 + 复显，返回已有 id。
+    // layerId 传 -1 用配置表默认层；aboveWinId >= 0 表示新窗必须显示在该
+    // 实例之上（相对层级，同层内生效；不存在/跨层/成环则忽略）。
+    // 单例窗口（无 WIN_MULTI_INSTANCE）已存在时：置顶 + 复显，返回已有 id；
+    // 传入 aboveWinId 时同时更新已有实例的相对层级关系。
     // 返回 -1 = 配置名不存在。
     // 注意：遍历窗口列表的回调中禁止直接调用，请改用 pendingOpen()
-    int  createWindow(const char* configId, int layerId = -1);
-    int  createWindowByIndex(int configIndex, int layerId = -1);
+    int  createWindow(const char* configId, int layerId = -1, int aboveWinId = -1);
+    int  createWindowByIndex(int configIndex, int layerId = -1, int aboveWinId = -1);
     // 玩家级窗口创建（Lua 插件入口）：强制 LAYER_PLAYER + 绑定场景 context
     int  createPlayerWindow(const char* configId, int sceneContext);
     // 场景切换：旧场景玩家窗整组隐藏（visible=false，实例/位置/状态保留），
@@ -83,6 +90,12 @@ public:
     void closeWindow(int windowId);
     // 置顶：层内移到栈尾（移动 unique_ptr，实例堆地址不变）
     void bringToFront(int windowId);
+    // 相对层级（运行期 id 关系，只约束同层内展示序）：
+    //   让 windowId 始终显示在 refWinId 之上（抬到参考窗正上方，不越过
+    //   参考窗上方已有的窗口）；refWinId < 0 = 解除关系。
+    //   跨层、自引用、成环、任一方不存在 → 返回 false 且不改动。
+    //   关系不写布局档案；参考窗物理回收时自动清除。
+    bool setAboveRef(int windowId, int refWinId);
     // 按上下文批量销毁（切场景整组淡出，原子分组）
     void destroyContext(int contextId);
     // 关闭全部窗口
@@ -99,7 +112,8 @@ public:
                  float oldW, float oldH, float newW, float newH);
 
     // ---- 待打开队列（规范 §9.5：帧末 openPending 统一创建） ----
-    void pendingOpen(int configIndex, int layerId = -1);
+    // aboveWinId：相对层级（新窗显示在参考窗之上，-1=无关系）
+    void pendingOpen(int configIndex, int layerId = -1, int aboveWinId = -1);
     void openPending();
 
     // ---- 查询 ----
@@ -126,12 +140,13 @@ public:
     // ---- 交互命中 ----
     // 悬浮球命中（最高优先，规范 §9.1）：仅 ball.active 窗口的球矩形参与
     WindowInstance* hitTestBall(const Vec2& m);
-    // 面板命中测试：层从高到低、层内栈顶→栈底，返回唯一最上层命中窗。
+    // 面板命中测试：层从高到低、层内展示序从顶到底，返回唯一最上层命中窗。
+    // 展示序与渲染共用（presentationOrder），保证「看到谁就点到谁」。
     // 跳过：不可见/淡尽/已废弃/点击穿透/悬浮球态（球态时窗口本体不参与命中）
     WindowInstance* hitTest(const Vec2& m);
 
     // ---- 渲染 ----
-    // 分层渲染：层从低到高，每层两趟（先非置顶后置顶）；
+    // 分层渲染：层从低到高、层内按展示序从底到顶（普通带→置顶带→相对层级约束）；
     // 单窗管线：全屏遮罩(若配置) → 系统chrome(阴影/四角圆角底板/标题栏)
     //          → handler内容(注册表分发) → 滚动条 → 标题栏按钮 → 缩放手柄
     void renderAll(RenderDevice* dev);
@@ -148,6 +163,15 @@ private:
     // 单窗口完整渲染管线（chrome 由系统统一绘制，扩展代码只画内容）
     void renderWindow(RenderDevice* dev, WindowInstance& win, float alpha);
     void renderBall(RenderDevice* dev, WindowInstance& win);
+    // 层内展示序（视觉序=命中序的唯一派生点）：
+    //   基础序 = 非置顶带（栈序）→ 置顶带（栈序）；
+    //   再迭代应用 aboveRefId 约束（把子窗插到参考窗正上方，不越过参考窗
+    //   上方已有窗口）。返回指针序列，调用方不得跨帧保存。
+    std::vector<WindowInstance*> presentationOrder(int layerId) const;
+    // 实例所属层 id（不存在返回 -1）；相对层级做同层校验用
+    int layerIdOfWindow(int windowId) const;
+    // 参考窗物理回收时清除指向它的相对层级关系（避免悬空 id）
+    void clearAboveRefsTo(int windowId);
 
     std::vector<Layer> layers_;
     std::vector<PendingOpen> pending_;  // 待打开队列

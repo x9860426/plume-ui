@@ -55,7 +55,8 @@ public:
     void syncFrameBudget();
 
     // ---- 便捷打开（配置驱动；遍历回调中请用 g_layerStack.pendingOpen） ----
-    int  openWindow(const char* configId);
+    // aboveWinId：相对层级（新窗显示在该实例之上；-1=无关系，见 setAboveRef）
+    int  openWindow(const char* configId, int aboveWinId = -1);
 
     // ---- 打开警告窗并注入内容（业务文本由打开方提供） ----
     int  openWarning(const char* title, const char* msg);

@@ -113,6 +113,12 @@ struct WindowInstance {
 
     // 运行时可切换属性
     bool topmost = false;                // 置顶（绘制时最后画）
+    // 相对层级（运行期 id 关系，不写配置表/布局档案）：
+    //   本窗必须显示在 aboveRefId 指向的窗口之上（只约束同层内顺序）；
+    //   -1 = 无关系。参考窗被物理回收时由 LayerStack 自动清除。
+    //   用途：调色板/数字键盘这类「从某个窗里打开的子工具」永远压住来源窗，
+    //   即使来源窗被图钉置顶也不会把子窗盖掉；仍低于更高 LayerId 的窗口。
+    int aboveRefId = -1;
     bool fixedSize = false;              // 固定大小（隐藏缩放手柄）
     bool collapsed = false;              // 折叠（只留标题栏）
     bool aaDisabled = false;             // 本窗禁用抗锯齿（实例级覆盖全局，服务玩家接入/三方引擎投屏保留原始画质）

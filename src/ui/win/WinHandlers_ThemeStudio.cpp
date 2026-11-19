@@ -636,17 +636,19 @@ static Rect detailBtnRect(const Layout& L, const RegionState* r, int idx) {
                 Vec2(L.detailBtnW, L.detailBtnH));
 }
 
-// 打开颜色选择器（绑定 55 色项 + 停靠本窗口右侧）
+// 打开颜色选择器（绑定 55 色项 + 停靠本窗口右侧 + 相对层级压住本窗）
+// 相对层级：即使本窗被图钉置顶，调色板也永远显示在它上面（只高于来源窗，
+// 不越过本窗上方已有的其他窗口，更不跨 LayerId）——见 WindowInstance::aboveRefId
 static void openPickerForThemeItem(WindowInstance& win, int itemIdx) {
     BindColorPickerThemeItem(g_currentTheme, itemIdx);
-    g_layerStack.pendingOpen(FindWindowConfigIndex("color_picker"));
+    g_layerStack.pendingOpen(FindWindowConfigIndex("color_picker"), -1, win.id);
     SetColorPickerSpawnNear(win.id);
 }
 
-// 打开颜色选择器（绑定背景槽位 + 停靠本窗口右侧）
+// 打开颜色选择器（绑定背景槽位 + 停靠本窗口右侧 + 相对层级压住本窗）
 static void openPickerForBgSlot(WindowInstance& win, int slot) {
     BindColorPickerBgSlot(slot);
-    g_layerStack.pendingOpen(FindWindowConfigIndex("color_picker"));
+    g_layerStack.pendingOpen(FindWindowConfigIndex("color_picker"), -1, win.id);
     SetColorPickerSpawnNear(win.id);
 }
 

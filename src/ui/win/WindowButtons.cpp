@@ -117,6 +117,26 @@ static Color idleBg(const ThemeColors& c, float alpha) {
     return Color(c.tabText.r, c.tabText.g, c.tabText.b, 120.0f / 255.0f * alpha);
 }
 
+// ============================================================
+// 关闭键统一绘制（单源）
+// 系统标题栏按钮与「倾斜页面」都调用这一个函数：非 hover = tabText@120 圆角底，
+// hover = 参考红 0xFF6B6B 底；里面是矢量 X（内缩 30%、线宽 10%，天然软边）。
+// 调用方只负责给矩形与 hover 态（页面坐标系下同样成立，倾斜时随页面一起变形）。
+// ============================================================
+void drawCloseButton(RenderDevice* dev, const Rect& r, bool hover, float alpha) {
+    ThemeColors& c = currentColors();
+    Color bg = hover
+        ? Color(0xFF / 255.0f, 0x6B / 255.0f, 0x6B / 255.0f, alpha)
+        : idleBg(c, alpha);
+    drawBtnBg(dev, r, bg);
+    float inset = r.size.x * 0.30f;
+    float cx = r.pos.x + r.size.x * 0.5f, cy = r.pos.y + r.size.y * 0.5f;
+    float lw = r.size.x * 0.10f;
+    Color white(1, 1, 1, alpha);
+    drawLine(dev, cx - inset, cy - inset, cx + inset, cy + inset, lw, white);
+    drawLine(dev, cx - inset, cy + inset, cx + inset, cy - inset, lw, white);
+}
+
 void drawTitleBarButtons(RenderDevice* dev, WindowInstance& win, float alpha) {
     ThemeColors& c = currentColors();
     Color white(1, 1, 1, alpha);
@@ -178,20 +198,9 @@ void drawTitleBarButtons(RenderDevice* dev, WindowInstance& win, float alpha) {
                          ccx + 4.5f * s, ccy - 2.5f * s,
                          ccx, ccy + 2.5f * s, white);   // ▼ 展开中，点击收起
     }
-    // 关闭按钮（最右）：hover=红0xFF6B6B 底 + 白色大写 X
-    // （"✕"字形部分字体缺失渲染为乱码方块，改矢量画线，天然抗锯齿）
-    if (win.hasClose()) {
-        Rect r = closeBtnRect(win);
-        Color bg = win.hoverClose
-            ? Color(0xFF / 255.0f, 0x6B / 255.0f, 0x6B / 255.0f, alpha)  // 参考红 0xFF6B6B
-            : idleBg(c, alpha);
-        drawBtnBg(dev, r, bg);
-        float inset = r.size.x * 0.30f;
-        float cx = r.pos.x + r.size.x * 0.5f, cy = r.pos.y + r.size.y * 0.5f;
-        float lw = r.size.x * 0.10f;
-        drawLine(dev, cx - inset, cy - inset, cx + inset, cy + inset, lw, white);
-        drawLine(dev, cx - inset, cy + inset, cx + inset, cy - inset, lw, white);
-    }
+    // 关闭按钮（最右）：统一绘制函数（与倾斜页面共用同一份样式/几何）
+    if (win.hasClose())
+        drawCloseButton(dev, closeBtnRect(win), win.hoverClose, alpha);
 }
 
 void drawResizeGrip(RenderDevice* dev, WindowInstance& win, float alpha) {

@@ -141,7 +141,7 @@ static void placeWindow(WindowInstance& win, const WindowConfig* cfg,
 // ============================================================
 // 窗口生命周期
 // ============================================================
-int LayerStack::createWindowByIndex(int configIndex, int layerId) {
+int LayerStack::createWindowByIndex(int configIndex, int layerId, int aboveWinId) {
     const WindowConfig* cfg = FindWindowConfigByIndex(configIndex);
     if (!cfg) return -1;
 
@@ -172,6 +172,9 @@ int LayerStack::createWindowByIndex(int configIndex, int layerId) {
             exist->animTarget = 1.0f;
             exist->tabSel = 0;
             exist->ball.active = false;   // 球态窗口复活为面板
+            // 相对层级：调用方显式给了来源窗才改写关系；-1 保持原关系
+            // （同一子工具被再次打开，不应因一次无来源调用就脱离原来的父窗）
+            if (aboveWinId >= 0) setAboveRef(exist->id, aboveWinId);
             placeWindow(*exist, cfg, existCount, false);  // 复显保留 rel，仅重排像素
             bringToFront(exist->id);
             return exist->id;
@@ -201,11 +204,14 @@ int LayerStack::createWindowByIndex(int configIndex, int layerId) {
 
     int id = win->id;
     L.windows.push_back(std::move(win));  // 入栈 = 层内栈顶
+
+    // 相对层级：新窗必须显示在来源窗之上（同层/防成环由 setAboveRef 兜底）
+    if (aboveWinId >= 0) setAboveRef(id, aboveWinId);
     return id;
 }
 
-int LayerStack::createWindow(const char* configId, int layerId) {
-    return createWindowByIndex(FindWindowConfigIndex(configId), layerId);
+int LayerStack::createWindow(const char* configId, int layerId, int aboveWinId) {
+    return createWindowByIndex(FindWindowConfigIndex(configId), layerId, aboveWinId);
 }
 
 void LayerStack::rescale(float oldScale, float newScale,
@@ -309,6 +315,98 @@ void LayerStack::bringToFront(int windowId) {
     }
 }
 
+// ============================================================
+// 相对层级（只高于来源窗，运行期 id 关系）
+//
+// 与「图钉置顶」的区别：
+//   图钉 = 带级（置顶层整体画在普通层之上，带内仍按栈序）
+//   相对层级 = 点对点约束（子窗只抬到来源窗正上方，不越过来源窗上方
+//   已有的窗口，也不跨 LayerId）——调色板永远压住打开它的主题工作室，
+//   但主题工作室上面若还有别的置顶窗，调色板仍在那扇窗之下。
+//
+// 关系只活在运行期：不写 WindowConfig（静态归属层）、不写 layout.json
+//（重启后窗口由用户重新打开时再建立）；参考窗物理回收时自动清除。
+// ============================================================
+int LayerStack::layerIdOfWindow(int windowId) const {
+    for (size_t li = 0; li < layers_.size(); ++li) {
+        for (auto& w : layers_[li].windows)
+            if (w->id == windowId) return (int)li;
+    }
+    return -1;
+}
+
+bool LayerStack::setAboveRef(int windowId, int refWinId) {
+    WindowInstance* w = findWindow(windowId);
+    if (!w) return false;
+    if (refWinId < 0) {          // -1 = 解除关系（无状态删除的入口）
+        w->aboveRefId = -1;
+        return true;
+    }
+    WindowInstance* ref = findWindow(refWinId);
+    if (!ref || ref == w) return false;               // 不存在 / 自引用
+    if (layerIdOfWindow(windowId) != layerIdOfWindow(refWinId))
+        return false;                                  // 跨层：层序优先，拒绝反向约束
+    // 成环校验：沿参考窗的 aboveRefId 链走，若回到本窗则拒绝
+    // （链长最多 = 窗口总数；断链/悬空 id 视为终点）
+    int cur = ref->id;
+    for (size_t guard = 0; guard <= allWindows().size(); ++guard) {
+        if (cur == windowId) return false;
+        WindowInstance* c = findWindow(cur);
+        if (!c) break;
+        cur = c->aboveRefId;
+    }
+    w->aboveRefId = refWinId;
+    return true;
+}
+
+void LayerStack::clearAboveRefsTo(int windowId) {
+    for (auto& L : layers_)
+        for (auto& w : L.windows)
+            if (w->aboveRefId == windowId) w->aboveRefId = -1;
+}
+
+// 层内展示序（视觉序=命中序唯一派生点）
+// 基础序：非置顶带（栈序）→ 置顶带（栈序）。
+// 约束：把每条 aboveRefId 的子窗插到参考窗正上方；一轮只处理一个位移，
+// 迭代到不动点（允许多级链 A>B>C，最多 n 轮）。窗口数很小（个数量级），
+// 每帧多算几次可忽略；收益是渲染/命中/栈顶不再各算一套。
+std::vector<WindowInstance*> LayerStack::presentationOrder(int layerId) const {
+    std::vector<WindowInstance*> order;
+    if (layerId < 0 || layerId >= (int)layers_.size()) return order;
+    const auto& wins = layers_[layerId].windows;
+    order.reserve(wins.size());
+
+    // 第一段：非置顶（带内保持栈序，尾部在上）
+    for (auto& w : wins)
+        if (!w->isPinned()) order.push_back(w.get());
+    // 第二段：置顶（图钉/配置 WIN_PINNED，永远压在普通带之上）
+    for (auto& w : wins)
+        if (w->isPinned()) order.push_back(w.get());
+
+    const int n = (int)order.size();
+    for (int pass = 0; pass < n; ++pass) {
+        bool moved = false;
+        for (int i = 0; i < (int)order.size(); ++i) {
+            int refId = order[i]->aboveRefId;
+            if (refId < 0) continue;
+            int r = -1;
+            for (int k = 0; k < (int)order.size(); ++k)
+                if (order[k]->id == refId) { r = k; break; }
+            // 参考窗不在本层（跨层关系已拒绝，此处兜底）/ 已被回收 → 忽略
+            if (r < 0 || order[r]->disposed) continue;
+            if (i > r) continue;                 // 已在参考窗上方，无需移动
+            WindowInstance* w = order[i];
+            order.erase(order.begin() + i);
+            // 移除后参考窗下标左移 1；插到 r = 参考窗原下标处 = 其正上方
+            order.insert(order.begin() + r, w);
+            moved = true;
+            break;                               // 下标已变，重新扫描本轮
+        }
+        if (!moved) break;                       // 不动点
+    }
+    return order;
+}
+
 void LayerStack::destroyContext(int contextId) {
     for (auto& L : layers_)
         for (auto& w : L.windows)
@@ -338,16 +436,16 @@ void LayerStack::setLayerVisible(int layerId, bool visible) {
 // ============================================================
 // 待打开队列（规范 §9.5：帧末统一创建，杜绝遍历中途失效）
 // ============================================================
-void LayerStack::pendingOpen(int configIndex, int layerId) {
+void LayerStack::pendingOpen(int configIndex, int layerId, int aboveWinId) {
     if (configIndex < 0) return;
-    pending_.push_back({configIndex, layerId});
+    pending_.push_back({configIndex, layerId, aboveWinId});
 }
 
 void LayerStack::openPending() {
     if (pending_.empty()) return;
     std::vector<PendingOpen> queue;
     queue.swap(pending_);
-    for (auto& p : queue) createWindowByIndex(p.configIndex, p.layerId);
+    for (auto& p : queue) createWindowByIndex(p.configIndex, p.layerId, p.aboveWinId);
 }
 
 // ============================================================
@@ -369,11 +467,14 @@ WindowInstance* LayerStack::findWindowByConfig(const char* configId) {
 }
 
 WindowInstance* LayerStack::topWindow() {
-    // 层序从高到低（g_layerOrder 逆序）、层内栈顶(尾)→栈底(头)，第一个可交互窗口即全局栈顶
+    // 层序从高到低、层内展示序从顶到底（presentationOrder 反向）：
+    // 与渲染同源，避免「画在最上面的是 A，栈顶却判成 B」的分裂
     for (int oi = (int)g_layerOrder.size() - 1; oi >= 0; oi--) {
-        auto& wins = layers_[g_layerOrder[oi]].windows;
-        for (int wi = (int)wins.size() - 1; wi >= 0; wi--) {
-            WindowInstance* w = wins[wi].get();
+        const int li = g_layerOrder[oi];
+        if (!layers_[li].visible) continue;     // 整层隐藏 = 不参与栈顶判定
+        auto order = presentationOrder(li);
+        for (int wi = (int)order.size() - 1; wi >= 0; wi--) {
+            WindowInstance* w = order[wi];
             if (w->disposed || !w->visible || w->alpha < 0.001f) continue;
             if (w->clickThrough()) continue;
             return w;
@@ -384,11 +485,13 @@ WindowInstance* LayerStack::topWindow() {
 
 WindowInstance* LayerStack::topOverlayBarrier() {
     // 遮罩屏障语义（规范 §2.7）：只看 overlayAlpha > 0，与 WIN_MODAL 标志无关；
-    // 隐藏窗口（场景切走的玩家窗）不构成屏障
+    // 隐藏窗口（场景切走的玩家窗）不构成屏障。展示序与渲染同源。
     for (int oi = (int)g_layerOrder.size() - 1; oi >= 0; oi--) {
-        auto& wins = layers_[g_layerOrder[oi]].windows;
-        for (int wi = (int)wins.size() - 1; wi >= 0; wi--) {
-            WindowInstance* w = wins[wi].get();
+        const int li = g_layerOrder[oi];
+        if (!layers_[li].visible) continue;     // 整层隐藏 = 不构成屏障
+        auto order = presentationOrder(li);
+        for (int wi = (int)order.size() - 1; wi >= 0; wi--) {
+            WindowInstance* w = order[wi];
             if (w->disposed || !w->visible || w->alpha < 0.001f) continue;
             if (w->hasOverlay()) return w;
         }
@@ -408,17 +511,21 @@ std::vector<WindowInstance*> LayerStack::allWindows() {
 // 交互命中
 // ============================================================
 WindowInstance* LayerStack::hitTestBall(const Vec2& m) {
-    // 悬浮球最高优先：任何窗口的球命中都先于面板命中
-    for (auto& L : layers_) {
-        if (!L.visible) continue;
-        for (auto& w : L.windows) {
+    // 悬浮球最高优先：任何窗口的球命中都先于面板命中。
+    // 球与球之间跟随层序 + 展示序（与 renderBalls 同源，后画者先命中）
+    for (int oi = (int)g_layerOrder.size() - 1; oi >= 0; oi--) {
+        const int li = g_layerOrder[oi];
+        if (!layers_[li].visible) continue;
+        auto order = presentationOrder(li);
+        for (int wi = (int)order.size() - 1; wi >= 0; wi--) {
+            WindowInstance* w = order[wi];
             if (w->disposed || !w->visible || !w->ball.active || w->alpha < 0.001f) continue;
             float dx = m.x - w->ball.x, dy = m.y - w->ball.y;
-            if (dx * dx + dy * dy <= w->ball.r * w->ball.r) return w.get();
+            if (dx * dx + dy * dy <= w->ball.r * w->ball.r) return w;
             // 方形/特别绘制风格：外接圆未中时再按 2r×2r 方形判定（圆角区域已含在方形内）
             if (g_uiCtx.ballStyle >= 1) {
                 if (std::abs(dx) <= w->ball.r && std::abs(dy) <= w->ball.r)
-                    return w.get();
+                    return w;
             }
         }
     }
@@ -426,13 +533,14 @@ WindowInstance* LayerStack::hitTestBall(const Vec2& m) {
 }
 
 WindowInstance* LayerStack::hitTest(const Vec2& m) {
-    // 层序从高到低（g_layerOrder 逆序）、层内栈顶→栈底：首个命中面板的可交互窗唯一消费点击
+    // 层序从高到低、层内展示序从顶→底：首个命中面板的可交互窗唯一消费点击。
+    // 展示序与 renderAll 共用同一份派生结果——「看到谁就点到谁」。
     for (int oi = (int)g_layerOrder.size() - 1; oi >= 0; oi--) {
         const int li = g_layerOrder[oi];
         if (!layers_[li].visible) continue;
-        auto& wins = layers_[li].windows;
-        for (int wi = (int)wins.size() - 1; wi >= 0; wi--) {
-            WindowInstance* w = wins[wi].get();
+        auto order = presentationOrder(li);
+        for (int wi = (int)order.size() - 1; wi >= 0; wi--) {
+            WindowInstance* w = order[wi];
             if (w->disposed || !w->visible || w->alpha < 0.001f) continue;
             if (w->clickThrough()) continue;
             if (w->ball.active) continue;  // 球态窗口：本体不参与命中，球单独命中
@@ -447,21 +555,19 @@ WindowInstance* LayerStack::hitTest(const Vec2& m) {
 // ============================================================
 
 void LayerStack::renderAll(RenderDevice* dev) {
-    // 层序正序绘制（g_layerOrder 从底到顶；默认序 = 原数组序，行为不变）
+    // 层序正序绘制（g_layerOrder 从底到顶）；层内按展示序从底到顶：
+    // 普通带 → 置顶带 → 相对层级约束，全部由 presentationOrder 一次派生。
+    // 绘制与命中读同一份序，不再出现「置顶窗画在上面、点击却先中下面」。
     for (int li : g_layerOrder) {
         auto& L = layers_[li];
         if (!L.visible) continue;
-        // 第一趟：非置顶窗口；第二趟：置顶窗口（置顶 = 最后绘制）
-        for (int pass = 0; pass < 2; pass++) {
-            for (auto& w : L.windows) {
-                if (!w->visible || w->disposed || w->alpha < 0.001f) continue;
-                if (w->ball.active) continue;  // 球态：不画面板，球由 renderBalls 画
-                if ((pass == 0) == w->isPinned()) continue;
-                // 窗口级 AA：全局悬浮窗开关 && 实例未单独禁用
-                // （玩家接入/三方引擎投屏可按窗口保留原始画质硬边渲染）
-                dev->setAAEnabled(g_uiCtx.sdfAA && g_uiCtx.floatWinAA && !w->aaDisabled);
-                renderWindow(dev, *w, w->alpha * L.alpha);
-            }
+        for (WindowInstance* w : presentationOrder(li)) {
+            if (!w->visible || w->disposed || w->alpha < 0.001f) continue;
+            if (w->ball.active) continue;  // 球态：不画面板，球由 renderBalls 画
+            // 窗口级 AA：全局悬浮窗开关 && 实例未单独禁用
+            // （玩家接入/三方引擎投屏可按窗口保留原始画质硬边渲染）
+            dev->setAAEnabled(g_uiCtx.sdfAA && g_uiCtx.floatWinAA && !w->aaDisabled);
+            renderWindow(dev, *w, w->alpha * L.alpha);
         }
     }
     dev->setAAEnabled(g_uiCtx.sdfAA);   // 恢复全局（不泄漏到后续绘制）
@@ -638,9 +744,10 @@ void LayerStack::renderBalls(RenderDevice* dev) {
     // 悬浮球位于一切之上（规范 §7.2）：renderAll 之后调用
     // 悬浮球属于悬浮窗系统：跟随全局悬浮窗 AA 开关（球无实例覆盖语义，统一处理）
     dev->setAAEnabled(g_uiCtx.sdfAA && g_uiCtx.floatWinAA);
-    for (auto& L : layers_) {
-        if (!L.visible) continue;
-        for (auto& w : L.windows) {
+    // 球之间的叠放跟随各自窗口的展示序（同层内后画者在上面）
+    for (int li : g_layerOrder) {
+        if (!layers_[li].visible) continue;
+        for (WindowInstance* w : presentationOrder(li)) {
             if (w->disposed || !w->visible || !w->ball.active || w->alpha < 0.001f) continue;
             renderBall(dev, *w);
         }
@@ -703,6 +810,8 @@ void LayerStack::flushDisposed() {
                 g_dropdowns.removeWindow(w->id); // 同步清理下拉系统展开/滚动状态
                 g_splitters.removeWindow(w->id); // 同步清理分割器系统拖拽状态
                 g_sandboxes.removeWindow(w->id); // 同步清理沙盘系统 zoom/pan 状态
+                // 相对层级无状态回收：参考窗物理消失后，指向它的关系一并清除
+                clearAboveRefsTo(w->id);
                 L.windows.erase(L.windows.begin() + i);
             } else {
                 i++;

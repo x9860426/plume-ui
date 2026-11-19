@@ -89,6 +89,7 @@ static const WallEntry WALL[] = {
     { WG_TPL,  u8"停靠-LR",    "dock_lr" },
     { WG_TPL,  u8"停靠-TB",    "dock_tb" },
     { WG_TPL,  u8"调试",       "debug" },
+    { WG_TPL,  u8"3D 倾斜页面", "tilt_page" },
 };
 static const int WALL_COUNT = (int)(sizeof(WALL) / sizeof(WALL[0]));
 static const char* WALL_TITLE_REAL = u8"真实功能（名字-id）";

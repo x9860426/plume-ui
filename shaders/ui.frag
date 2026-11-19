@@ -4,6 +4,10 @@ layout(push_constant) uniform PC {
     vec2 uResolution;
     int  uSDFMode;
     int  _pad;
+    // 页面坐标系 SDF（倾斜页面）：屏幕像素 → 页面坐标 逆单应（行向量）
+    vec4 uPageInv0;
+    vec4 uPageInv1;
+    vec4 uPageInv2;
     vec2 uRectPos;
     vec2 uRectSize;
     float uRadiusTL;
@@ -12,6 +16,8 @@ layout(push_constant) uniform PC {
     float uRadiusBL;
     float uBorderThickness;
     float aaOn;
+    int  uPageOn;
+    int  _pad2;
 } pc;
 
 layout(location = 0) in vec2 vUV;
@@ -34,6 +40,14 @@ void main() {
         frag = vColor * texture(uTex, vUV);
     } else {
         vec2 pixelPos = gl_FragCoord.xy;
+        if (pc.uPageOn == 1) {
+            // 倾斜页面：屏幕像素逆变换回页面坐标，SDF 按页面几何求值
+            vec3 sp = vec3(pixelPos, 1.0);
+            vec3 pg = vec3(dot(pc.uPageInv0.xyz, sp),
+                           dot(pc.uPageInv1.xyz, sp),
+                           dot(pc.uPageInv2.xyz, sp));
+            if (abs(pg.z) > 1e-6) pixelPos = pg.xy / pg.z;
+        }
         vec2 center = pc.uRectPos + pc.uRectSize * 0.5;
         vec2 p = pixelPos - center;
         vec2 halfSize = pc.uRectSize * 0.5;

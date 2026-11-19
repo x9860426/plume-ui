@@ -70,6 +70,8 @@ int main(int argc, char** argv) {
     bool   hideBarCli = false;       // 预置「全屏（F11）隐藏顶部 UI」开关（--hidebar，验证入口）
     bool   orbOpenCli = false;       // 启动即展开环形菜单悬浮球（--orbopen：验证入口，
                                      // 与点击展开同一 setOpen 状态机——截图免人工点击）
+    std::string zAboveRef, zAboveChild;  // --zabove <refId>:<childId>（验证入口：
+                                         // 打开来源窗并置顶，再按相对层级打开子窗）
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--vk" || a == "--vulkan") backend = Backend::Vulkan;
@@ -88,6 +90,17 @@ int main(int argc, char** argv) {
         if (a == "--hidebar") hideBarCli = true;
         if (a == "--orbopen") orbOpenCli = true;
         if (a == "--open" && i + 1 < argc) openWin = argv[++i];
+        // --zabove <refId>:<childId>：来源窗置顶后按相对层级打开子窗
+        // （验证「调色板永远压住图钉置顶的主题工作室」；与真实点击同一
+        //   createWindow/setAboveRef 链路，不另写测试专用逻辑）
+        if (a == "--zabove" && i + 1 < argc) {
+            std::string s = argv[++i];
+            size_t p = s.find(':');
+            if (p != std::string::npos) {
+                zAboveRef = s.substr(0, p);
+                zAboveChild = s.substr(p + 1);
+            }
+        }
         if (a == "--shot" && i + 1 < argc) shotTag = argv[++i];
         if (a == "--shotdelay" && i + 1 < argc) {
             double d = atof(argv[++i]);
@@ -201,6 +214,26 @@ int main(int argc, char** argv) {
             AppManager::first()->winMgr.openWindow(openWin.c_str());
         }
         openWin.clear();
+
+        // --zabove <refId>:<childId>：首轮验证入口——先打开来源窗并「模拟误触
+        // 图钉」置顶，再按相对层级打开子窗。若机制正确：子窗仍画在来源窗之上、
+        // 点击也先命中子窗；未正确时子窗会被置顶的来源窗盖住（历史 bug）。
+        // 快照轮次不重复（快照已带窗口与关系 id）。
+        if (!zAboveRef.empty() && !zAboveChild.empty() && !fromSnapshots &&
+            AppManager::first()) {
+            AppWindow* app = AppManager::first();
+            AppManager::setCurrent(app);
+            int refId = app->winMgr.openWindow(zAboveRef.c_str());
+            if (WindowInstance* ref = app->layerStack.findWindow(refId)) {
+                ref->topmost = true;   // 模拟用户在图钉按钮上误触：只改绘制带
+                UI_LOG_INFO("zabove: ref '%s' (#%d) pinned, child '%s' above it",
+                            zAboveRef.c_str(), refId, zAboveChild.c_str());
+            }
+            int childIdx = FindWindowConfigIndex(zAboveChild.c_str());
+            if (childIdx >= 0) app->layerStack.pendingOpen(childIdx, -1, refId);
+        }
+        zAboveRef.clear();
+        zAboveChild.clear();
 
         // --winsize WxH：首轮强制窗口逻辑尺寸（模拟用户拖拽 resize：
         // framebufferSize 回调驱动设备 resize/渲染缩放/字体重烘焙全链

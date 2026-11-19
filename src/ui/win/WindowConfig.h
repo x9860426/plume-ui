@@ -262,6 +262,15 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f },
 
+    // 3D 倾斜页面（内容 = 侧边设置完整绘制 + 测试按钮 + 方向键；无标题栏、
+    // 无页面卡片——倾斜面就是整个窗口内容，控件照常交互）
+    { "tilt_page", "3D 倾斜页面",
+      WIN_DRAGGABLE | WIN_TRANSPARENT | WIN_FLOATING | WIN_NO_TITLE_BAR |
+      WIN_SIDE_TABS,
+      520, 460, 420, 400, CLOSE_BUTTON_ONLY, 0, "handler_tilt_page", 0,
+      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
+      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
+
     };
 
 inline const int WINDOW_CONFIG_COUNT = (int)(sizeof(WINDOW_CONFIGS) / sizeof(WINDOW_CONFIGS[0]));

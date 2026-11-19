@@ -10,7 +10,7 @@ Plume UI 是一个轻盈、优雅的 C++17 UI 引擎。名称取自 Plume（羽�
 
 - **双渲染后端（OpenGL 3.3 / Vulkan）**：`RenderDevice` 唯一渲染抽象，UI 层只产生 Vertex/索引/纹理命令；运行时 **F2 热切换**，全部应用窗口快照迁移、悬浮窗布局不丢。
 - **多应用架构**：一个 `AppWindow` = 一个完整独立的 UI 应用（独立悬浮窗栈 / 输入路由 / 区域滚动 / GL 上下文 / 视觉参数）；支持**主子级应用窗口**（父关子关、级联摆放、可禁悬浮窗）；F4 新建、X/Esc 关闭，全部关闭即退出。
-- **悬浮窗体系**：`WindowManager` + `LayerStack` + `RegionSystem` 系统派发——窗口底板/标题栏/关闭键/悬浮球统一绘制；滚轮容器自动滚动、裁剪、胶囊滚动条；窗口支持收起为悬浮球、淡入淡出、停靠。
+- **悬浮窗体系**：`WindowManager` + `LayerStack` + `RegionSystem` 系统派发——窗口底板/标题栏/关闭键/悬浮球统一绘制；滚轮容器自动滚动、裁剪、胶囊滚动条；窗口支持收起为悬浮球、淡入淡出、停靠；**相对层级**让调色板/键盘这类子工具永远压在打开它的来源窗上（图钉置顶也盖不住，但不跨层、不做全局最高），渲染/命中/栈顶共用一份展示序。详见 `操作文档-悬浮窗相对层级.md`。
 - **系统派发控件系统**：`DropdownSystem`（下拉）、`TextInputSystem`（输入框/数字键盘/身份证输入器）、`SplitterSystem`（分割条拖拽）、`SandboxSystem`（无限画布 pan+zoom+网格+LOD）、`ImageSystem`（图片解码/重采样/设备维度缓存）、`KeyRouter`（键路由）。
 - **UI 控件模板编号体系（`StyleTpl.h` 单源）**：17 个控件族、62 个内置绘制模板。**报编号即点名模板**——`0=系统跟随`、`1=系统默认`、`2..N=内置变体`；编号一律显式常量，新模板可"中间插入"，旧号永不漂移。
 - **主题系统**：35 组主题槽位（`themes/theme_XX.json` 34 套启动热加载）；**主题工作室**可视化编辑颜色与视觉增强参数（SDF 抗锯齿、圆润强度、阴影强度、边框厚度、全局页面缩放、渲染分辨率），主题/参数即时生效、F1 一键重置。
@@ -68,6 +68,10 @@ engine/
 
 依赖：CMake ≥ 3.16、C++17 编译器（MinGW-w64 / MSVC 均可）、Ninja（可选）。第三方依赖（GLFW 源码、stb、nlohmann/json）通过 `DEPS_CACHE` 目录离线接入，glad 已随 `engine/third_party/` 附带；Vulkan 需本机安装 [Vulkan SDK](https://vulkan.lunarg.com/)，未安装时自动降级为 stub，仅 OpenGL 可用。
 
+**字体资源（必须）**：`assets/fonts/SourceHanSansSC-Regular.otf`（约 16 MB，默认字体，不进 Git）。
+缺失时 CMake 配置阶段会告警，运行会全界面无字；可从 `0-Verify/assets/fonts/` 或上一版本复制。
+`assets/fonts/SourceHanSansSC-Bold.otf` 可选，缺失时大标题自动回退 Regular。
+
 ```powershell
 # DEPS_CACHE 需包含 glfw-src / stb-src / nlohmann_json-src 三个源码目录
 cmake -G Ninja -S engine -B build/engine `
@@ -102,6 +106,7 @@ build/engine/uiengine_demo.exe --open theme_studio --shot demo   # 启动即开�
 | `--hidebar` | 预置「全屏（F11）隐藏顶部 UI」开关 |
 | `--winsize WxH` | 启动后强制窗口逻辑尺寸（走完整 resize 适配链） |
 | `--open <configId>` | 启动即打开指定悬浮窗（验证/截图入口） |
+| `--zabove <refId>:<childId>` | 打开来源窗并置顶，再按相对层级打开子窗（调色板层级验证入口；配合 `--winsize 800x600` 看重叠） |
 | `--shot <tag>` | 延时后引擎内自动拍照落盘 `shot-<tag>.png` |
 | `--shotdelay N` | 拍照延时秒（默认 5） |
 | `--switchafter S:m1[:m2…]` | 运行到 S 秒按序切换线程模式（验证 pause/configure/resume 链路） |

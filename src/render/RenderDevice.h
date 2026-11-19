@@ -2,6 +2,7 @@
 #include "RenderTypes.h"
 #include "FramePacket.h"
 #include <cstdint>
+#include <vector>
 
 namespace ui {
 
@@ -89,15 +90,71 @@ public:
     virtual uint32_t createTexture(int w, int h, const uint8_t* rgba) = 0;
     virtual void destroyTexture(uint32_t id) = 0;
 
-    // Immediate draw of a triangle list. Backends may upload a transient
-    // VBO/IBO each call (UI batches are small). `textured=false` uses a
-    // 1x1 white internal texture so the same shader path applies.
-    virtual void drawTriangles(const Vertex* verts, int vcount,
-                               const uint32_t* indices, int icount,
-                               uint32_t textureId, bool textured) = 0;
+    // ---- 顶点投影钩子（UI 内「倾斜页面」的唯一系统入口）----
+    // 非空时：drawTriangles 的顶点副本先经 fn 变换（只改 pos，uv/颜色保留），
+    //   再交给后端。用途：把一段按「平面坐标」绘制的界面整体投影到倾斜平面
+    //   （见 ui/win/WinHandlers_TiltPage.cpp 的 3D 倾斜页面）。
+    // 约束：
+    //   1) SDF 图元按屏幕坐标求距离场（shaders/ui.frag 用 gl_FragCoord），
+    //      投影后 uniform 矩形仍在平面坐标 → 会错位。投影作用域内只允许
+    //      普通三角图元（矩形/填充多边形/文字），禁止调 SDF 图元。
+    //   2) 钩子只在当前线程生效，且变换发生在后端提交/录制之前——帧包内存
+    //      已变换顶点，回放不再计算，多线程录制/回放天然一致。
+    //   3) 作用域用完必须 setVertexProjector(nullptr, nullptr) 复位，否则
+    //      后续所有 UI 都会被投影（状态不得跨越窗口边界）。
+    using VertexProjectFn = void (*)(void* user, Vertex* verts, int count);
+    void setVertexProjector(VertexProjectFn fn, void* user) {
+        project_ = fn;
+        projectUser_ = user;
+    }
+    VertexProjectFn vertexProjector() const { return project_; }
+
+    // 统一入口：无投影时零拷贝直通；有投影时拷到线程私有暂存再变换。
+    // 业务/元素层只调本函数，禁止调 drawTrianglesRaw（后端实现细节）。
+    void drawTriangles(const Vertex* verts, int vcount,
+                       const uint32_t* indices, int icount,
+                       uint32_t textureId, bool textured) {
+        if (!project_) {
+            drawTrianglesRaw(verts, vcount, indices, icount, textureId, textured);
+            return;
+        }
+        if (!verts || vcount <= 0) return;
+        static thread_local std::vector<Vertex> scratch;
+        scratch.assign(verts, verts + vcount);
+        project_(projectUser_, scratch.data(), vcount);
+        drawTrianglesRaw(scratch.data(), vcount, indices, icount, textureId, textured);
+    }
+
+    // 后端实现位（GL/VK 各自提交；投影与暂存已由统一入口处理）
+    virtual void drawTrianglesRaw(const Vertex* verts, int vcount,
+                                  const uint32_t* indices, int icount,
+                                  uint32_t textureId, bool textured) = 0;
 
     virtual void setSDFParams(int mode, float x, float y, float w, float h,
                               float rTL, float rTR, float rBR, float rBL, float thickness) {}
+
+    // ---- 页面坐标变换（倾斜页面的 SDF 通道）----
+    // 语义：on 时，SDF 图元在「页面坐标系」求距离场——片元先把屏幕像素
+    //   经 invRows（行主序 3×3：page = M * vec3(screen,1)，齐次除 z）变回
+    //   页面坐标，再与 setSDFParams 传入的页面矩形比较。
+    // 配套：顶点由 setVertexProjector 投影（页面坐标 → 屏幕坐标）。
+    // 效果：整页普通控件（圆角/描边/滑条/开关/文字）原样绘制在倾斜平面上，
+    //   保持 SDF 软边质量；命中把鼠标逆变换回页面坐标后照常判矩形。
+    // 状态随 Draw 命令逐条快照（录制/回放两线程一致；见 FramePacket::Cmd）。
+    // off 即回到「屏幕坐标 SDF」的原语义，默认关闭，其他窗口零影响。
+    void setPageTransform(bool on, const float invRows[9]) {
+        pageOn_ = on;
+        if (on && invRows)
+            for (int i = 0; i < 9; ++i) pageInv_[i] = invRows[i];
+    }
+    bool pageTransformOn() const { return pageOn_; }
+    const float* pageInvRows() const { return pageInv_; }
+
+private:
+    VertexProjectFn project_ = nullptr;   // 当前顶点投影（空 = 直通）
+    void* projectUser_ = nullptr;         // 投影参数（业务模块私有）
+    bool  pageOn_ = false;                // 页面坐标系 SDF 开关
+    float pageInv_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // 屏幕 → 页面 逆单应（行主序）
 };
 
 } // namespace ui

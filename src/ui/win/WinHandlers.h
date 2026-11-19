@@ -129,4 +129,15 @@ void renderBallDemo(RenderDevice* dev, WindowInstance& win, float alpha);
 bool  clickBallDemo(WindowInstance& win, const Vec2& m);
 void  hoverBallDemo(WindowInstance& win, const Vec2& m);
 
+// ---- 3D 倾斜页面（handler_tilt_page）----
+// 页面内容按平面坐标绘制，提交时整体投影到倾斜平面（RenderDevice 投影钩子）；
+// 命中用投影四角的单应逆变换回到页面坐标，绘制/命中同一份几何。
+namespace tiltpage {
+void renderTiltPage(RenderDevice* dev, WindowInstance& win, float alpha);
+bool  clickTiltPage(WindowInstance& win, const Vec2& m);
+void  hoverTiltPage(WindowInstance& win, const Vec2& m);
+void  dragTiltPage(WindowInstance& win, const Vec2& m);
+void  releaseTiltPage(WindowInstance& win, const Vec2& m);
+} // namespace tiltpage
+
 } // namespace ui

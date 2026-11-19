@@ -42,9 +42,9 @@ public:
     uint32_t createTexture(int w, int h, const uint8_t* rgba) override;
     void destroyTexture(uint32_t id) override;
 
-    void drawTriangles(const Vertex* verts, int vcount,
-                       const uint32_t* indices, int icount,
-                       uint32_t textureId, bool textured) override;
+    void drawTrianglesRaw(const Vertex* verts, int vcount,
+                          const uint32_t* indices, int icount,
+                          uint32_t textureId, bool textured) override;
 
     void setSDFParams(int mode, float x, float y, float w, float h,
                       float rTL, float rTR, float rBR, float rBL, float thickness) override;
@@ -102,6 +102,10 @@ private:
     int     locRadiusBL_   = -1;
     int     locBorderThk_  = -1;
     int     locAAOn_       = -1;
+    int     locPageOn_     = -1;      // 页面坐标系 SDF 开关
+    int     locPageInv0_   = -1;      // 屏幕→页面 逆单应第 0 行
+    int     locPageInv1_   = -1;
+    int     locPageInv2_   = -1;
 
     int     sdfMode_      = 0;
     float   sdfX_ = 0, sdfY_ = 0, sdfW_ = 0, sdfH_ = 0;

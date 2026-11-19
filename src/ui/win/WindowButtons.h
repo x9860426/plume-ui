@@ -43,5 +43,10 @@ BtnAction handlePress(WindowInstance& win, const Vec2& m);
 void drawTitleBarButtons(RenderDevice* dev, WindowInstance& win, float alpha);
 void drawResizeGrip(RenderDevice* dev, WindowInstance& win, float alpha);
 
+// ====== 关闭键统一绘制（单源；系统 chrome 与倾斜页面共用） ======
+// r = 关闭键矩形（页面坐标系下可直接传页面坐标，随页面一起倾斜）；
+// hover = 是否悬停（红底）；alpha = 整体透明度。样式/线宽/内缩全部在此函数内。
+void drawCloseButton(RenderDevice* dev, const Rect& r, bool hover, float alpha);
+
 } // namespace wbtn
 } // namespace ui

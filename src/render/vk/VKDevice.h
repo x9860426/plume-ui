@@ -42,9 +42,9 @@ public:
     uint32_t createTexture(int w, int h, const uint8_t* rgba) override;
     void destroyTexture(uint32_t id) override;
 
-    void drawTriangles(const Vertex* verts, int vcount,
-                       const uint32_t* indices, int icount,
-                       uint32_t textureId, bool textured) override;
+    void drawTrianglesRaw(const Vertex* verts, int vcount,
+                          const uint32_t* indices, int icount,
+                          uint32_t textureId, bool textured) override;
 
     void setSDFParams(int mode, float x, float y, float w, float h,
                       float rTL, float rTR, float rBR, float rBL, float thickness) override;

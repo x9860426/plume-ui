@@ -27,8 +27,8 @@ void WindowManager::init() {
     RegisterAllWindowHandlers();  // 配置驱动注册（新增窗口零引擎改动）
 }
 
-int WindowManager::openWindow(const char* configId) {
-    return g_layerStack.createWindow(configId);
+int WindowManager::openWindow(const char* configId, int aboveWinId) {
+    return g_layerStack.createWindow(configId, -1, aboveWinId);
 }
 
 int WindowManager::openWarning(const char* title, const char* msg) {
@@ -159,8 +159,15 @@ bool WindowManager::onMousePressed(const Vec2& m) {
         // 置顶后不消费点击——远程触摸/多窗恢复场景点关闭一次生效）
         // 内容区仍按 clickThroughToFront 判定（防误触下层控件）
         if (wbtn::handlePress(*hit, m) == wbtn::BtnAction::None &&
-            !hit->config()->clickThroughToFront)
-            return true;  // 消费（聚焦即结果）
+            !hit->config()->clickThroughToFront) {
+            // 聚焦后仍不是全局栈顶 = 上面压着不可超越的窗（图钉置顶 /
+            // 相对层级的子窗）。此时若继续「首次点击只聚焦」，该窗永远
+            // 当不上栈顶 → 每次点击都被吞，表现为「移不动、点不了」。
+            // 因此只有真正置顶成功才消费；没成功就放行本次点击直达内容
+            //（聚焦动作已经完成，视觉上的置顶窗仍在上面）。
+            WindowInstance* nowTop = g_layerStack.topWindow();
+            if (nowTop == hit) return true;  // 消费（聚焦即结果）
+        }
     }
 
     // 3. 栈顶窗正常交互（优先级从高到低）

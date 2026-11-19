@@ -140,6 +140,11 @@ uniform float uRadiusBR;
 uniform float uRadiusBL;
 uniform float uBorderThickness;
 uniform float uAAOn = 1.0;
+// 页面坐标系 SDF（倾斜页面）：屏幕像素 → 页面坐标 的逆单应（三行）
+uniform int  uPageOn = 0;
+uniform vec3 uPageInv0 = vec3(1.0, 0.0, 0.0);
+uniform vec3 uPageInv1 = vec3(0.0, 1.0, 0.0);
+uniform vec3 uPageInv2 = vec3(0.0, 0.0, 1.0);
 
 float sdfRoundedBox4(vec2 p, vec2 halfSize, float rTL, float rTR, float rBR, float rBL) {
     float r = (p.x < 0.0 && p.y < 0.0) ? rTL :
@@ -154,6 +159,12 @@ void main(){
         frag = vColor * texture(uTex, vUV);
     } else {
         vec2 pixelPos = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y);
+        if (uPageOn == 1) {
+            // 倾斜页面：把屏幕像素逆变换回页面坐标，SDF 全部按页面几何求值
+            vec3 sp = vec3(pixelPos, 1.0);
+            vec3 pg = vec3(dot(uPageInv0, sp), dot(uPageInv1, sp), dot(uPageInv2, sp));
+            if (abs(pg.z) > 1e-6) pixelPos = pg.xy / pg.z;
+        }
         vec2 center = uRectPos + uRectSize * 0.5;
         vec2 p = pixelPos - center;
         vec2 halfSize = uRectSize * 0.5;
@@ -340,6 +351,10 @@ bool GLDevice::compileShaders() {
     locRadiusBL_   = glGetUniformLocation(program_, "uRadiusBL");
     locBorderThk_  = glGetUniformLocation(program_, "uBorderThickness");
     locAAOn_       = glGetUniformLocation(program_, "uAAOn");
+    locPageOn_     = glGetUniformLocation(program_, "uPageOn");
+    locPageInv0_   = glGetUniformLocation(program_, "uPageInv0");
+    locPageInv1_   = glGetUniformLocation(program_, "uPageInv1");
+    locPageInv2_   = glGetUniformLocation(program_, "uPageInv2");
     return true;
 }
 
@@ -751,9 +766,9 @@ void GLDevice::flushBatch() {
     batchValid_ = false;
 }
 
-void GLDevice::drawTriangles(const Vertex* verts, int vcount,
-                             const uint32_t* indices, int icount,
-                             uint32_t textureId, bool textured) {
+void GLDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
+                                const uint32_t* indices, int icount,
+                                uint32_t textureId, bool textured) {
     if (!ready_ || icount <= 0) return;
 
     // ---- 快路径：非 SDF 绘制进批（文字/纯色/图片，占绝对 majority）----
@@ -796,6 +811,13 @@ void GLDevice::drawTriangles(const Vertex* verts, int vcount,
         c.rtl = sdfRadiusTL_; c.rtr = sdfRadiusTR_;
         c.rbr = sdfRadiusBR_; c.rbl = sdfRadiusBL_;
         c.thk = sdfThickness_;
+        c.pageOn = pageTransformOn() ? 1 : 0;
+        const float* pr = pageInvRows();
+        for (int k = 0; k < 3; ++k) {
+            c.pr0[k] = pr[k];
+            c.pr1[k] = pr[3 + k];
+            c.pr2[k] = pr[6 + k];
+        }
         rec_->cmds.push_back(c);
         glTraceR("DRAW tex=%u icnt=%d vcrc=%08x icrc=%08x sdf=%d rect=%.1f,%.1f %.1fx%.1f r=%.1f",
                  (textured && textureId) ? textureId : 0u, icount,
@@ -817,6 +839,13 @@ void GLDevice::drawTriangles(const Vertex* verts, int vcount,
         glUniform1f(locRadiusBR_, sdfRadiusBR_);
         glUniform1f(locRadiusBL_, sdfRadiusBL_);
         glUniform1f(locBorderThk_, sdfThickness_);
+    }
+    if (locPageOn_ >= 0) glUniform1i(locPageOn_, pageTransformOn() ? 1 : 0);
+    if (pageTransformOn()) {
+        const float* pr = pageInvRows();
+        if (locPageInv0_ >= 0) glUniform3f(locPageInv0_, pr[0], pr[1], pr[2]);
+        if (locPageInv1_ >= 0) glUniform3f(locPageInv1_, pr[3], pr[4], pr[5]);
+        if (locPageInv2_ >= 0) glUniform3f(locPageInv2_, pr[6], pr[7], pr[8]);
     }
 
     glBindVertexArray(vao_);
@@ -965,6 +994,15 @@ void GLDevice::replay(const FramePacket& p) {
                     glUniform1f(locRadiusBL_, c.rbl);
                     glUniform1f(locBorderThk_, c.thk);
                 }
+            }
+            // 页面坐标系 SDF（倾斜页面；随 Draw 命令快照，回放零状态）
+            if (c.pageOn == 1) {
+                if (locPageOn_ >= 0) glUniform1i(locPageOn_, 1);
+                if (locPageInv0_ >= 0) glUniform3f(locPageInv0_, c.pr0[0], c.pr0[1], c.pr0[2]);
+                if (locPageInv1_ >= 0) glUniform3f(locPageInv1_, c.pr1[0], c.pr1[1], c.pr1[2]);
+                if (locPageInv2_ >= 0) glUniform3f(locPageInv2_, c.pr2[0], c.pr2[1], c.pr2[2]);
+            } else if (locPageOn_ >= 0) {
+                glUniform1i(locPageOn_, 0);
             }
             glBindVertexArray(vao_);
             glBindBuffer(GL_ARRAY_BUFFER, vbo_);

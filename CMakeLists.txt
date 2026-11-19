@@ -8,6 +8,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(UIENGINE_BUILD_VULKAN "Build Vulkan backend (requires Vulkan SDK)" ON)
 
+# 字体资源检查：默认字体 16MB，不进 Git；清理构建目录/换机拉取后最容易丢。
+# 缺失不会编译失败，但运行会全界面无字——配置阶段必须显式告警，不能静默。
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/SourceHanSansSC-Regular.otf")
+    message(WARNING
+        "字体缺失：assets/fonts/SourceHanSansSC-Regular.otf 不存在。"
+        "可从 0-Verify/assets/fonts 或上一版本 assets/fonts 复制；"
+        "缺失时运行会全界面无字（日志: no regular font; text invisible）。")
+endif()
+
 # ============================================================
 # 第三方依赖：离线复用 py 版 FetchContent 缓存（网络不通）
 # 缓存含 glfw-src / stb-src / nlohmann_json-src 完整源码
@@ -75,6 +84,7 @@ set(UIENGINE_SOURCES
     src/ui/win/WinHandlers_Splitter.cpp
     src/ui/win/WinHandlers_Template.cpp
     src/ui/win/WinHandlers_ThemeStudio.cpp
+    src/ui/win/WinHandlers_TiltPage.cpp
     src/ui/win/WindowButtons.cpp
     src/ui/win/WindowManager.cpp)
 

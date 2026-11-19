@@ -43,6 +43,12 @@ struct FramePacket {
         float sx0 = 0, sy0 = 0, sw0 = 0, sh0 = 0;      // SDF rect（已乘缩放）
         float rtl = 0, rtr = 0, rbr = 0, rbl = 0;      // 圆角（按模式语义已乘）
         float thk = 0, aa = 1;                         // 边框厚度（已乘）/ AA 开关
+        // 页面坐标变换（倾斜页面）：屏幕 → 页面 的逆单应（行主序 3×3，
+        // 每行取 xyz）。pageOn=0 时忽略——SDF 回到屏幕坐标语义。
+        int   pageOn = 0;
+        float pr0[3] = {1, 0, 0};
+        float pr1[3] = {0, 1, 0};
+        float pr2[3] = {0, 0, 1};
         float rw = 0, rh = 0;                          // resolution 快照（录制侧 w_/h_）
         uint32_t texId = 0; int texW = 0, texH = 0;    // CreateTex
         uint32_t pixOff = 0, pixLen = 0;               // CreateTex 像素池切片
@@ -59,6 +65,11 @@ struct FramePacket {
         float  sdfX = 0, sdfY = 0, sdfW = 0, sdfH = 0;
         float  sdfRadiusTL = 0, sdfRadiusTR = 0, sdfRadiusBR = 0, sdfRadiusBL = 0;
         float  sdfThickness = 0, aaOn = 1;
+        // 页面坐标变换（同 Cmd：屏幕 → 页面 逆单应行向量；pageOn=0 忽略）
+        int    pageOn = 0;
+        float  pr0[3] = {1, 0, 0};
+        float  pr1[3] = {0, 1, 0};
+        float  pr2[3] = {0, 0, 1};
         int    scissorOn = 0, scX = 0, scY = 0, scW = 0, scH = 0;
     };
     struct VKTexCmd {
