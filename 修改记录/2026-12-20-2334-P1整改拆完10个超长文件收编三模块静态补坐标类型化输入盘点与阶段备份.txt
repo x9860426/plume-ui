@@ -1,0 +1,39 @@
+一句话：P1 整改——拆完 10 个超 1000 行文件、收编 ModFile/FileDoc/ColorPicker 静态状态、补 Dp/Px 坐标类型化、补输入调用点盘点、补 P0/P1 阶段备份，自检全量 exit 0
+
+原因：独立检查 AI 的 P1 FAIL 反馈（整改要求 1~6）：file-too-long 剩 10；坐标类型化/输入盘点未做；modfile/filedoc/ColorPicker 静态仍挂白名单「待收编」；DynamicBg g_dynBgTime 被改成 extern 全局可变（违反 N6/R4）；LayerStack 改动未按 N7 单列理由；缺 P0/P1 阶段备份
+
+改动：
+- 撤销 N6/R4 违规：src/ui/DynamicBg.cpp · g_dynBgTime 改回 file-local `static float`，新增只读访问器 `float dynBgTime()`；DynamicBg_Internal.h 删 `extern float g_dynBgTime` 改函数声明；DynamicBg_Part2.cpp 样式 13~28 全部改调 `dynBgTime()`
+- 拆 10 个超长文件（全部原样搬家、纯拆分不改逻辑）：
+  · WinHandlers_ModPage.h 1530 → WinHandlers_ModPage.h 953 + ModPage_Types.h（State/ModSave/ModRead/visitLayer 模板等，585 行；由前者在常量后 include）
+  · ControlDraw.cpp 1895 → ControlDraw.cpp 648 + ControlDraw_Bodies.cpp 702（b12~b23）+ ControlDraw_Internal.h 659（detail 命名空间 inline 助手 + BCtx）；CMakeLists UI_ENGINE_WIN_SYSTEM_SOURCES 加 ControlDraw_Bodies.cpp
+  · ElemPropPanel_Body.cpp 1845 → ElemPropPanel_Body.cpp 829 + ElemPropPanel_Body2.cpp 884 + ElemPropPanel_Body.h（PropBody 声明 + inline 构造）
+  · WinHandlers_ThemeStudio.cpp 1599 → WinHandlers_ThemeStudio.cpp 636 + ThemeStudio_Paint.cpp 507 + ThemeStudio_Internal.h 499 + ThemeStudio_Paint.h
+  · ModPage_Render.cpp 1430 → ModPage_Render.cpp 757 + ModPage_ItemRender.cpp 684 + ModPage_ItemRender.h
+  · ModPage_Tpl_Edit.cpp 1229 → ModPage_Tpl_Edit.cpp 652 + ModPage_Tpl_Prop.cpp 594
+  · ModPage_Tpl_Draw.cpp 1205 → ModPage_Tpl_Draw.cpp 517 + ModPage_Tpl_LayerDraw.cpp 704
+  · WinHandlers_ColorPicker.cpp 1201 → WinHandlers_ColorPicker.cpp 675 + ColorPicker_Internal.h 576（picker::State/Layout/layout/工具与色区助手）
+  · LayerSetPanel.cpp 1127 → LayerSetPanel.cpp 176 + LayerSetPanel_Hit.cpp 603 + LayerSetPanel_Internal.h 393（detail 命名空间 inline 几何助手 + pushUndo）
+  · Pages_Directory.cpp 1088 → Pages_Directory.cpp 734 + Pages_Directory_Internal.h 375（namespace directory 状态/下拉映射/布局）
+- 收编标注「待收编」的 static（清掉白名单 3 行：ColorPicker/FileDoc/ModFile）：
+  · WinHandlers_ColorPicker.cpp：9 个 s_wait* 收编为单一服务对象 picker::PendingBind + pendingBind()（跨窗待绑定上下文，窗口创建前要写）；baked 字形预热标记移入 picker::State.baked（ColorPicker_Internal.h 状态结构末尾追加字段）
+  · WinHandlers_FileDoc.cpp：g_docs + g_selDrag/g_selSlot/g_selPath + g_imgDrag/g_imgDragSlot/g_imgDragLast + g_docPx（+kDocPxMin/Max）收编为 filedoc::Store + filedoc::store()，全文件引用改 store().xxx
+  · WinHandlers_ModFile.cpp：g_nodes/g_scanAt/g_layoutDone/g_lastPath/g_lastAt/g_rename/g_renameNew/g_notice/g_noticeNew/g_clipPath/g_clipIsDir/g_clipCut 收编为 modfile::Store + modfile::store()，全文件引用改 store().xxx
+- 坐标类型化（《UI骨架规范》§3）：新增 src/ui/Units.h（Dp/Px 强类型 + toPx/toDp 唯一换算 + ""_dp/""_px 字面量）；LayerStack.h 的 kLayerEdgeMargin/kLayerCascadeStep 由 float 改 Dp（inline constexpr Dp{40.0f}/{24.0f}），LayerStack.cpp / LayerStack_Layout.cpp 换算处改 `toPx(...).v`（删本地 float 别名常量）
+- 输入调用点盘点：新增 规范/按需/项目/Plume-UI/输入调用点盘点.md（平台）+ 项目根副本，已挂 00-索引.md；含入口×调用点统计（keyPressed 27/7 全系统、textInput() 180/32、g_regions.begin 34/22 等）、散写清单（StartPage/MainUI/AccountPanel 读 in.* 共 11 处、`* g_uiCtx.scale` 116 处/36 文件）、P2 输入规范落地项
+- 白名单 tools/check_rules_whitelist.txt：删 ColorPicker/FileDoc/ModFile 3 行；剩 13 个文件 19 条 no-static-var（均为进程级 once 标记 / Lua VM 单例 / 跨窗上下文 / 解算上下文，逐条有理由）
+- 阶段备份：F:\0-Plume-UI\备份\Plume-UI-engine-20261220-P0（P0 交付物快照 + 说明.txt）、F:\0-Plume-UI\备份\Plume-UI-engine-20261220-P1（当前完整工程快照，不含 0-Release，144.6MB）
+- 文档同步：检查方案-骨架爆改.md 加 P1 完成基线；设计-骨架爆改计划.md 标 P1 已完成；四份文档平台↔项目根哈希一致
+
+系统文件改动单列理由（N7）：
+- LayerStack.h / LayerStack.cpp / LayerStack_Layout.cpp：LayerStack.cpp 1034 行超 §5 上限 → 把布局记忆与整理（saveLayout/loadLayout/tileWindows/cascadeWindows）原样搬到 LayerStack_Layout.cpp（不改行为、不加任何业务特判）；kLayerEdgeMargin/kLayerCascadeStep 提为 LayerStack.h 的 inline constexpr Dp 共享常量（原来两处各一份 constexpr，现单源）；LayerStack.h 增 #include "../Units.h"
+- CMakeLists.txt：UI_ENGINE_WIN_SYSTEM_SOURCES 增加 LayerStack_Layout.cpp、ControlDraw_Bodies.cpp（拆分出的系统库源文件登记，保持原归属 ui_engine 库，不改目标/依赖/编译选项）
+
+验证：
+- 全量 clean 重编（build_p1_final.log）：exit 0，errors 0，本工程 warnings 0（32 条全是 deps/lua-5.4/luaconf.h 第三方 LUA_USE_WINDOWS 重定义）
+- tools/check_rules.ps1：全量扫描 exit 0，违规 0 条（8 条规则全 0；白名单压掉 19 条）；-SelfTest exit 0
+- 行数：src/ui/** 最大单文件 967 行（WindowManager.cpp）≤1000；10 个目标文件均 ≤1000
+- 冒烟 verify.ps1：核心 6 项 PASS（产物比源码新 / 进程存活 4s / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒时代陈旧检查 FAIL（已知基线，与本次无关）
+- 未肉眼验收；未 commit 未 push
+
+遗留：P2 骨架待开工；白名单 19 条（进程级 once 标记 / 单例服务 / 解算上下文）后续收编；输入盘点登记的 StartPage/MainUI/AccountPanel 直读 in.* 与 `* g_uiCtx.scale` 116 处留 P2 Pointer 抽象与 Dp/Px 边界统一处理

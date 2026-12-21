@@ -86,7 +86,6 @@ public:
         int     workerCount = 0;       // 当前工作线程数
         double  workerUtil = 0.0;      // 工作线程利用率（0-1）
     };
-    Stats stats() const;
 
 private:
     ThreadScheduler() = default;

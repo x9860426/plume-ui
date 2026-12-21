@@ -1,0 +1,39 @@
+# 2026-12-16 17:30 剥离体素世界与游戏业务（Plume-UI-engine 首版可编译）
+
+## 保留口径（本轮用户确认）
+- 可视化编辑页面（ModPage / ModEdit / ElemPropPanel 等）全部保留，含「选择图片/图标」悬浮窗（IconPickWindow / AssetPickPanel / FilePick）。
+- F2 调试窗只保留「UI引擎层级」页签（悬浮窗层级可视化，LayerGraphSystem）；「游戏渲染层级」页签（vx::worldLayerTable）随体素世界删除。
+
+## 删除
+- src/game/voxel 全目录（world/fluid/falling/drops/lighting/shadowmap/skybox/sky_pass/skygrad_pass/clouds/pixelcloud/env/shading/cull/blocktex/blocks/render 全家/water 孤儿/shaders）
+- src/game/Inventory.cpp/.h
+- src/app：GameContent、SandboxWorld、SandboxTick、SandboxRender、SandboxHud、SandboxView、PlayerMove、HudLayout.h、HudLayoutEdit.h
+- 游戏向处理器：WinHandlers_Inventory*.cpp/.h、WinHandlers_Map.cpp/.h、MapMarkers.cpp/.h、WinHandlers_HudLayout.cpp、WinHandlers_ShaderData.cpp
+- CMake：fluid_test / fluid_probe / drop_push_test 三个体素探针目标；include 目录去掉 game/voxel
+
+## 改写 / 收编
+- app/mathx.h：从 game/voxel/mathx.h 收编进 app（仅 ItemModel/HandAnim 用的 vx::Vec3 等），HandAnim.h、ItemModel.cpp 改 include
+- WinHandlers.h：删除背包/物品操作/大地图/游戏菜单/创建世界/模组参数/ShaderData/HUD布局 的声明
+- HandlerRegistry.cpp：删除 handler_hud_layout 注册
+- WinHandlers_BusinessConfig.cpp：删除 create_world / mod_params / game_menu / inv / inv_item / big_map / shader_data 窗口配置与注册；快捷键表只剩 F4 设置、F5 可视化编辑页(mod_page)、F6 文件窗；Esc/背包/大地图快捷键删除
+- WinHandlers_DebugSettings.cpp：只留「UI引擎层级」一页；去掉 renderGameLayerPage / layerKey / 游戏渲染层级页签 / hud:hotbar 合成行
+- WinHandlers_Graphics_Model.cpp：删 rowsMiniMap/rowsBigMap/rowsSkyLight/rowsSky 等体素设置段与 spx/cls/wtr 键读写；页面改为「界面 / 操作」两页；buildGameRows 删除；buildUiRows / buildCtlRows 补齐（上轮误删补回）；模组参数页只留「启动/效果」行
+- WinHandlers_Graphics.cpp：删 renderModParams/click/hover/drag/release/wheel/update 与 skybox include
+- WinHandlers_Graphics_Internal.h / WinHandlers.h：删除 mod_params 及 HudLayout/Inventory/Map 声明（编译断链清理）
+- AppContent.cpp：去掉 GameContent include 与 registerSandboxContent()
+- GameHome.cpp：「测试模式」「进世界」原切 "sandbox" → 改切 "main"（体素世界底页已不存在）
+- WinHandlers_ModEdit/ModPage 保留；app 资产管线 ContentRegistry/FaceTextures/GlbPreview/HandAnim/IsoIcon/ItemModel 保留（被可视化引用）
+
+## LuaHost 桥裁剪
+- LuaHost.h 重写精简：去掉 World/Chunk/PlayerBridge/方块钩子/区块生成/player/inv 声明
+- LuaHost.cpp：删除 world.* / player.* / inv.* / sky.* / shade.* / skybox.* / clouds.* / daytime.* 与对应注册段、takeWriteBudget、bindWorld、emitWorldReady、emitBlock、generateChunk、loadBlockHooks/emitBlockHook、player* 系列实现；保留 log/on/emit、ticker.every/after/cancel/now/dt、ui.toast/floatText/theme/window/page/warning/pickFiles、fs.*、store.*、mods.enabled/effect、emitTick、事件权限分级
+
+## 验证
+- Release（MinGW F:/software/mingw64）：全量编译 0 error 0 warning，sandbox_workshop.exe 生成（10.7MB）
+- 冒烟：启动 --shot smoke --shotdelay 3，程序 6 秒仍存活并输出 shot-smoke.png（游戏主页正常渲染，未肉眼验收其他窗口）
+- 无 commit / push（副本无 .git）
+
+## 待办
+- 运行期逐个打开 F2 层级页 / F5 可视化编辑页 / F4 设置页肉眼验收
+- 回填模块清单（引擎模块清单.md）与 Plume-UI 系统派发清单
+- assets/config 中残留的 voxel 模组与引擎方块资源待裁剪

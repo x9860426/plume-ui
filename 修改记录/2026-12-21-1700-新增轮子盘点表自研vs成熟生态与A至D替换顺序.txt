@@ -1,0 +1,13 @@
+一句话：新增《轮子盘点表.md》（平台+项目根，00-索引已挂）——盘点全部自研模块 vs 成熟开源生态，给出许可证合规、替换成本与 A~D 建议执行顺序（本轮仅文档，未改代码）
+
+原因：用户提出「一直在重复造轮子，要商业化且符合自己风格，应参考开源引擎/成熟生态」，确认后先出盘点表供勾选
+
+内容摘要：
+- 现用成熟生态：GLFW3、glad、Lua 5.4、stb_image、stb_truetype、tinyxml2、nlohmann_json、cgltf、FastNoiseLite、GLM（vcpkg 已有）、OpenAL-Soft（vcpkg 已有）、CMake+vcpkg
+- vcpkg_installed 已有但未接：FreeType、Dear ImGui（只参考不引入）、libpng/zlib、entt、glew
+- 22 行模块盘点（窗口/GL/VK/字体/整形/UTF-8/IME/图像/3D 预览/线程/单测/日志/崩溃/序列化/骨架/焦点等薄层/主题控件/旧页/静态检查/打包/音频）+ 许可证速查表（可商用 ✅ vs GPL ❌）
+- 推荐优先级：A `Font.cpp` 内部 stb_truetype→FreeType（vcpkg 已有，对外 Font 不变）；B 手写断言→doctest（单头 MIT）；C 视多语言目标接 HarfBuzz+utf8proc；D VK 显存接 VMA。不换：Screen/Area、Focus、Tip、Undo、I18n、DPI/生命周期/性能门限、ViolationSystem、主题/控件、.layout、IME 薄封装（属风格资产/协调层）；明确不引入 Dear ImGui/Qt/cppcheck（GPL）/整包换框架
+
+验证：仅文档，无代码改动（未重新编译）。已核对：`轮子盘点表.md` 平台与项目根哈希一致；`00-索引.md`（仅平台，按惯例）新增一行；项目根未放索引副本。未 commit 未 push。
+
+遗留：A~D 待用户勾选后再动手（预计先 A/B）；界面观感与真机验收仍待用户

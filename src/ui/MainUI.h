@@ -50,9 +50,14 @@ struct BottomBtnConfig {
     bool primary;              // true=渐变主按钮 / false=次按钮
 };
 static const BottomBtnConfig BOTTOM_BTNS[] = {
-    {u8"自定义颜色", "open:theme_studio", true },
-
-    {u8"保存",       "open:settings",     true },
+    // 2026-12-17：主页底栏加明确入口 —— 可视化 UI 编辑页（mod_page，同 F5）+ 设置（同 F4）
+    {u8"可视化UI", "open:mod_page", true },
+    {u8"自定义颜色", "open:theme_studio", false },
+    {u8"设置",       "open:settings",     true },
+    // P3.2：IME 中文输入手工测试页入口（AppContent "ime_test"；页面内有「返回主页」）
+    {u8"IME测试",    "content:ime_test",  false },
+    // P2/P3.1：Screen 骨架 + 共享窗口 + 焦点链手工测试页入口（AppContent "screen_demo"；页内「← 返回主页」）
+    {u8"骨架测试",   "content:screen_demo", false },
 };
 static const int BOTTOM_BTN_COUNT = (int)(sizeof(BOTTOM_BTNS) / sizeof(BOTTOM_BTNS[0]));
 
@@ -133,6 +138,9 @@ private:
     std::unique_ptr<PageHandlerRegistry> pages_;       // 处理器注册表
     std::map<int, std::shared_ptr<void>> pageStates_;  // 页面私有状态池
     bool pageDragging_ = false;      // 页面拖拽态（页面 click 消费后置位）
+    // ---- 触摸适配（2026-12-17）：单指在页面空白/非拖拽区上下滑 = 滚动当前页内容 ----
+    bool touchScrollArmed_ = false;  // 触摸按下且页面未消费拖拽 → 进入可滚动态
+    Vec2 touchScrollLast_{0.0f, 0.0f}; // 上一帧手指位置（算本帧位移）
     // 文本输入焦点：不经 MainUI —— 页面输入框统一走 TextInputSystem
     // （g_winMgr.textInput()，WindowManager 成员；字符流在 handleInput 内
     //  系统统一消费，切页/框架消费失焦也由系统 blurAll 提交）

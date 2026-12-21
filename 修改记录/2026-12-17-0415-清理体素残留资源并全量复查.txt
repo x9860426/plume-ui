@@ -1,0 +1,20 @@
+# 2026-12-17 04:15 新项目前清理：删除体素残留资源/脚本并复查
+
+## 删除（旧游戏资源，源码已无引用）
+- scripts/mod/terrain.lua、scripts/mod/shader_pack_plus.lua（体素地形/光影 Lua 模组）
+- assets/engine/ 全目录（blocks/items/models/textures sky/ui_state 的旧体素内容）
+- assets/config/sky_presets/（体素天空曲线预设）
+- 0-Release 里对应旧副本同步删除（engine/ scripts/mod/ assets/engine/ assets/config/sky_presets）
+- CMakeLists.txt：删除 sync_runtime_engine 目标（同步旧 assets/engine 的体素资源）
+
+## 复查结论
+- 源码：无 voxel / Inventory / PlayerMove / Sandbox* / GameContent / HudLayout / MapMarkers 实际调用；
+  仅少量注释和历史说明提到旧模块；LuaHost 只保留通用脚本桥（事件/ticker/store/fs/ui），无 world/sky/player 绑定。
+- 旧 3D 道具/模组编辑（ModEdit_*、ModPage 的 编写/模组/道具 实现、道具/模组窗口等）源码仍在且参与编译，
+  但左侧标签已删、界面无入口，属于不可达的死代码；如需彻底删可下一轮清理。
+- assets：只剩 UI 字体、主题、控件图标库、demo 页面（ui/pages/float_1.lua、file_edit.lua）、icon_roots.txt、QR 图。
+- 冒烟：主页与 --open mod_page 均正常启动并出图。
+
+## 验证
+- Release 全量编译 0 error / 0 warning
+- 冒烟截图 shot-final_main.png / shot-final_modpage.png 正常

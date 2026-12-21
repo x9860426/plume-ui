@@ -10,11 +10,13 @@ struct Vertex {
     Color color;   // vertex tint (premultiplied by element color)
 };
 
-// 引擎对外后端选择（命令行/快捷键指定）；BackendType 为设备已创建的
-// 实际后端。多应用架构后由 AppWindow 使用（原 Engine.h 定义迁此）
+// 引擎对外后端选择（命令行/快捷键指定）与设备侧实际后端，是同一件事：
+// 只保留一个枚举 Backend，BackendType 作为设备接口侧的名字（Device::type()）。
+// 历史上这两个枚举各写一份，加后端时必须两处同步，漏一处就是「命令行选 VK、
+// 设备却报 GL」这类错位 —— 别名让它们结构上不可能分叉。
 enum class Backend : int { OpenGL = 0, Vulkan = 1 };
 
-enum class BackendType : int { OpenGL = 0, Vulkan = 1 };
+using BackendType = Backend;
 
 // Draw a textured (or solid-color) triangle list. UI layer produces these
 // commands; backends only need to upload + draw them.

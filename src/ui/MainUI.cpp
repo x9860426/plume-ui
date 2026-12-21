@@ -21,6 +21,7 @@
 #include "win/RegionSystem.h"
 #include "win/DropdownSystem.h"
 #include "win/SandboxSystem.h"
+#include "../app/AppWindow.h"   // P3.2：底栏「IME测试」→ currentApp()->requestContentSwitch
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -32,7 +33,7 @@ static const Vec2 kMouseAway(-1e9f, -1e9f);
 
 // 底栏快捷键提示（静态文案，预热进字体图集）
 static const char* INFO_HINT =
-    u8"F1重置视觉 F2切后端 F3主题 F4设置 F6新窗口 F11全屏";
+    u8"F2 层级  F4 设置  F5 可视化UI  F11 全屏";
 
 // 矩形列表命中（框架三组按钮共用的命中测试）
 static int hitRectList(const std::vector<Rect>& list, const Vec2& m) {
@@ -47,8 +48,6 @@ MainUI::MainUI() {
     vwin_.id = kPageVirtualWinId;
     vwin_.tabSel = 0;
     vwin_.visible = true;
-    // 热键不再由页面持有：统一注册表见 AppWindow::buildKeyBindings
-    // （每行带作用域：全局 / 指定 1 底 / 限制 N 底）。
 }
 
 MainUI::~MainUI() = default;   // unique_ptr<PageHandlerRegistry> 析构（完整类型在此）
@@ -64,19 +63,12 @@ void MainUI::init(Font* font, Font* smallFont, Font* bigFont, int w, int h) {
     winW_ = w;
     winH_ = h;
     // 跨重启悬浮窗数据同步：g_layerStack/g_uiCtx 均为全局（跨 F2 切后端/分辨率
-    // 切换重启保留）。若上一轮逻辑尺寸与本轮不同，按比例 rescale 全部悬浮窗
-    float prevW = (float)g_uiCtx.winW, prevH = (float)g_uiCtx.winH;
-    float prevScale = prevH / 600.0f;
-    if (prevScale < 0.5f) prevScale = 0.5f;
+    // 切换重启保留）。若上一轮逻辑尺寸与本轮不同，接缝统一按比例映射（旧 scale
+    // 由上一轮 ctx.winW/winH 推导，单源见 UiContext::pageScale）
     computeLayout(w, h);
-    if (prevW > 0.5f && prevH > 0.5f &&
-        (std::abs(prevW - (float)w) > 0.5f || std::abs(prevH - (float)h) > 0.5f)) {
-        g_layerStack.rescale(prevScale, scale_, prevW, prevH, (float)w, (float)h);
-    }
+    g_layerStack.syncToPage(scale_, w, h);
     // 接缝：注入全局 UI 上下文（字体/缩放/屏幕尺寸：所有窗口模块的单源数据）
-    g_uiCtx.font = font;
-    g_uiCtx.smallFont = smallFont;
-    g_uiCtx.bigFont = bigFont;
+    // 字体指针不在这里写：单源在 AppWindow::frame()（重建后不会留旧应用的悬空 Font）
     g_uiCtx.scale = scale_;
     g_uiCtx.winW = w;
     g_uiCtx.winH = h;
@@ -89,9 +81,6 @@ void MainUI::init(Font* font, Font* smallFont, Font* bigFont, int w, int h) {
 }
 
 void MainUI::resize(int w, int h) {
-    // 先保存旧尺寸/scale，供悬浮窗跟随缩放的位置比例映射
-    float oldScale = scale_;
-    float oldW = (float)winW_, oldH = (float)winH_;
     winW_ = w;
     winH_ = h;
     computeLayout(w, h);
@@ -99,8 +88,8 @@ void MainUI::resize(int w, int h) {
     g_uiCtx.scale = scale_;
     g_uiCtx.winW = w;
     g_uiCtx.winH = h;
-    // 接缝：悬浮窗跟随主窗口缩放（尺寸按 scale 比例、位置按比例映射）
-    g_layerStack.rescale(oldScale, scale_, oldW, oldH, (float)w, (float)h);
+    // 悬浮窗跟随缩放不在这里做：宿主 AppWindow::relayoutOverlays 是唯一实现
+    // （页面各写一份会漏接——3D 世界页曾因此完全不跟随）
 }
 
 // ============================================================
@@ -108,7 +97,7 @@ void MainUI::resize(int w, int h) {
 // ============================================================
 
 void MainUI::computeLayout(int w, int h) {
-    // 页面缩放单源：UiContext::pageScale（逻辑高/600 × 用户页面缩放）
+    // 基础缩放（逻辑高/600，下限 0.5）× 用户全局页面缩放倍率（单源）
     scale_ = g_uiCtx.pageScale(h);
 
     // 自绘应用标题栏占位（系统边框模式 = 0）：框架 chrome 整体下移让位；
@@ -202,6 +191,12 @@ void MainUI::runBottomAction(int btnIdx) {
     // "open:窗口id" = 打开悬浮窗（新动作类型在此扩展，框架零改动）
     if (strncmp(action, "open:", 5) == 0) {
         g_winMgr.openWindow(action + 5);
+        return;
+    }
+    // "content:内容处理器名" = 切应用内容页（如 content:ime_test → IME 中文输入测试页）
+    if (strncmp(action, "content:", 8) == 0) {
+        if (AppWindow* app = currentApp()) app->requestContentSwitch(action + 8);
+        return;
     }
 }
 
@@ -236,10 +231,12 @@ void MainUI::update(Input& in) {
     bool pressed = in.mousePressed(0);
     bool down = in.mouseDown(0);
     bool released = in.mouseReleased(0);
+    const bool isTouch = in.lastPointerWasTouch();   // 触摸折算出来的指针（平台层已合成鼠标事件）
 
-    // 1. UI 缩放变化 → resize 全链路（主界面重排 + 悬浮窗 rescale，一帧生效）
-    if (lastUiScale_ != g_uiCtx.uiScaleUser) {
-        lastUiScale_ = g_uiCtx.uiScaleUser;
+    // 1. UI 缩放变化 → resize 全链路（主界面重排 + 悬浮窗 rescale，一帧生效）。
+    //    比生效倍率：用户档位被屏幕兜底压低（150% → 140%）时也要重排。
+    if (lastUiScale_ != g_uiCtx.uiScaleEff()) {
+        lastUiScale_ = g_uiCtx.uiScaleEff();
         resize(winW_, winH_);
     }
     // 1.5 自绘应用标题栏占位变化（边框模式切换/窗口 resize）→ 布局重排：
@@ -301,8 +298,22 @@ void MainUI::update(Input& in) {
             runBottomAction(hoverBottom_);
         } else if (ph) {
             pageDragging_ = ph->click(makeEnv(nullptr), m);   // 消费才进入拖拽态
+            // 触摸适配：页面没消费拖拽（点在空白/文字/卡片等非拖拽区）→ 允许单指滑动滚页面
+            if (isTouch && !pageDragging_) {
+                touchScrollArmed_ = true;
+                touchScrollLast_ = m;
+            }
         }
     }
+
+    // 7.5 触摸单指滑动 = 滚动当前页内容（与悬浮窗 WindowManager 触摸滚动同口径：
+    //     走 RegionSystem::scrollBy，滚轮容器/滚动条由系统统一接管；页面零代码）
+    if (isTouch && touchScrollArmed_ && down && ph && ph->scrollRegionId && ph->scrollRegionId[0]) {
+        const float dy = touchScrollLast_.y - m.y;   // 手指往上 = 内容往下滚（与滚轮同号）
+        if (dy != 0.0f) g_regions.scrollBy(vwin_.id, ph->scrollRegionId, 0.0f, dy);
+        touchScrollLast_ = m;
+    }
+    if (!down) touchScrollArmed_ = false;
 
     // 8. 页面拖拽推进（click 消费后的滑条等跨帧拖动；release 复位）
     //    drag/release 为可选回调（对照悬浮窗 WindowManager::onMouseMove/
@@ -320,10 +331,9 @@ void MainUI::update(Input& in) {
     // 9. 字符流：不经 MainUI —— TextInputSystem 在 g_winMgr.handleInput
     //    帧首统一消费（页面/悬浮窗输入框同通路，见 WindowManager::handleInput）
 
-    // 10. 热键已收编进键路由系统（KeyRouter）：F1 重置 / F3 切主题改为
-    //     构造函数里的键表声明（本类 keyTable()），由 AppWindow 帧统一路由。
-    //     页面里不再出现散写的 keyPressed 判定——收编判定见《热键系统规范》。
-    // Esc 关闭栈顶：改由应用级键表承接（AppWindow::buildAppKeys，跨页系统动作）
+    // 10. 键盘/热键：热键表在 UiHotkeys.cpp（F2 层级窗 / F11 全屏 / Esc 关顶层窗）
+    //     与 WinHandlers_BusinessConfig.cpp（F4 设置 / F5 可视化UI 编辑页 / F6 文件窗）。
+    //     主页底栏另有「可视化UI」「自定义颜色」「设置」三枚直达按钮。
 }
 
 // ============================================================
@@ -368,10 +378,12 @@ void MainUI::drawContentPanel(RenderDevice* dev) {
     float bottomRadius = c.groupRadius * scale_ * g_uiCtx.radiusScale();
     Rect& cp = layout_.contentPanel;
 
-    // 底板：底部圆角 + 阴影 + accent 淡边框
+    // 底板：surfaceBase（主题基础面派生）+ 阴影 + accent 淡边框
+    // 旧版取 groupTitleBg（多数主题纯白）→ 深色主题里整块内容区发白刺眼
     drawBottomShadow(dev, cp, g_uiCtx.shadowBlur(), 2.0f,
                      Color(0, 0, 0, g_uiCtx.shadowAlpha()), bottomRadius);
-    Color bgAlpha = Color(c.groupTitleBg.r, c.groupTitleBg.g, c.groupTitleBg.b, 220.0f / 255.0f);
+    const Color baseC = surfaceBase(c);
+    Color bgAlpha = Color(baseC.r, baseC.g, baseC.b, 220.0f / 255.0f);
     drawBottomRoundedRect(dev, cp, bgAlpha, bottomRadius);
     Color borderAlpha = Color(c.accent.r, c.accent.g, c.accent.b, 60.0f / 255.0f);
     drawBottomRoundedBorder(dev, cp, borderAlpha, g_uiCtx.borderWidth(), bottomRadius);

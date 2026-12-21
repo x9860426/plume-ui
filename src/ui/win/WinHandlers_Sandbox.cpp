@@ -18,13 +18,14 @@ namespace sbx {
 // ---- 沙盘内容声明（世界坐标；绘制系统全包） ----
 // 世界 200×200（原点在世界左上角，有效坐标范围 0~200）；节点全部声明在
 // 边界内（越界会被系统 stderr 警告 + 视觉出界）
+// 世界坐标（沙盘口径：0,0 = 显示区中心，x 右正 / y 下正）—— 200×200 有限世界 = [-100,100]²
 static const SandboxNode kNodes[6] = {
-    { Vec2(100, 100), "中心(跟随)", 0, 0, 28.0f, 0.5f, 0.2f },
-    { Vec2(160, 100), "右(固定)",   1, 1, 28.0f, 0.5f, 0.2f },
-    { Vec2( 40, 100), "左(LOD)",    2, 2, 28.0f, 0.5f, 0.2f },
-    { Vec2(100, 160), "下(跟随)",   0, 0, 28.0f, 0.5f, 0.2f },
-    { Vec2(100,  40), "上(固定)",   1, 1, 28.0f, 0.5f, 0.2f },
-    { Vec2(150, 150), "右下(LOD)",  2, 2, 28.0f, 0.5f, 0.2f },
+    { Vec2(  0,   0), "中心(跟随)", 0, 0, 28.0f, 0.5f, 0.2f },
+    { Vec2( 60,   0), "右(固定)",   1, 1, 28.0f, 0.5f, 0.2f },
+    { Vec2(-60,   0), "左(LOD)",    2, 2, 28.0f, 0.5f, 0.2f },
+    { Vec2(  0,  60), "下(跟随)",   0, 0, 28.0f, 0.5f, 0.2f },
+    { Vec2(  0, -60), "上(固定)",   1, 1, 28.0f, 0.5f, 0.2f },
+    { Vec2( 50,  50), "右下(LOD)",  2, 2, 28.0f, 0.5f, 0.2f },
 };
 
 } // namespace sbx
@@ -52,8 +53,10 @@ bool clickSandboxDemo(WindowInstance& win, const Vec2& m) {
 void hoverSandboxDemo(WindowInstance& win, const Vec2& m) { g_sandboxes.updateHover(win, m); }
 void dragSandboxDemo(WindowInstance& win, const Vec2& m)  { g_sandboxes.handleDrag(win, m); }
 void releaseSandboxDemo(WindowInstance&, const Vec2&)     { g_sandboxes.endDrag(); }
-bool wheelSandboxDemo(WindowInstance& win, const Vec2& m, float delta) {
-    return g_sandboxes.handleWheel(win, m, delta, true, false);   // 滚轮=缩放（系统）
+bool wheelSandboxDemo(WindowInstance&, const Vec2&, float) {
+    // 滚轮缩放已由系统派发（WindowManager::onWheel → g_sandboxes.handleWheel）：
+    // 默认光标锚点 + kDefaultWheelZoomStep 档；页面不再自己调，避免双倍缩放。
+    return false;
 }
 
 } // namespace ui

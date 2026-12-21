@@ -20,6 +20,7 @@
 // 逐帧平移补偿（垂直条 x 不受滚动影响，零补偿）。
 // ============================================================
 #include "PageControls.h"
+#include "core/Text.h"
 #include "Pages.h"
 #include "../MainUI.h"
 #include "../win/RegionSystem.h"
@@ -117,9 +118,8 @@ static void drawSubPane(RenderDevice* dev, const Rect& r, const char* name,
     ThemeColors& c = currentColors();
     float s = g_uiCtx.scale;
     drawRoundedRect(dev, r, bg, 6.0f * s);
-    char label[48];
-    snprintf(label, sizeof(label), "%s %d%%", name, (int)(pct * 100.0f + 0.5f));
-    pctl::drawTextCentered(dev, f, label, r,
+    const std::string label = ui::fmt("%s %d%%", name, (int)(pct * 100.0f + 0.5f));
+    pctl::drawTextCentered(dev, f, label.c_str(), r,
                            Color(c.text.r, c.text.g, c.text.b, 210.0f / 255.0f));
 }
 
@@ -328,6 +328,7 @@ void RegisterSplitterPage(PageHandlerRegistry& reg) {
     h.drag    = dragSplitterPage;
     h.release = releaseSplitterPage;
     h.collect = collectSplitterPage;
+    h.scrollRegionId = spg::REGION_ID;
     reg.registerHandler("page_splitter", h);
 }
 

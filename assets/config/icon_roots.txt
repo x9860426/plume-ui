@@ -1,0 +1,7 @@
+# 图标选择悬浮窗的「来源根」清单（icon_pick）——一行一个目录，# 开头是注释
+# 相对路径按 exe 目录解析；也可以写绝对路径（跨项目扫图，例：D:/1沙盒游戏/xxx/assets/images）
+# 目录不在就静默跳过，不会报错；改完不用重编译，下次开窗重新扫盘。
+assets/images
+engine/textures
+# D:/1沙盒游戏/第四代/0-sandbox game-12/0-Release/assets/images
+# D:/1沙盒游戏/杂备份/1--第一代/assets/images

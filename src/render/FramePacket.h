@@ -32,7 +32,9 @@ struct FramePacket {
             ResetScissor,   // 禁用裁剪
             Draw,           // 几何切片 + 纹理 + SDF 参数（全部已变换）
             CreateTex,      // texId/texW/texH + pixels 切片 [pixOff, pixOff+pixLen)
+            UpdateTex,      // 同尺寸整块替换纹理像素：texId/texW/texH + pixels 切片
             DestroyTex,     // texId（按录制序执行，帧内重建图集安全）
+            SetTexFilter,   // tex = 逻辑 id；textured = 1 双线性 / 0 最近邻
         } kind;
         float cr = 0, cg = 0, cb = 0, ca = 1;          // Clear
         int   x = 0, y = 0, w = 0, h = 0;              // Viewport/SetScissor/BeginFrame
@@ -43,15 +45,18 @@ struct FramePacket {
         float sx0 = 0, sy0 = 0, sw0 = 0, sh0 = 0;      // SDF rect（已乘缩放）
         float rtl = 0, rtr = 0, rbr = 0, rbl = 0;      // 圆角（按模式语义已乘）
         float thk = 0, aa = 1;                         // 边框厚度（已乘）/ AA 开关
-        // 页面坐标变换（倾斜页面）：屏幕 → 页面 的逆单应（行主序 3×3，
-        // 每行取 xyz）。pageOn=0 时忽略——SDF 回到屏幕坐标语义。
-        int   pageOn = 0;
-        float pr0[3] = {1, 0, 0};
-        float pr1[3] = {0, 1, 0};
-        float pr2[3] = {0, 0, 1};
+        float rot = 0;                                 // SDF 图元整体旋转角（度，模式 1/3 用）
+
         float rw = 0, rh = 0;                          // resolution 快照（录制侧 w_/h_）
+        // 页面坐标系 SDF（倾斜页面）：屏幕 → 页面 逆单应（行主序 3×3）逐条快照，
+        // 保证录制/回放与直通完全一致；pageOn=0 时这 9 个数不参与求值。
+        uint8_t pageOn = 0;
+        uint8_t fsaa = 0;                              // Present：全屏抗锯齿（FSAA）开关快照
+        float fstr = 1.0f;                             // Present：FSAA 强度快照（0..1 混合比例）
+        float pInv[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         uint32_t texId = 0; int texW = 0, texH = 0;    // CreateTex
         uint32_t pixOff = 0, pixLen = 0;               // CreateTex 像素池切片
+        uint8_t sdfTex = 0;                            // CreateTex: 1 = SDF 距离场纹理（A 通道存距离）
     };
     std::vector<Cmd> cmds;
 
@@ -64,13 +69,12 @@ struct FramePacket {
         int    sdfMode = 0;
         float  sdfX = 0, sdfY = 0, sdfW = 0, sdfH = 0;
         float  sdfRadiusTL = 0, sdfRadiusTR = 0, sdfRadiusBR = 0, sdfRadiusBL = 0;
-        float  sdfThickness = 0, aaOn = 1;
-        // 页面坐标变换（同 Cmd：屏幕 → 页面 逆单应行向量；pageOn=0 忽略）
-        int    pageOn = 0;
-        float  pr0[3] = {1, 0, 0};
-        float  pr1[3] = {0, 1, 0};
-        float  pr2[3] = {0, 0, 1};
+        float  sdfThickness = 0, aaOn = 1;   // aaOn = 矢量图软边强度倍数（0 = 硬边）
         int    scissorOn = 0, scX = 0, scY = 0, scW = 0, scH = 0;
+        float  rot = 0;                      // SDF 图元整体旋转角（度，模式 1/3）
+        uint8_t pageOn = 0;                  // 倾斜页面坐标系（页面坐标 SDF）
+        float  pInv[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // 屏幕 → 页面 逆单应（行主序）
+        uint8_t sdfKind = 0;                 // 纹理类型：0 普通 / 1 图片覆盖率场 / 2 字体覆盖率场
     };
     struct VKTexCmd {
         bool destroy = false;      // true=销毁（回放帧末 retired 释放）

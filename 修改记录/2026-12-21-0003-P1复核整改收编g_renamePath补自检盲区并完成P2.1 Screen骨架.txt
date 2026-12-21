@@ -1,0 +1,44 @@
+一句话：P1 复核遗留清零（g_renamePath 并入 store()、自检脚本补 static 盲区、ModPage_Types.h 自包含）+ P2.1 Screen 骨架完成（注册表 + BSP 分割 + .layout 序列化 + 内容层接入 + Demo Screen）
+
+原因：独立检查 AI P1 复核 PASS 附 1 条必补漏项（WinHandlers_ModFile.cpp:191 g_renamePath 未收编）与 2 条观察项（no-static-var 正则抓不到无 = 的 static 形态；ModPage_Types.h 非自包含等小瑕疵）；用户指示「注意后 P2 开始」→ 按《设计-骨架爆改计划》§4 P2.1 开工
+
+改动：
+【P1 复核遗留】
+- src/ui/win/WinHandlers_ModFile.cpp：删除 static std::string g_renamePath；modfile::Store 末尾追加字段 renamePath（注释说明）；原 10 处引用全部改 store().renamePath（renamePath 方法名不动）
+- tools/check_rules.ps1：no-static-var 改为专用行判定 Test-StaticVarLine：抓 static 可变变量的三种写法（static T x = ...; / static T x; / static T x{...};，模板带括号如 std::function<void(const char*)> g_sink; 先剥模板再判）；不误报 static const / constexpr / inline、静态函数声明定义、const 函数指针表；-SelfTest 扩到 no-static-var 4 坏例（inited= / g_renamePath; / flag{true}; / std::function g_sink;）+ 5 好例（const / constexpr / 函数定义 / const 函数指针表 / inline 函数）；main loop 同走 Test-StaticVarLine
+- tools/check_rules_whitelist.txt：头注释口径更新（只留显式 service 单例 / 进程级 once / thread_local 临时缓冲 / 跨窗握手旧账四类）；补新命中文件理由：Basic_Debug.cpp（显式 service 日志缓冲）、WinHandlers_LuaWindow.cpp（宿主回调 sink 单例）、WinHandlers_UIPage.cpp（待打开页 id + 回调 sink）、WinHandlers_FileConfirm.cpp（确认窗单向握手上下文）、ModEdit_Common.cpp / ModPage_Tpl_Layers.cpp / ModPage_Tpl_LayerDraw.cpp / ElemPropPanel_Body2.cpp / ElemPropPanel_Internal.h（thread_local 绘制/解析临时缓冲）、WinHandlers_AssetData.cpp（跨窗服务旧账，P2.4 迁 Space 时归位）
+- src/ui/win/ModPage_Types.h：改为自包含头（自带 include 块 + namespace ui { namespace modpage { ... } } 包裹；原 WinHandlers_ModPage.h 的常量段 62~349 行一并迁入）；WinHandlers_ModPage.h 缩为 663 行（include 完头后直接 include ModPage_Types.h，再续写 CardItem 等）；ModPage_Types.h 914 行；单测 g++ -std=c++17 -fsyntax-only 单独 #include "ui/win/ModPage_Types.h" exit 0
+- src/ui/win/ModPage_ItemRender.h：8~14 行声明里多余空白合并为单空格
+
+【P2.1 Screen 骨架 · 新目录 src/ui/screen/】
+- ScreenTypes.h（93 行）：数据模型 ScreenDef / AreaDef / StripDef / SplitDef / EdgeDef（2.2 预留）/ PointerEvent（含末尾追加 scroll）；常量 kSplitHitDp{24.0f}（触屏热区单源）、kSplitMinRatio=0.08、kSplitLineDp/kSplitHotLineDp、kScreenLayoutVersion=1
+- Screen.h（100 行）+ Screen.cpp（288 行）：SplitNode（BSP）/ Area（运行时：rect/content/scale/visible/state）/ Screen（def/nodes/areas/bounds/maximized/savedRects/dragSplit/hoverSplit/captureArea/layoutDirty/drawCount）；API：addArea / splitArea / setSplitRatio / addStrip / maximizeArea（再调一次还原）/ restoreMaximized / layoutScreen / findArea / findSplit / rebuildFromDef / screenShutdown；命中带 bar 厚度 = toPx(kSplitHitDp, scale)
+- ScreenLayout.cpp（172 行）：.layout 文本格式（version= / screen= / area= / strip= / split=，只存拓扑与比例）；saveScreenLayout（目录 ensureDir 后写盘，路 assetPath/writeFileUtf8 单源）/ loadScreenLayout（无 version 行视为 v0）/ migrateScreen（v0→v1：补缺 spaceType、空页补一块；返回当前版本）
+- ScreenSystem.cpp（251 行）：screenUpdate（统一指针路由：①分割线拖拽捕获中→改比例、松开落 layoutDirty；②按下先命分割线热区（≥24dp）再 Area；③按住移动回捕获 Area drag；④松开回捕获 Area release（成对）；⑤hover：分割线高亮 + Area hover；⑥wheel：命中 Area 的 Space）；screenRender（逐 Area setScissorRect(area.rect) → Area 底 → drawStrips → SpaceType::render → resetScissorRect → 分割线/抓手）；screenCollectText
+- SpaceRegistry.h（47 行）+ SpaceRegistry.cpp（51 行）：SpaceType 结构（init/shutdown/render/click/hover/wheel/drag/release/collectText）；registerSpace / findSpace / listSpaceIds / registerBuiltinSpaces；宏 REGISTER_SPACE；查表用 strcmp 循环无 if(id=="") 分派
+- BuiltinSpaces.h（16 行）：extern kSpaceView3d / kSpaceProps
+- SpaceView3d.cpp（170 行）："view.3d" 3D 视口 Space（View3dState：yaw/pitch/zoom；透视投影线框立方体 + 地面网格；拖动旋转、滚轮缩放；文字用 wctl::drawTextScaled；只画 area.content）
+- SpaceProps.cpp（137 行）："props" 属性面板 Space（PropsState：6 行属性 + 显示网格/吸附对齐可点开关 + hover 行高亮）
+- ScreenDemo.h（27 行）+ ScreenDemo.cpp（143 行）：AppContent "screen_demo" 回调（init 读 userdata/screens/demo.layout 失败则建默认并写盘；update 接 contentBounds(顶栏下方) + screenUpdate + 松开鼠标有改动存盘；render → screenRender；resize/collectText/shutdown）；日志标签 [screen]
+- src/app/AppContent.cpp：include ../ui/screen/ScreenDemo.h；registerBuiltinAppContents() 末尾 registerAppContent({ "screen_demo", screen::screenDemo* })（旧 "main"/"start"/"test" 零改动）
+- CMakeLists.txt：UI_ENGINE_UI_SOURCES 增 "${SRC}/ui/screen/*.cpp"（系统层进 ui_engine 库，不进 sandbox_business）
+- tools/check_rules_whitelist.txt：新增 4 条（SpaceRegistry.cpp no-static-var 显式 service；SpaceView3d.cpp / SpaceProps.cpp / ScreenDemo.cpp no-bare-new，§6 允许 screen 系统实现内部工厂分配）
+- 文档：检查方案-骨架爆改.md 增 P1 复核补丁 + P2.1 完成基线；设计-骨架爆改计划.md 标 P2.1 已完成；系统派发清单.md 派发点总表增「页面骨架 Screen/Area/Strip/Space」一行；平台↔项目根副本已同步
+
+系统文件改动单列理由（N7）：
+- CMakeLists.txt：仅 UI_ENGINE_UI_SOURCES GLOB 增加 "${SRC}/ui/screen/*.cpp"（新骨架目录纳入 ui_engine 静态库，不改目标/依赖/编译选项/库边界）
+- 未改 WindowManager / LayerStack / RegionSystem / 配置表结构 / AppWindow.cpp（内容层接入走既有 AppContentHandler 注册表，零框架改动）
+
+验证：
+- 全量 clean 重编 build_p21_final.log：exit 0，errors 0，本工程 warnings 0（32 条全是 deps/lua-5.4/luaconf.h 第三方 LUA_USE_WINDOWS 重定义）
+- tools/check_rules.ps1：全量扫描 exit 0，违规 0（8 规则全 0；白名单压掉 59 条）；-SelfTest exit 0
+- 行数：src/ui/screen 最大 288 行（Screen.cpp）；ModPage.h 663 / ModPage_Types.h 914 ≤ 1000
+- 冒烟 verify.ps1：核心 6 项 PASS（产物比源码新 / 进程存活 4s / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- Demo 日志实证（--content screen_demo --contentafter 1.0，各跑 4~5 秒，未截图/未界面自动化）：
+  · 首次（无 demo.layout）：[screen] layout save userdata/screens/demo.layout: ok；areas=2 splits=1 ratio=0.720；area0 view.3d rect=(0,0,922,720)；area1 props rect=(922,0,358,720) content=(922,36,358,684) state=ok；文件内容：version=1 / screen=demo / area=0|view.3d|view.3d / area=1|props|props / strip=1|0|30.000|1|header|属性 / split=0|V|0.720000|0|1
+  · 二次启动：[screen] layout load ok ... (v1 areas=2 splits=1) + demo layout loaded ratio=0.720
+  · 删 version 行 + 改 ratio=0.600 后启动：[screen] migrateScreen: 'demo' v0 -> v1 → ratio=0.600（rect 768/512）→ 迁移与读回链路通
+  · 测试后已删档重生成默认 demo.layout（0.72）
+- 未肉眼验收（3D 视口/属性面板观感、拖分割线手感、滚轮缩放、最大化/开关点击均待用户肉眼）；未 commit 未 push
+
+遗留：P2.2（共享顶点/边拓扑 + 拆分/合并/虚线预览 + 拖出拆分/合并 + 触屏长按手势）待开工；2.2 才把 EdgeDef 拓扑启用；新 Space 用法见设计文档 §8.3 + Screen.h 头注释；白名单其余 static 旧账待后续收编

@@ -1,0 +1,40 @@
+一句话：加两层防线——构建期把 check_rules.ps1 接进 CMake（违规直接编译失败）+ 运行期新增 ViolationSystem（不规范调用自动打 [VIOLATION] 日志 + 屏幕顶部红条 + F2 第 5 标签「违规」页，内置 11 类校验点，--violationtest 可一次触发验证）
+
+原因：用户要求「写一套报错机制，不规范瞎调用程序自己提醒，不用天天检查」（两层方案获用户确认：两层改完编译）
+
+改动：
+【第一层 · 构建期拦截（CMake，系统文件改动单列理由：构建期强制规范扫描）】
+- CMakeLists.txt：`UI_ENGINE_UI_SOURCES` glob 加 `${SRC}/ui/diag/*.cpp`（新系统层目录）；新增 `check_rules` 自定义目标（`find_program(PWSH_EXECUTABLE NAMES pwsh pwsh.exe)` → `add_custom_target(check_rules ALL COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -File tools/check_rules.ps1 …)`），`add_dependencies(plume_ui check_rules)`，末尾 `if(TARGET check_rules) add_dependencies(ui_core_test check_rules)`；未找到 pwsh 给 WARNING 不阻断。
+【第二层 · 运行期违规自检】
+- 新增 `src/ui/diag/ViolationSystem.h/.cpp`（独立系统层，service `violation::svc()` 进程唯一 mutex 保护）：`report(code,file,line,fmt,…)` / 宏 `UI_VIOLATION(code, …)`；去重（code+位置+文案一条记录 hits 累加，上限 kRecentMax=16 丢最旧）；首次出现打 `[VIOLATION][CODE] 文件:行 文案 (累计第N次)`（重复只累计不刷屏）；`totalCount/uniqueCount/records/clear/setToastEnabled/toastEnabled/setLogEnabled/logEnabled`；`renderOverlay(dev,scale)` 屏幕顶部居中红色圆角条（标题下方 6px；第一行 `引擎违规 xN [CODE] 文案 (xHits)`，第二行 `文件:行 → 正确写法见《扩展指南》/ 详情看 F2 调试窗「违规」页与日志 [VIOLATION]`；无违规不画；`PLUME_NO_VIOLATION_TOAST=1` 关红条）；`logState(tag)`。
+- `AppWindow.cpp`：include ViolationSystem.h；frame() HUD 层 `drawFloatTextOverlay()` 之后、`g_touch.endFrame()` 之前调 `violation::renderOverlay(device_, scale)`（HUD 最高层，压 toast/浮字；在 segHudMs 段内）。
+- `Basic_Debug.cpp`：`TABS={"性能","状态","输入","日志","违规"}`、`TAB_COUNT=5`；`pageContentH(4)`；新增 `dbgPageViolations`（标题行 `累计 N 次 / 去重 M 条 / 红条:开/关` + 去重记录倒序 `[CODE] 文案 (文件:行 xHits)`，空显「暂无违规（干净）」）；renderDebug 路由 `tabSel==3 日志 else 违规`。
+- 内置校验点（埋点）：
+  · `SpaceRegistry.cpp:21` registerSpace 空 id → SPACE_BAD_ID
+  · `ScreenShare.cpp:118` initAreaSpace 未注册 spaceType → SCREEN_UNKNOWN_SPACE
+  · `ScreenShare.cpp` `screenSetRendering/screenIsRendering`（ScreenService 末尾加 `bool rendering=false`）+ `Screen.h` 声明；`ScreenSystem.cpp screenRender` 入口 RAII `RenderPhaseGuard` 置位
+  · `Screen.cpp` addArea（渲染期拒绝/宽高≤0 → SCREEN_BAD_ARG）、splitArea（渲染期拒绝/未知目标 SCREEN_UNKNOWN_AREA/ratio 越界或 NaN SCREEN_BAD_RATIO）、setSplitRatio（渲染期拒绝/ratio 越界 SCREEN_BAD_RATIO/未知 split SCREEN_UNKNOWN_SPLIT）、mergeArea（渲染期拒绝/未知 Area SCREEN_UNKNOWN_AREA）、maximizeArea（渲染期拒绝/未知 Area SCREEN_UNKNOWN_AREA）、screenShutdown（渲染期拒绝）
+  · `ScreenLayout.cpp` applyScreenDef（渲染期拒绝）
+  · `TipSystem.cpp:78/82` declare 空 id → TIP_BAD_ID、shape 越界 → TIP_BAD_SHAPE（夹回 Arrow）
+  · `I18n.cpp:82` tr 缺 key → I18N_MISSING_KEY（返回 key 原样）
+  · `UndoStack.cpp:20` push(nullptr) → UNDO_NULL_CMD
+- `UiMain.cpp`：`--violationtest S` 自测入口（Cli 字段/parse/CliTimer `violStep`/tick 块）：依次触发 12 次（含临时 Screen 上越界比例，不污染主 Screen 布局；模拟渲染期 `screenSetRendering(true)` 后 maximizeArea 被拒绝）；include ViolationSystem.h。
+【文档（平台+项目根同步）】
+- `检查方案-P3商业化补课.md`：版本行更新；新增 §2.14「两层防线」；§3 编译行注明构建自动跑 check_rules + 新增 `--violationtest` 命令行。
+- `扩展指南.md`：§4 接入速查加「发现/拦截不规范瞎调用」行（两层用法+违规码表）；§5 验证命令更新（构建自动跑 check_rules；--violationtest）。
+- `引擎模块清单.md`：+「两层防线」行（含 CMake 两处改动单列理由）；`系统派发清单.md`：+ 两层防线派发行。
+
+验证：
+- clean 重编 `build_violation_final.log`：exit 0、0 error、本工程 0 warning（32 条 lua 基线）；构建日志含 `[0%] 规范自检 check_rules.ps1（违规使构建失败）` → `PASS：违规清零` → `Built target check_rules`（第一层生效）
+- 反向探针：临时写 `src/ui/screen/TmpViolationProbe.cpp`（含 `new int(1)`）→ `cmake --build` **exit 2**：`[no-bare-new] … 合计违规 1 条 / FAIL：存在未白名单违规`；删除后重编 exit 0（`PASS：违规清零`）——违规确实挡住编译
+- `ui_core_test.exe`：36 passed, 0 failed（exit 0）
+- `verify.ps1`：核心 6 项 PASS（产物比源码新 exe=16:20:21 / 存活 / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- `--gl --content screen_demo --contentafter 0.6 --violationtest 1.2`（4.4s alive=True 无[E]）：`[VIOLATION][SPACE_BAD_ID] SpaceRegistry.cpp:21 … (累计第1次)` → SCREEN_UNKNOWN_SPACE(2) → SCREEN_UNKNOWN_SPLIT(3) → SCREEN_UNKNOWN_AREA(4/5) → SCREEN_MUTATE_IN_RENDER(6，maximizeArea 被拒绝) → SCREEN_BAD_RATIO(7/8) → TIP_BAD_ID(9) → TIP_BAD_SHAPE(10) → I18N_MISSING_KEY(11) → UNDO_NULL_CMD(12) → `[violation] state violationtest: total=12 unique=12 toast=1 log=1 last=[UNDO_NULL_CMD] …` + 12 条记录 → `violationtest: done total=12 unique=12`
+- 正常页面零误报：`--gl --content ime_test --contentafter 0.6`（3.4s alive=True）：日志无 `[VIOLATION]`、无 `[E]`
+- 未肉眼验收（违规红条观感 / F2 第 5 标签「违规」页排版滚动 / 中文文案截断）；未 commit 未 push
+
+系统文件改动单列理由（N7）：CMakeLists.txt（diag glob + check_rules 构建前置目标 = 两层防线本体）；AppWindow.cpp（HUD 层加一行 renderOverlay，帧序层级不变）；Basic_Debug.cpp（F2 标签 4→5 + 违规页）；Screen.cpp/ScreenLayout.cpp/ScreenShare.cpp/Screen.h/ScreenSystem.cpp（渲染期护栏 + 参数校验埋点，不改变正常调用行为）；SpaceRegistry/TipSystem/I18n/UndoStack（入口参数校验埋点）；UiMain.cpp（--violationtest 自测入口）。未改 WindowManager/LayerStack/RegionSystem/WindowConfig/WindowInstance。
+
+备份：收尾快照 F:\0-Plume-UI\备份\Plume-UI-engine-20261221-two-lines（不含 0-Release，src 哈希一致）；前序 -P3.3-P4-r2 / -P3.3-P4 / -P3.2-r3-full
+
+遗留：正常页面若业务新代码误调用会立即出现 [VIOLATION] 日志+红条（预期行为）；Android 真机/界面观感仍待用户验收；旧页迁移另行排期

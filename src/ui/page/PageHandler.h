@@ -84,6 +84,9 @@ struct PageHandler {
     void (*release)(PageEnv& env, const Vec2& m) = nullptr;
     // 字体图集预热：页面全部固定文案（collectText 汇总调用）
     void (*collect)(std::string& out) = nullptr;
+    // 触摸适配（2026-12-17）：本页主滚动区的 RegionSystem id（无滚动区 = nullptr）。
+    // 框架在触摸单指滑动时用 g_regions.scrollBy(vwin, scrollRegionId, 0, dy) 滚内容。
+    const char* scrollRegionId = nullptr;
 };
 
 // ---- 注册表（每应用一份，MainUI 持有；注册幂等可重复调用） ----

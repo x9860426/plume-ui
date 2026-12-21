@@ -1,0 +1,337 @@
+{
+  "name": "珊瑚",
+  "colors": {
+    "bg1": [
+      40,
+      20,
+      20
+    ],
+    "bg2": [
+      70,
+      30,
+      30
+    ],
+    "bg3": [
+      96,
+      40,
+      40
+    ],
+    "bg4": [
+      124,
+      52,
+      48
+    ],
+    "text": [
+      255,
+      238,
+      232
+    ],
+    "title": [
+      255,
+      138,
+      120
+    ],
+    "accent": [
+      255,
+      111,
+      97
+    ],
+    "accent2": [
+      255,
+      171,
+      145
+    ],
+    "btnBg1": [
+      255,
+      111,
+      97
+    ],
+    "btnBg2": [
+      226,
+      74,
+      64
+    ],
+    "btnHover1": [
+      255,
+      138,
+      120
+    ],
+    "btnHover2": [
+      255,
+      111,
+      97
+    ],
+    "btnPressed": [
+      168,
+      44,
+      36
+    ],
+    "btnText": [
+      40,
+      16,
+      14
+    ],
+    "btnBorder": [
+      255,
+      138,
+      120
+    ],
+    "btnHoverBorder": [
+      255,
+      171,
+      145
+    ],
+    "inputBg": [
+      52,
+      24,
+      22
+    ],
+    "inputBorder": [
+      255,
+      111,
+      97
+    ],
+    "inputText": [
+      255,
+      238,
+      232
+    ],
+    "toggleOffBg": [
+      96,
+      40,
+      40
+    ],
+    "toggleOnBg": [
+      255,
+      111,
+      97
+    ],
+    "toggleOffBorder": [
+      255,
+      171,
+      145
+    ],
+    "toggleOnBorder": [
+      226,
+      74,
+      64
+    ],
+    "toggleOffSlider": [
+      255,
+      238,
+      232
+    ],
+    "toggleOnSlider": [
+      40,
+      16,
+      14
+    ],
+    "sliderGroove": [
+      96,
+      40,
+      40
+    ],
+    "sliderHandle": [
+      255,
+      138,
+      120
+    ],
+    "sliderHandleBorder": [
+      255,
+      171,
+      145
+    ],
+    "checkBorder": [
+      255,
+      111,
+      97
+    ],
+    "checkBg": [
+      52,
+      24,
+      22
+    ],
+    "checkCheckedBg": [
+      255,
+      171,
+      145
+    ],
+    "checkCheckedBorder": [
+      226,
+      74,
+      64
+    ],
+    "tabBg": [
+      70,
+      30,
+      30
+    ],
+    "tabSelBg": [
+      255,
+      111,
+      97
+    ],
+    "tabText": [
+      255,
+      226,
+      218
+    ],
+    "tabSelText": [
+      40,
+      16,
+      14
+    ],
+    "menuBg": [
+      40,
+      20,
+      20
+    ],
+    "menuText": [
+      255,
+      226,
+      218
+    ],
+    "menuSelBg": [
+      255,
+      111,
+      97
+    ],
+    "menuSelText": [
+      40,
+      16,
+      14
+    ],
+    "toolbarBg": [
+      40,
+      20,
+      20
+    ],
+    "toolbarHoverBg": [
+      96,
+      40,
+      40
+    ],
+    "statusBg": [
+      40,
+      20,
+      20
+    ],
+    "statusText": [
+      255,
+      171,
+      145
+    ],
+    "groupBorder": [
+      255,
+      111,
+      97
+    ],
+    "groupTitleBg": [
+      70,
+      30,
+      30
+    ],
+    "groupTitle": [
+      255,
+      238,
+      232
+    ],
+    "cardBg1": [
+      96,
+      40,
+      40
+    ],
+    "cardBg2": [
+      70,
+      30,
+      30
+    ],
+    "cardHoverBg1": [
+      124,
+      52,
+      48
+    ],
+    "cardHoverBg2": [
+      96,
+      40,
+      40
+    ],
+    "listBg": [
+      70,
+      30,
+      30
+    ],
+    "listBorder": [
+      255,
+      138,
+      120
+    ],
+    "listText": [
+      255,
+      238,
+      232
+    ],
+    "listSelBg": [
+      255,
+      111,
+      97
+    ],
+    "useGradient": true,
+    "antialias": true,
+    "btnRadius": 14,
+    "inputRadius": 12,
+    "toggleW": 56,
+    "toggleH": 30,
+    "toggleRadius": 14,
+    "toggleStyle": 3,
+    "checkRadius": 6,
+    "tabRadius": 14,
+    "groupRadius": 14,
+    "cardRadius": 14
+  },
+  "texts": {
+    "windowTitle": "珊瑚",
+    "titleText": "珊瑚 UI 模板",
+    "statusMsg": "阳光明媚",
+    "demoGroupTitle": "交互控件演示",
+    "hSliderLabel": "水平滑动条：",
+    "vSliderLabel": "垂直滑动条：",
+    "toggleLabel": "自定义开关：",
+    "check1Text": "选项 1",
+    "check2Text": "选项 2",
+    "comboLabel": "下拉选择：",
+    "tab1Title": "概览",
+    "tab2Title": "列表",
+    "tab1Content": "清凉夏日风格，蓝天与阳光",
+    "refreshBtnText": "刷新样式",
+    "fontName": "Segoe UI",
+    "loginTitle": "登录",
+    "loginIcon": "[USER]",
+    "settingsTitle": "设置",
+    "aboutTitle": "关于",
+    "cardTexts": [
+      "登录窗口",
+      "设置窗口",
+      "关于窗口",
+      "消息盒子"
+    ],
+    "comboItems": [
+      "选项 A",
+      "选项 B",
+      "选项 C",
+      "选项 D"
+    ],
+    "listItems": [
+      "项目 1",
+      "项目 2",
+      "项目 3",
+      "项目 4"
+    ],
+    "menuLabels": [
+      "文件",
+      "视图",
+      "帮助"
+    ]
+  },
+  "bgType": 0
+}

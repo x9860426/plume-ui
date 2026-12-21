@@ -1,0 +1,11 @@
+一句话：F 盘 4 个项目根目录应用文件夹图标（方案 A 彩色文件夹造型，Plume-UI 中心为 鸟.png 徽记）
+
+原因：用户反馈 4 个项目目前没有图标，分不清、维护运行不方便，要求使用已生成的图标
+
+改动：
+- F:\0-AIStation\、F:\0-minixlu\、F:\0-Plume-UI\、F:\0-Vastbox\ 各新增 folder-icon.ico（隐藏+系统）与 desktop.ini（隐藏+系统，内容 [.ShellClassInfo] / IconResource=folder-icon.ico,0）
+- 四个项目根目录加只读属性（Windows 里文件夹只读 = 已自定义图标标记，不影响目录内写文件）
+- 以上由 tools\folder_icons\make_icons.py --apply a 执行（对应 out\a\*.ico：AIStation 蓝·芯片 / minixlu 橙·M / Plume-UI 紫·鸟.png / Vastbox 绿·方块）
+
+验证：SHGetFileInfo(SHGFI_ICON|SHGFI_LARGEICON) 取 4 个文件夹的图标均解析为自定义彩色图标（非系统默认黄文件夹）；已执行 SHChangeNotify + ie4uinit -show 刷新图标缓存
+遗留：用户未明确选 A 或 B，默认应用了方案 A；要换方案 B 只需在 tools\folder_icons\ 下运行 `python make_icons.py --apply b`（会覆盖同名文件）

@@ -1,0 +1,17 @@
+# 2026-12-17 17:30 主页加入可视化 UI 入口 + 主界面触摸滚动适配
+
+## 1) 入口
+- MainUI.h 底栏 BOTTOM_BTNS：新增「可视化UI」→ open:mod_page（同 F5）；「保存」改名「设置」→ open:settings（同 F4）；保留「自定义颜色」→ theme_studio
+- MainUI.cpp INFO_HINT 旧过期提示改为「F2 层级  F4 设置  F5 可视化UI  F11 全屏」
+- 说明：「其他」页（Pages_Options WALL）仍是悬浮窗按钮墙
+
+## 2) 触摸适配
+- 原因：旧主界面页框架只接鼠标/滚轮，页面内容只能用滚轮或拖滚动条滚，触摸单指滑不动；悬浮窗系统(WindowManager)早有触摸滚动，页面没有。
+- PageHandler 新增 scrollRegionId 字段；Overview/Options/Directory/Splitter 注册时填各自 REGION_ID
+- MainUI::update：识别 isTouch = in.lastPointerWasTouch()；触摸按下且页面 click 未消费拖拽（pageDragging_=false）→ 进入 touchScrollArmed_，按住移动时用 g_regions.scrollBy(vwin_.id, scrollRegionId, 0, lastY-m.y) 滚当前页（与悬浮窗触摸滚动同口径）；滑条/分割条等页面已消费拖拽的控件仍走原拖拽链
+- MainUI.h 新增 touchScrollArmed_ / touchScrollLast_ 成员
+
+## 验证
+- Release 全量编译 0 error / 0 warning
+- 冒烟截图确认底栏显示「可视化UI / 自定义颜色 / 设置」与新提示行
+- 触摸滑动未在真实触摸设备上肉眼验证

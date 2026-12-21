@@ -1,0 +1,337 @@
+{
+  "name": "午夜",
+  "colors": {
+    "bg1": [
+      6,
+      10,
+      30
+    ],
+    "bg2": [
+      12,
+      20,
+      54
+    ],
+    "bg3": [
+      18,
+      28,
+      74
+    ],
+    "bg4": [
+      24,
+      38,
+      96
+    ],
+    "text": [
+      226,
+      234,
+      255
+    ],
+    "title": [
+      130,
+      170,
+      255
+    ],
+    "accent": [
+      88,
+      101,
+      242
+    ],
+    "accent2": [
+      124,
+      196,
+      255
+    ],
+    "btnBg1": [
+      88,
+      101,
+      242
+    ],
+    "btnBg2": [
+      54,
+      63,
+      178
+    ],
+    "btnHover1": [
+      116,
+      130,
+      255
+    ],
+    "btnHover2": [
+      88,
+      101,
+      242
+    ],
+    "btnPressed": [
+      38,
+      44,
+      128
+    ],
+    "btnText": [
+      255,
+      255,
+      255
+    ],
+    "btnBorder": [
+      130,
+      170,
+      255
+    ],
+    "btnHoverBorder": [
+      124,
+      196,
+      255
+    ],
+    "inputBg": [
+      10,
+      16,
+      42
+    ],
+    "inputBorder": [
+      88,
+      101,
+      242
+    ],
+    "inputText": [
+      226,
+      234,
+      255
+    ],
+    "toggleOffBg": [
+      18,
+      28,
+      74
+    ],
+    "toggleOnBg": [
+      88,
+      101,
+      242
+    ],
+    "toggleOffBorder": [
+      124,
+      196,
+      255
+    ],
+    "toggleOnBorder": [
+      54,
+      63,
+      178
+    ],
+    "toggleOffSlider": [
+      255,
+      255,
+      255
+    ],
+    "toggleOnSlider": [
+      255,
+      255,
+      255
+    ],
+    "sliderGroove": [
+      18,
+      28,
+      74
+    ],
+    "sliderHandle": [
+      88,
+      101,
+      242
+    ],
+    "sliderHandleBorder": [
+      124,
+      196,
+      255
+    ],
+    "checkBorder": [
+      88,
+      101,
+      242
+    ],
+    "checkBg": [
+      10,
+      16,
+      42
+    ],
+    "checkCheckedBg": [
+      88,
+      101,
+      242
+    ],
+    "checkCheckedBorder": [
+      54,
+      63,
+      178
+    ],
+    "tabBg": [
+      12,
+      20,
+      54
+    ],
+    "tabSelBg": [
+      88,
+      101,
+      242
+    ],
+    "tabText": [
+      210,
+      220,
+      255
+    ],
+    "tabSelText": [
+      255,
+      255,
+      255
+    ],
+    "menuBg": [
+      6,
+      10,
+      30
+    ],
+    "menuText": [
+      210,
+      220,
+      255
+    ],
+    "menuSelBg": [
+      88,
+      101,
+      242
+    ],
+    "menuSelText": [
+      255,
+      255,
+      255
+    ],
+    "toolbarBg": [
+      6,
+      10,
+      30
+    ],
+    "toolbarHoverBg": [
+      18,
+      28,
+      74
+    ],
+    "statusBg": [
+      6,
+      10,
+      30
+    ],
+    "statusText": [
+      124,
+      196,
+      255
+    ],
+    "groupBorder": [
+      88,
+      101,
+      242
+    ],
+    "groupTitleBg": [
+      12,
+      20,
+      54
+    ],
+    "groupTitle": [
+      226,
+      234,
+      255
+    ],
+    "cardBg1": [
+      18,
+      28,
+      74
+    ],
+    "cardBg2": [
+      12,
+      20,
+      54
+    ],
+    "cardHoverBg1": [
+      24,
+      38,
+      96
+    ],
+    "cardHoverBg2": [
+      18,
+      28,
+      74
+    ],
+    "listBg": [
+      12,
+      20,
+      54
+    ],
+    "listBorder": [
+      130,
+      170,
+      255
+    ],
+    "listText": [
+      226,
+      234,
+      255
+    ],
+    "listSelBg": [
+      88,
+      101,
+      242
+    ],
+    "useGradient": true,
+    "antialias": true,
+    "btnRadius": 14,
+    "inputRadius": 12,
+    "toggleW": 56,
+    "toggleH": 30,
+    "toggleRadius": 14,
+    "toggleStyle": 3,
+    "checkRadius": 6,
+    "tabRadius": 14,
+    "groupRadius": 14,
+    "cardRadius": 14
+  },
+  "texts": {
+    "windowTitle": "午夜",
+    "titleText": "午夜 UI 模板",
+    "statusMsg": "阳光明媚",
+    "demoGroupTitle": "交互控件演示",
+    "hSliderLabel": "水平滑动条：",
+    "vSliderLabel": "垂直滑动条：",
+    "toggleLabel": "自定义开关：",
+    "check1Text": "选项 1",
+    "check2Text": "选项 2",
+    "comboLabel": "下拉选择：",
+    "tab1Title": "概览",
+    "tab2Title": "列表",
+    "tab1Content": "清凉夏日风格，蓝天与阳光",
+    "refreshBtnText": "刷新样式",
+    "fontName": "Segoe UI",
+    "loginTitle": "登录",
+    "loginIcon": "[USER]",
+    "settingsTitle": "设置",
+    "aboutTitle": "关于",
+    "cardTexts": [
+      "登录窗口",
+      "设置窗口",
+      "关于窗口",
+      "消息盒子"
+    ],
+    "comboItems": [
+      "选项 A",
+      "选项 B",
+      "选项 C",
+      "选项 D"
+    ],
+    "listItems": [
+      "项目 1",
+      "项目 2",
+      "项目 3",
+      "项目 4"
+    ],
+    "menuLabels": [
+      "文件",
+      "视图",
+      "帮助"
+    ]
+  },
+  "bgType": 0
+}

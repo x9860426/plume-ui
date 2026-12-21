@@ -54,13 +54,16 @@ struct State {
 };
 
 // ---- 目标输入框绑定（0 = 数字 / 1 = 身份证；-1 = 未绑定）----
+// 焦点持有者随绑定方走（页面或悬浮窗），重建焦点用同一 owner，不写死类别
 static EditText* g_target[2] = { nullptr, nullptr };
-static int       g_targetPage[2] = { 0, 0 };
+static int       g_targetKind[2]  = { TEXT_OWNER_PAGE, TEXT_OWNER_PAGE };
+static int       g_targetOwner[2] = { 0, 0 };
 
-void bindTarget(bool idMode, EditText* t, int ownerPageId) {
+void bindTarget(bool idMode, EditText* t, int ownerKind, int ownerId) {
     int i = idMode ? 1 : 0;
     g_target[i] = t;
-    g_targetPage[i] = ownerPageId;
+    g_targetKind[i] = ownerKind;
+    g_targetOwner[i] = ownerId;
 }
 static EditText* targetOf(bool idMode) { return g_target[idMode ? 1 : 0]; }
 
@@ -74,10 +77,10 @@ static std::string& textOf(State& st, bool idMode) {
 static void afterEdit(bool idMode) {
     EditText* t = targetOf(idMode);
     if (!t) return;
+    int i = idMode ? 1 : 0;
     int n = (int)t->buf.size();
     if (t->caret < 0 || t->caret > n) t->caret = n;
-    g_winMgr.textInput().requestFocus(TEXT_OWNER_PAGE,
-                                      g_targetPage[idMode ? 1 : 0], *t);
+    g_winMgr.textInput().requestFocus(g_targetKind[i], g_targetOwner[i], *t);
 }
 
 struct Layout {
@@ -126,8 +129,14 @@ static Layout layout(const WindowInstance& win, bool idMode) {
 }
 
 // ---- 输入动作（追加 / 退格；单源）----
+// 退格按完整 UTF-8 字符删（与 TextInputSystem 同口径）：从尾部回扫续字节
+// （10xxxxxx）到首字节一并删除；绑定的目标缓冲可能含多字节字符（如中文
+// 单位残留），逐字节删会把字符删碎、提交解析不出数值。
 static void backspace(std::string& s) {
-    if (!s.empty()) s.pop_back();                  // 全 ASCII，逐字节即逐字符
+    if (s.empty()) return;
+    size_t i = s.size() - 1;
+    while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80) --i;
+    s.resize(i);
 }
 
 // 数字键盘输入规则（与全项目数值输入框同口径）：
@@ -261,10 +270,10 @@ void hoverKeypadIdcard(WindowInstance& win, const Vec2& m) {
 }
 
 // ============================================================
-// 目标框绑定（页面输入框点击时调用）：idMode = false 数字 / true 身份证
+// 目标框绑定（页面输入框 / 窗口输入区点击时调用）：idMode = false 数字 / true 身份证
 // ============================================================
-void bindKeypadTarget(bool idMode, EditText* t, int ownerPageId) {
-    keypad::bindTarget(idMode, t, ownerPageId);
+void bindKeypadTarget(bool idMode, EditText* t, int ownerKind, int ownerId) {
+    keypad::bindTarget(idMode, t, ownerKind, ownerId);
 }
 
 } // namespace ui

@@ -1,0 +1,25 @@
+一句话：P3.1 复核 PASS 后顺手处理 3 条非阻断建议——FloatHost 析构 forgetHost 加 myHostId>0 守卫；P2 Area 级焦点 API 注明「兼容保留、P4 清理」；新增 --focusdiag S 诊断钩子为「旧悬浮窗整窗 bringToFront」与「焦点项消失自动清焦点」补日志实证
+
+原因：独立检查 AI 的 P3.1 复核结论（PASS，无 FAIL；3 条非阻断建议）
+
+改动：
+- src/ui/screen/ScreenFloatWin.cpp ~FloatHost()：focus::forgetHost(scr.myHostId) → if (scr.myHostId > 0) focus::forgetHost(scr.myHostId)（ensureInit 未跑时 myHostId=0 是主 Screen，不再误清主 Screen 焦点）
+- src/ui/screen/Screen.h：焦点链节注释改为「P2 Area 级 API — 兼容保留，勿在新代码使用…保留期限：至 P4 API 分层清理批次删除」；focusStep / focusStepActive 标 [兼容·待删 P4]；focusArea 字段注明 P3.1 起由 ui::focus 统一管理、不再参与渲染、P4 清理
+- src/UiMain.cpp：新增 --focusdiag S 诊断钩子（Cli focusDiagAfter 字段 + parse + CliTimer focusDiagDone + tick 一段）：
+  · 逐项 step+activate 直到命中旧悬浮窗整窗节点（describe() 含 ":-1:window"）→ 激活走 g_layerStack.bringToFront(host)，打 focusdiag: window item activate=... ok=...
+  · 步进到 key=props.snap → mergeArea(primary, 最后一个 Area) → focus::refresh() → 触发 [focus] cleared (focused item gone) → logState("focusdiag after merge")
+- 平台+项目根 检查方案-P3商业化补课.md：新增「P3.1 复检建议处理」段（三条 + 日志实证）；两份哈希一致
+
+系统文件改动单列理由（N7）：
+- ScreenFloatWin.cpp / Screen.h：复核建议 1、2 本身（守卫 + 注释/保留期，无逻辑变更除守卫）
+- UiMain.cpp：仅新增 --focusdiag S 诊断钩子（与 --focustest 同类的验证入口，不动业务帧序/快照）
+
+验证：
+（换行不便，接正文）— build_p3_1r2.log：exit 0、0 error、本工程 0 warning；check_rules.ps1 全量 exit 0（违规 0）；verify.ps1 核心 6 项 PASS（产物比源码新 exe=01:57:37 / 进程存活 / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩），8 项沙盒陈旧 FAIL 为已知基线
+- --focusdiag 实测（Plume-UI.exe --content screen_demo --contentafter 1.0 --open settings --focusdiag 2.4，跑 5s，alive=True crash=False 无 [E]）：
+  · focusdiag before: items=4（0:0:view3d、0:1:props.grid、0:1:props.snap、host=1 area=-1 key=window label=设置 rect=(388,144,504,432) [window]）
+  · step/activate 逐项：view3d ok → props.grid toggle 关 ok → props.snap toggle 开 ok → [focus] activate -> host=1 area=-1 key=window ok → focusdiag: window item activate=1:-1:window ok=1（bringToFront 分支）
+  · 项消失：step 到 0:1:props.snap → focusdiag: before merge current=0:1:props.snap merging area=1 → [focus] cleared (focused item gone) → focusdiag after merge: items=2 current=(none)（剩 0:0:view3d、host=1 window）
+- 未肉眼验收（同 P3.1 清单）；未 commit 未 push
+
+备份：F:\0-Plume-UI\备份\Plume-UI-engine-20261221-P3.1-r2（完整工程快照，不含 0-Release；src 哈希一致）

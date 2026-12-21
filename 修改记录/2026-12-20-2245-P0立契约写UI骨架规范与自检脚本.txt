@@ -1,0 +1,18 @@
+一句话：P0 立契约——写《UI骨架规范.md》、加 .clang-format 与自检脚本 tools/check_rules.ps1（只写文档/配置/脚本，未动 src）
+
+原因：设计-骨架爆改计划.md P0 阶段；检查方案-骨架爆改.md P0 Gate
+
+改动：
+- 新增 规范/按需/项目/Plume-UI/UI骨架规范.md（平台）+ 项目根同名副本：层级命名（Screen→Area→Strip→Space）、状态归属、坐标单位契约、数据契约、行数上限 1000、禁裸 new/delete、输入规范（Pointer/捕获/hover/手势/键盘焦点链/快捷键作用域）、红线、自检脚本说明、格式化、交付验收
+- 新增 .clang-format（项目根）：4 空格 / K&R 括号同行 / PointerAlignment Left / ColumnLimit 0 / SortIncludes false
+- 新增 tools/check_rules.ps1：8 条规则（no-scissor / no-scroll-clamp / no-key-hook / no-raw-texture / no-if-id / no-static-var / no-bare-new / file-too-long），输出「相对路径:行: [规则ID] 原文」，退出码 0 清零 / 1 有违规 / 2 脚本或白名单错；-SelfTest 内置假违规样例自测；-Rule 过滤；白名单 tools/check_rules_whitelist.txt（规则ID|相对路径|理由，理由必填）
+- 更新 00-索引.md 挂 UI骨架规范.md / 检查方案-骨架爆改.md 行；设计-骨架爆改计划.md 状态改「进行中 · P0 已完成」；检查方案-骨架爆改.md 回填脚本名/命令/上限 1000/P0 基线 56 条
+- 路径迁移：说明.md 环境路径改 F:\0-Plume-UI\Plume-UI+（旧 F:\0-workspace\0-Plume-UI\ 已不存在）、F:\0-Vastbox\0-Vastbox-（旧 0-continue 路径已不存在）、备份 F:\0-Plume-UI\备份\；复制.txt 同步；设计/检查方案内旧路径同步
+
+验证：
+- tools/check_rules.ps1 -SelfTest：8 条规则假违规全报（good 样例不误报），退出码 0
+- 全量扫描（P0 基线）：退出码 1，合计 56 条（no-static-var 42 / file-too-long 13 / no-if-id 1；其余 5 条 0）
+- 白名单缺理由：退出码 2；白名单合法行生效（压掉 1 条）；未知规则 ID：退出码 2
+- P0 规定只写文档/配置/脚本：src/ 零改动，未编译（Release 无源码改动），Debug 未编；未肉眼验收（纯文档/脚本，无界面变化）；未 commit 未 push
+
+遗留：P1 拆雷待开工（清零 56 条基线或白名单登记理由、拆巨型文件、全局 static 收编、坐标类型化、输入调用点盘点）

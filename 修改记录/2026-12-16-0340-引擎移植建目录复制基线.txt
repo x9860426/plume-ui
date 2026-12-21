@@ -1,0 +1,34 @@
+# 2026-12-16 03:40 引擎移植：建新目录 + 复制干净基线
+
+## 背景
+Vastbox（F:\0-workspace\0-continue\0-Vastbox-）UI 引擎已稳定，扒出来供其他游戏复用。
+目标目录：F:\0-workspace\0-Plume-UI\Plume-UI-engine\（旧快照 Plume-UI- 保留作备份，不动）。
+
+## 已确认口径
+- 复制不移动：Vastbox 原件全程不动。
+- 留 Lua 脚本桥；剥 voxel 世界与游戏业务。
+- 演示主页与 demo 窗保留作演示壳。
+- F2 层级页、模组可视化保留。
+
+## 本轮做了什么
+- 新目录 Plume-UI-engine 建好；复制 src（368 个源文件，与原件逐一核对一致）、deps、extlib、themes、res、scripts、tools、assets、CMakeLists.txt、CMakePresets.json、verify.ps1、.gitignore。
+- 排除：.git、0-Release、0-Debug、android、备份、交接、修改记录、贴图、userdata、想法.md、字体限制.txt。
+- 干净基线重新 cmake 配置通过（MinGW F:/software/mingw64，OpenGL 回退）；未跑全量编译。
+- 副本 src 曾试删 voxel/业务处理器，已从原件镜像恢复为干净基线，不留编译不过的中间态。
+
+## 已知问题
+- 原件工作区遗留孤儿文件 src/game/voxel/water.cpp（未被引用，编译报 GLuint 未声明）；随 voxel 剥离一并删除，不在引擎基线里保留。
+- CMakePresets.json 编译器路径仍是旧的 C:/Users/mn/mingw64，实际工具链在 F:/software/mingw64；下次配置显式传或改 preset。
+
+## 下一步（见根目录 移植剥离计划.md）
+1. 基线 Release 全量编译留证。
+2. CMake 分层：ui_engine 库 / demo_business 库 / exe 壳；删 voxel 探针测试。
+3. 剥 game/voxel、Inventory、app 世界胶水。
+4. LuaHost 桥裁剪世界绑定，保留事件/ticker/store/toast/theme/开窗/页面通路。
+5. 处理器三连清（cpp → 声明 → 注册 → 配置行/快捷键）。
+6. 资产裁剪；Release 零错零警告；冒烟；回填模块清单；补项目派发清单。
+
+## 待拍板边界（计划 §3）
+- ModEdit 的 voxel 物品模型预览是否随可视化保留。
+- DevPanel/DevSetting/ViewPanel/AssetData 数据窗归属。
+- GameHome 游戏主页留作演示还是换空壳。

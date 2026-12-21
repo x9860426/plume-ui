@@ -1,4 +1,5 @@
 #include "Element.h"
+#include "core/Math.h"   // kPi 等数学常数单源
 #include "../core/Log.h"
 #include <cstring>
 #include <cmath>
@@ -36,6 +37,204 @@ static float clampRadius(float rad, float w, float h) {
     return rad;
 }
 
+// 圆角正 n 边形（SDF 模式 9）：白板「矢量图」的唯一绘制原语。
+//   c/half   = 元素中心与半宽高（屏幕坐标，沿元素自身的两轴）
+//   angDeg   = 元素世界旋转角（度）
+//   sides    = 边数 3..64；startDeg = 首顶点角（-45 方 / -90 三角与多边形）
+//   roundPx  = 四角圆润半径（像素，0 = 尖角；取到 min(half) 时收敛成内切圆）
+//   aa       = 该元素专属抗锯齿：开 = 系统软边，关 = 硬边（临时改系统 AA 开关，画完恢复）
+// 距离场与 AA 全由渲染系统（SDF 着色器 + setAAEnabled）负责，业务不许自搓顶点/羽化环。
+void fillRoundedPolygon(RenderDevice* dev, const Vec2& c, const Vec2& half,
+                        float angDeg, int sides, float startDeg, float roundPx,
+                        bool aa, const Color& col) {
+    if (!dev || sides < 3 || half.x <= 0.0f || half.y <= 0.0f) return;
+    // 圆润封顶到「内切圆半径 = 短半轴 × cos(π/sides)」：角一旦磨过内切圆，形状就塌成圆，
+    // 三角/低边数尤其明显（三个角「挤到中心」+ 边缘发虚都是这个原因）。
+    const float maxRound = std::min(half.x, half.y) * std::cos(kPi / (float)sides);
+    roundPx = std::min(std::max(0.0f, roundPx), maxRound);
+    // 元素这一格只在引擎 AA 开着时才生效（元素关 = 硬边；引擎关 = 整屏都不做 AA，元素开关不算数）
+    const bool aaWas = dev->aaEnabled();
+    dev->setAAEnabled(aaWas && aa);
+    dev->setSDFParams(9, c.x - half.x, c.y - half.y, half.x * 2.0f, half.y * 2.0f,
+                      (float)sides, startDeg, roundPx, angDeg, 0.0f);
+    const float m = 2.0f;                       // SDF 外扩边距（与其它 SDF 图元同口径）
+    const float rad = angDeg * kPi / 180.0f;
+    const float ca = std::cos(rad), sa = std::sin(rad);
+    const Vec2 loc[4] = { Vec2(-half.x - m, -half.y - m), Vec2(half.x + m, -half.y - m),
+                          Vec2(half.x + m, half.y + m),  Vec2(-half.x - m, half.y + m) };
+    Vertex v[4];
+    for (int i = 0; i < 4; i++) {
+        const Vec2 w(c.x + loc[i].x * ca - loc[i].y * sa, c.y + loc[i].x * sa + loc[i].y * ca);
+        v[i] = { w, Vec2(0.5f, 0.5f), col };
+    }
+    const uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
+    dev->drawTriangles(v, 4, idx, 6, 0, false);
+    dev->setSDFParams(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    dev->setAAEnabled(aaWas);
+}
+
+// 圆角正 n 边形阴影（SDF 模式 10）：与 fillRoundedPolygon 同形状，但 alpha = 内部0 /
+//   边缘外 blur 像素渐变到0（阴影口径，不画实体内部）。阴影形状匹配矢量图实体，
+//   不会像 drawShadow（圆角矩形 SDF 模式 3）那样在三角形/多边形角外露出黑底。
+void drawShadowPolygon(RenderDevice* dev, const Vec2& c, const Vec2& half,
+                       float angDeg, int sides, float startDeg, float roundPx,
+                       float blur, float offsetY, const Color& col) {
+    if (!dev || sides < 3 || half.x <= 0.0f || half.y <= 0.0f || blur <= 0.0f) return;
+    const float maxRound = std::min(half.x, half.y) * std::cos(kPi / (float)sides);
+    roundPx = std::min(std::max(0.0f, roundPx), maxRound);
+    // SDF 模式 10：参数同模式 9，第10参数 = blur（uBorderThickness）
+    dev->setSDFParams(10, c.x - half.x, c.y - half.y + offsetY, half.x * 2.0f, half.y * 2.0f,
+                      (float)sides, startDeg, roundPx, angDeg, blur);
+    // quad 外扩 = blur + aaW（与 drawShadow 同口径，覆盖阴影模糊扩散范围）
+    const float m = blur + 2.0f;
+    const float rad = angDeg * kPi / 180.0f;
+    const float ca = std::cos(rad), sa = std::sin(rad);
+    const Vec2 loc[4] = { Vec2(-half.x - m, -half.y - m), Vec2(half.x + m, -half.y - m),
+                          Vec2(half.x + m, half.y + m),  Vec2(-half.x - m, half.y + m) };
+    Vertex v[4];
+    for (int i = 0; i < 4; i++) {
+        const Vec2 w(c.x + loc[i].x * ca - loc[i].y * sa,
+                     c.y + offsetY + loc[i].x * sa + loc[i].y * ca);
+        v[i] = { w, Vec2(0.5f, 0.5f), col };
+    }
+    const uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
+    dev->drawTriangles(v, 4, idx, 6, 0, false);
+    dev->setSDFParams(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+}
+
+// 四角独立圆角矩形（可旋转）：白板「方形」的逐角圆润入口。
+//   距离场用系统现成的四角半径版（SDF 模式 1 填充 / 3 阴影），旋转交给 setSDFRotation，
+//   画完立刻归零 —— 其它图元不吃这个值。四角顺序：右上 → 右下 → 左下 → 左上。
+static void cornerRectClamp(float& v, float cap) { v = std::min(std::max(0.0f, v), cap); }
+
+void fillCornerRect(RenderDevice* dev, const Vec2& c, const Vec2& half, float angDeg,
+                    float tl, float tr, float br, float bl, bool aa, const Color& col) {
+    if (!dev || half.x <= 0.0f || half.y <= 0.0f) return;
+    const float cap = std::min(half.x, half.y);
+    cornerRectClamp(tl, cap); cornerRectClamp(tr, cap);
+    cornerRectClamp(br, cap); cornerRectClamp(bl, cap);
+    // 元素这一格只在引擎 AA 开着时才生效（与 fillRoundedPolygon 同一口径）
+    const bool aaWas = dev->aaEnabled();
+    dev->setAAEnabled(aaWas && aa);
+    dev->setSDFParams(1, c.x - half.x, c.y - half.y, half.x * 2.0f, half.y * 2.0f,
+                      tl, tr, br, bl, 0.0f);
+    dev->setSDFRotation(angDeg);
+    const float m = 2.0f;
+    const float rad = angDeg * kPi / 180.0f;
+    const float ca = std::cos(rad), sa = std::sin(rad);
+    const Vec2 loc[4] = { Vec2(-half.x - m, -half.y - m), Vec2(half.x + m, -half.y - m),
+                          Vec2(half.x + m, half.y + m),  Vec2(-half.x - m, half.y + m) };
+    Vertex v[4];
+    for (int i = 0; i < 4; i++) {
+        const Vec2 w(c.x + loc[i].x * ca - loc[i].y * sa, c.y + loc[i].x * sa + loc[i].y * ca);
+        v[i] = { w, Vec2(0.5f, 0.5f), col };
+    }
+    const uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
+    dev->drawTriangles(v, 4, idx, 6, 0, false);
+    dev->setSDFParams(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    dev->setSDFRotation(0.0f);
+    dev->setAAEnabled(aaWas);
+}
+
+// 同形状阴影（SDF 模式 3 + 旋转）：alpha = 内部0 / 边缘外 blur 像素渐变到0。
+void drawShadowCornerRect(RenderDevice* dev, const Vec2& c, const Vec2& half, float angDeg,
+                          float tl, float tr, float br, float bl,
+                          float blur, float offsetY, const Color& col) {
+    if (!dev || half.x <= 0.0f || half.y <= 0.0f || blur <= 0.0f) return;
+    const float cap = std::min(half.x, half.y);
+    cornerRectClamp(tl, cap); cornerRectClamp(tr, cap);
+    cornerRectClamp(br, cap); cornerRectClamp(bl, cap);
+    dev->setSDFParams(3, c.x - half.x, c.y - half.y + offsetY, half.x * 2.0f, half.y * 2.0f,
+                      tl, tr, br, bl, blur);
+    dev->setSDFRotation(angDeg);
+    const float m = blur + 2.0f;
+    const float rad = angDeg * kPi / 180.0f;
+    const float ca = std::cos(rad), sa = std::sin(rad);
+    const Vec2 loc[4] = { Vec2(-half.x - m, -half.y - m), Vec2(half.x + m, -half.y - m),
+                          Vec2(half.x + m, half.y + m),  Vec2(-half.x - m, half.y + m) };
+    Vertex v[4];
+    for (int i = 0; i < 4; i++) {
+        const Vec2 w(c.x + loc[i].x * ca - loc[i].y * sa,
+                     c.y + offsetY + loc[i].x * sa + loc[i].y * ca);
+        v[i] = { w, Vec2(0.5f, 0.5f), col };
+    }
+    const uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
+    dev->drawTriangles(v, 4, idx, 6, 0, false);
+    dev->setSDFParams(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    dev->setSDFRotation(0.0f);
+}
+
+// 「预置外轮廓图形」（SDF 模式 11）：星形 / 箭头的唯一绘制原语。
+//   形状顶点表在着色器里（presetVert），这里只把「半框、旋转、圆润、AA」交给渲染系统；
+//   圆润半径夹到短半轴的 50%：内凹角磨过一半就糊成一团，没有观感意义。
+void fillPresetShape(RenderDevice* dev, const Vec2& c, const Vec2& half,
+                     float angDeg, int code, float roundPx, bool aa, const Color& col) {
+    if (!dev || half.x <= 0.0f || half.y <= 0.0f) return;
+    roundPx = std::min(std::max(0.0f, roundPx), std::min(half.x, half.y) * 0.5f);
+    const bool aaWas = dev->aaEnabled();
+    dev->setAAEnabled(aaWas && aa);
+    // setSDFParams 形参序 (TL, TR, BR, BL, border)：TL=圆润(px) TR=旋转角 BR=形状码
+    dev->setSDFParams(11, c.x - half.x, c.y - half.y, half.x * 2.0f, half.y * 2.0f,
+                      roundPx, angDeg, (float)code, 0.0f, 0.0f);
+    const float m = 2.0f;
+    const float rad = angDeg * kPi / 180.0f;
+    const float ca = std::cos(rad), sa = std::sin(rad);
+    const Vec2 loc[4] = { Vec2(-half.x - m, -half.y - m), Vec2(half.x + m, -half.y - m),
+                          Vec2(half.x + m, half.y + m),  Vec2(-half.x - m, half.y + m) };
+    Vertex v[4];
+    for (int i = 0; i < 4; i++) {
+        const Vec2 w(c.x + loc[i].x * ca - loc[i].y * sa, c.y + loc[i].x * sa + loc[i].y * ca);
+        v[i] = { w, Vec2(0.5f, 0.5f), col };
+    }
+    const uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
+    dev->drawTriangles(v, 4, idx, 6, 0, false);
+    dev->setSDFParams(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    dev->setAAEnabled(aaWas);
+}
+
+// 同形状阴影（SDF 模式 11 + border=blur）：alpha = 内部0 / 边缘外 blur 渐变到0。
+void drawShadowPresetShape(RenderDevice* dev, const Vec2& c, const Vec2& half,
+                           float angDeg, int code, float roundPx,
+                           float blur, float offsetY, const Color& col) {
+    if (!dev || half.x <= 0.0f || half.y <= 0.0f || blur <= 0.0f) return;
+    roundPx = std::min(std::max(0.0f, roundPx), std::min(half.x, half.y) * 0.5f);
+    dev->setSDFParams(11, c.x - half.x, c.y - half.y + offsetY, half.x * 2.0f, half.y * 2.0f,
+                      roundPx, angDeg, (float)code, 0.0f, blur);
+    const float m = blur + 2.0f;
+    const float rad = angDeg * kPi / 180.0f;
+    const float ca = std::cos(rad), sa = std::sin(rad);
+    const Vec2 loc[4] = { Vec2(-half.x - m, -half.y - m), Vec2(half.x + m, -half.y - m),
+                          Vec2(half.x + m, half.y + m),  Vec2(-half.x - m, half.y + m) };
+    Vertex v[4];
+    for (int i = 0; i < 4; i++) {
+        const Vec2 w(c.x + loc[i].x * ca - loc[i].y * sa,
+                     c.y + offsetY + loc[i].x * sa + loc[i].y * ca);
+        v[i] = { w, Vec2(0.5f, 0.5f), col };
+    }
+    const uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
+    dev->drawTriangles(v, 4, idx, 6, 0, false);
+    dev->setSDFParams(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+}
+
+// 贴图四边形（元件）：图铺满元素框，可旋转、UV 含翻转，一次 drawTriangles 画完。
+//   贴图边缘的平滑不再由元素自己处理 —— 统一交给整帧的 FSAA 后处理（present 前一趟），
+//   所以这里既不外扩、也不碰 SDF，落到合批快路径。
+void drawSprite(RenderDevice* dev, uint32_t tex,
+                  const Vec2& c, const Vec2& half, float angDeg,
+                  const Vec2 uv[4], const Color& col) {
+    if (!dev || !tex || half.x <= 0.0f || half.y <= 0.0f) return;
+    const float rad = angDeg * kPi / 180.0f;
+    const float ca = std::cos(rad), sa = std::sin(rad);
+    const Vec2 loc[4] = { Vec2(-half.x, -half.y), Vec2(half.x, -half.y),
+                          Vec2(half.x,  half.y), Vec2(-half.x, half.y) };
+    Vertex vs[4];
+    for (int i = 0; i < 4; i++)
+        vs[i] = { Vec2(c.x + loc[i].x * ca - loc[i].y * sa,
+                       c.y + loc[i].x * sa + loc[i].y * ca), uv[i], col };
+    const uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
+    dev->drawTriangles(vs, 4, idx, 6, tex, true);
+}
+
 void drawRect(RenderDevice* dev, const Rect& r, const Color& c) {
     if (!dev) return;
     float x0 = r.pos.x, y0 = r.pos.y;
@@ -48,6 +247,26 @@ void drawRect(RenderDevice* dev, const Rect& r, const Color& c) {
     };
     uint32_t idx[6] = {0, 1, 2, 0, 2, 3};
     dev->drawTriangles(v, 4, idx, 6, 0, false);
+}
+
+// 直角矩形填充 + 软边 AA（SDF 模式 1、半径 0）。
+// drawRect 是纯顶点四边形：可合批但边缘硬；需要「和系统其它 SDF 图元一样的边」时用这个
+// （构图红线、辅助线这类细长条最明显）。AA 开关跟随全局 uAAOn。
+void fillRectAA(RenderDevice* dev, const Rect& r, const Color& c) {
+    if (!dev || r.size.x <= 0.0f || r.size.y <= 0.0f) return;
+    const float aaW = 2.0f;
+    const float x0 = r.pos.x - aaW, y0 = r.pos.y - aaW;
+    const float x1 = r.pos.x + r.size.x + aaW, y1 = r.pos.y + r.size.y + aaW;
+    Vertex v[4] = {
+        {{x0, y0}, {0, 0}, c},
+        {{x1, y0}, {1, 0}, c},
+        {{x1, y1}, {1, 1}, c},
+        {{x0, y1}, {0, 1}, c},
+    };
+    uint32_t idx[6] = {0, 1, 2, 0, 2, 3};
+    dev->setSDFParams(1, r.pos.x, r.pos.y, r.size.x, r.size.y, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    dev->drawTriangles(v, 4, idx, 6, 0, false);
+    dev->setSDFParams(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 }
 
 void drawBorder(RenderDevice* dev, const Rect& r, const Color& c, float t) {
@@ -405,12 +624,10 @@ void drawRoundedGradientRect(RenderDevice* dev, const Rect& r, const Color& top,
 }
 
 // 左右水平渐变圆角矩形（进度条/滑条填充：左 accent → 右 accent2）
-// 四角独立圆角的水平渐变矩形（滑条/进度填充单源）
-//   每角先按矩形尺寸夹取（与 drawCornerRadiiRect 同一规则），再决定是否走 SDF。
-//   左列 = left / 右列 = right：vColor 顶点插值即水平渐变。
 void drawCornerRadiiGradientRectH(RenderDevice* dev, const Rect& r, const Color& left, const Color& right,
                                   float tl, float tr, float br, float bl) {
     if (!dev) return;
+    // 每角先按矩形尺寸夹取（与 drawCornerRadiiRect 同一规则），再决定是否走 SDF
     tl = clampRadius(tl, r.size.x, r.size.y);
     tr = clampRadius(tr, r.size.x, r.size.y);
     br = clampRadius(br, r.size.x, r.size.y);
@@ -423,6 +640,7 @@ void drawCornerRadiiGradientRectH(RenderDevice* dev, const Rect& r, const Color&
     const float aaW = 2.0f;
     float x0 = r.pos.x - aaW, y0 = r.pos.y - aaW;
     float x1 = r.pos.x + r.size.x + aaW, y1 = r.pos.y + r.size.y + aaW;
+    // 左列 = left 右列 = right：vColor 顶点插值即水平渐变
     Vertex v[4] = {
         {{x0, y0}, {0, 0}, left},
         {{x1, y0}, {1, 0}, right},
@@ -438,7 +656,7 @@ void drawCornerRadiiGradientRectH(RenderDevice* dev, const Rect& r, const Color&
 
 void drawRoundedGradientRectH(RenderDevice* dev, const Rect& r, const Color& left, const Color& right, float radius) {
     // 四角同圆 = 每角独立实现的薄封装（禁止两份渐变顶点代码）
-    const float rad = clampRadius(radius, r.size.x, r.size.y);
+    float rad = clampRadius(radius, r.size.x, r.size.y);
     drawCornerRadiiGradientRectH(dev, r, left, right, rad, rad, rad, rad);
 }
 
@@ -474,8 +692,8 @@ void drawArc(RenderDevice* dev, float cx, float cy, float radius, float penWidth
     if (roundCap) {
         // 圆头：两端各一个 SDF 实心圆（半径 = 半线宽，软边 AA）
         float halfPen = penWidth * 0.5f;
-        float aStart = startAngleDeg * 3.14159265f / 180.0f;
-        float aEnd = (startAngleDeg + sweepAngleDeg) * 3.14159265f / 180.0f;
+        float aStart = startAngleDeg * kPi / 180.0f;
+        float aEnd = (startAngleDeg + sweepAngleDeg) * kPi / 180.0f;
         fillCircle(dev, cx + radius * cosf(aStart), cy + radius * sinf(aStart), halfPen, c);
         fillCircle(dev, cx + radius * cosf(aEnd), cy + radius * sinf(aEnd), halfPen, c);
     }
@@ -488,6 +706,10 @@ void drawText(RenderDevice* dev, Font* font, const char* utf8,
     if (!font->hasAllGlyphs(utf8)) {
         font->ensureGlyphs(dev, utf8);
         if (!font->isReady()) return;
+        // P3.5 字体回退链：主字体缺的字 → 让回退字体也把这段文本里它有的字烘进各自图集
+        for (Font* fb : font->fallbacks()) {
+            if (fb && fb->isReady() && !fb->hasAllGlyphs(utf8)) fb->ensureGlyphs(dev, utf8);
+        }
     }
     float actualScale = scale * font->renderScale();
     // 性能优化：顶点/索引缓冲 static thread_local 跨帧复用——clear() 保
@@ -505,11 +727,31 @@ void drawText(RenderDevice* dev, Font* font, const char* utf8,
     float baseline = pos.y + font->ascent() * actualScale;
     const char* s = utf8;
     const char* e = s + std::strlen(utf8);
+    // P3.5 回退链多纹理：连续同归属字体的字形成一段，切字体（=切图集纹理）时先 flush 上一段。
+    Font* runFont = nullptr;
+    auto flushRun = [&]() {
+        if (!verts.empty() && runFont) {
+            dev->drawTriangles(verts.data(), (int)verts.size(),
+                               idx.data(), (int)idx.size(),
+                               runFont->textureId(), true);
+        }
+        verts.clear();
+        idx.clear();
+        runFont = nullptr;
+    };
     while (s < e) {
         uint32_t cp = decodeUtf8(s, e);
         if (!cp) break;
+        Font* gf = font;
         GlyphQuad q;
-        if (!font->getQuad(cp, q)) continue;
+        bool ok = font->lookupGlyph(cp, q);                       // 主字体直查
+        if (!ok) {
+            if (Font* fb = font->fallbackForGlyph(cp, q)) gf = fb; // 回退链（命中打日志一次）
+            else ok = font->getQuad(cp, q);                        // 都没有 → 主字体 '?'
+        }
+        if (!ok) continue;
+        if (runFont && gf != runFont) flushRun();
+        runFont = gf;
         float x0 = pos.x + (penX + q.x0) * actualScale;
         float y0 = baseline + q.y0 * actualScale;
         float x1 = pos.x + (penX + q.x1) * actualScale;
@@ -523,10 +765,7 @@ void drawText(RenderDevice* dev, Font* font, const char* utf8,
         idx.push_back(b + 0); idx.push_back(b + 2); idx.push_back(b + 3);
         penX += q.advance;
     }
-    if (!verts.empty())
-        dev->drawTriangles(verts.data(), (int)verts.size(),
-                           idx.data(), (int)idx.size(),
-                           font->textureId(), true);
+    flushRun();
 }
 
 
@@ -599,8 +838,8 @@ void drawEllipseOutline(RenderDevice* dev, float cx, float cy, float rx, float r
     if (!dev || rx <= 0 || ry <= 0 || penWidth <= 0) return;
     int segments = std::max(16, (int)(std::max(rx, ry) * 0.5f) + 16);
     for (int i = 0; i < segments; i++) {
-        float a1 = i * 2.0f * 3.14159265f / segments;
-        float a2 = (i + 1) * 2.0f * 3.14159265f / segments;
+        float a1 = i * 2.0f * kPi / segments;
+        float a2 = (i + 1) * 2.0f * kPi / segments;
         drawLine(dev, cx + rx * cosf(a1), cy + ry * sinf(a1),
                  cx + rx * cosf(a2), cy + ry * sinf(a2), penWidth, c);
     }
@@ -626,8 +865,7 @@ void fillPolygon(RenderDevice* dev, const Vec2* pts, int count, const Color& c) 
     dev->drawTriangles(verts.data(), count, idx.data(), (int)idx.size(), 0, false);
 }
 
-void fillPolygonConcave(RenderDevice* dev, const Vec2* pts, int count, const Color& c) {
-    if (!dev || count < 3) return;
+void fillPolygonConcave(RenderDevice* dev, const Vec2* pts, int count, const Color& c) {    if (!dev || count < 3) return;
     float cx = 0, cy = 0;
     for (int i = 0; i < count; i++) { cx += pts[i].x; cy += pts[i].y; }
     cx /= count; cy /= count;
@@ -669,9 +907,9 @@ void fillPie(RenderDevice* dev, float cx, float cy, float rx, float ry, float st
     verts.reserve(segments + 1);
     idx.reserve(segments * 3);
     verts.push_back({{cx, cy}, {0, 0}, c});
-    float startRad = startAngleDeg * 3.14159265f / 180.0f;
+    float startRad = startAngleDeg * kPi / 180.0f;
     for (int i = 0; i <= segments; i++) {
-        float a = startRad + (sweepAngleDeg * 3.14159265f / 180.0f) * i / segments;
+        float a = startRad + (sweepAngleDeg * kPi / 180.0f) * i / segments;
         verts.push_back({{cx + rx * cosf(a), cy + ry * sinf(a)}, {0, 0}, c});
     }
     for (int i = 0; i < segments; i++) {
@@ -734,76 +972,6 @@ void fillRadialGradientCircle(RenderDevice* dev, float cx, float cy, float maxR,
         fillCircle(dev, cx, cy, r, c);
     }
     fillCircle(dev, cx, cy, maxR * 0.1f, centerColor);
-}
-
-// ============================================================
-// 带偏心圆洞的径向渐变圆盘（声明见 Element.h）
-// ============================================================
-void fillRadialDiscWithHole(RenderDevice* dev, float cx, float cy, float R,
-                            float holeCx, float holeCy, float holeR,
-                            const Color& color) {
-    if (!dev || R <= 0.0f) return;
-
-    // 改造：原实现是 256 段三角扇，边缘抗锯齿只靠 MSAA；MSAA 未真正生效时
-    // 盘沿/洞沿明显锯齿。改为 SDF（着色器 mode 9：布尔「盘内 ∩ 洞外」）后，
-    // 软边 AA 由 uAAOn 统一控制，与悬浮窗/球体同套管线，彻底不依赖 MSAA。
-    // 单色（边缘色）；中心→边缘渐变待着色器加渐变色通道后续补回。
-    const float m = R + 4.0f;   // AA 边距（aaWidth 最大 2.0）
-    Vertex v[4] = {
-        {{cx - m, cy - m}, {0, 0}, color},
-        {{cx + m, cy - m}, {1, 0}, color},
-        {{cx + m, cy + m}, {1, 1}, color},
-        {{cx - m, cy + m}, {0, 1}, color},
-    };
-    uint32_t idx[6] = {0, 1, 2, 0, 2, 3};
-    // 参数复用：uRectPos=盘心, uRectSize=(R,holeR), uRadiusTL/TR=洞心
-    dev->setSDFParams(9, cx, cy, R, holeR, holeCx, holeCy, 0.0f, 0.0f, 0.0f);
-    dev->drawTriangles(v, 4, idx, 6, 0, false);
-    dev->setSDFParams(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-}
-
-// ============================================================
-// 垂直线性渐变实心圆（声明见 Element.h）
-// ============================================================
-void fillVerticalGradientCircle(RenderDevice* dev, float cx, float cy, float r,
-                                const Color& top, const Color& bottom) {
-    if (!dev || r <= 0.0f) return;
-    const int   kSegments = 96;                  // 每段 3.75°，圆滑
-    const float kTwoPi    = 6.28318530718f;
-
-    // 跨帧复用缓冲（与 fillPie/fillPolygon 同模式，避免每帧堆分配）
-    static thread_local std::vector<Vertex>   verts;
-    static thread_local std::vector<uint32_t> idx;
-    verts.clear();
-    idx.clear();
-    verts.reserve((size_t)kSegments + 2);
-    idx.reserve((size_t)kSegments * 3);
-
-    // 颜色按 y 归一化：y=cy-r → 0（top），y=cy+r → 1（bottom）
-    auto colorAtY = [&](float y) {
-        float t = (y - (cy - r)) / (2.0f * r);
-        if (t < 0.0f) t = 0.0f;
-        if (t > 1.0f) t = 1.0f;
-        return Color(top.r + (bottom.r - top.r) * t,
-                     top.g + (bottom.g - top.g) * t,
-                     top.b + (bottom.b - top.b) * t,
-                     top.a + (bottom.a - top.a) * t);
-    };
-
-    // 圆心（扇心）
-    verts.push_back({ Vec2(cx, cy), Vec2(0, 0), colorAtY(cy) });
-    for (int i = 0; i <= kSegments; i++) {
-        const float a = kTwoPi * (float)i / (float)kSegments;
-        const float x = cx + std::cos(a) * r;
-        const float y = cy + std::sin(a) * r;
-        verts.push_back({ Vec2(x, y), Vec2(0, 0), colorAtY(y) });
-    }
-    for (int i = 0; i < kSegments; i++) {
-        idx.push_back(0);
-        idx.push_back((uint32_t)(1 + i));
-        idx.push_back((uint32_t)(1 + i + 1));
-    }
-    dev->drawTriangles(verts.data(), (int)verts.size(), idx.data(), (int)idx.size(), 0, false);
 }
 
 } // namespace ui

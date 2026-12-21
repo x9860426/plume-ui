@@ -4,6 +4,15 @@
 
 namespace ui {
 
+// 数学常数（全项目唯一出处）：不要再在别处写 3.14159…
+// 角度↔弧度的换算也只能用这两个比例，否则一圈的误差会在旋转链上累积。
+constexpr float kPi      = 3.14159265358979f;
+constexpr float kTwoPi   = 2.0f * kPi;
+constexpr float kDegToRad = kPi / 180.0f;
+constexpr float kRadToDeg = 180.0f / kPi;
+// double 版（投影矩阵这类按双精度算的地方用，避免 float 截断后误差被 tan 放大）
+constexpr double kPiD = 3.14159265358979323846;
+
 struct Vec2 {
     float x = 0.f, y = 0.f;
     Vec2() = default;
@@ -81,6 +90,20 @@ inline Color HSVtoColor(float h, float s, float v, float a = 1.0f) {
     int r, g, b;
     HSVtoRGB(h, s, v, r, g, b);
     return Color(r / 255.f, g / 255.f, b / 255.f, a);
+}
+
+// 展示派生色（控件/按钮的「乘色 + 禁用」唯一公式，禁止各处各写一份）：
+//   tint 非空 → 逐通道相乘（白色 = 原样，画板元件的「颜色」就是乘色语义）
+//   disabled  → 按亮度权重去饱和成灰，并把 alpha 压到 0.55（演示禁用态）
+//   alpha     → 最后统一乘透明度
+inline Color shadeColor(const Color& src, const Color* tint, bool disabled, float alpha) {
+    Color v = tint ? Color(src.r * tint->r, src.g * tint->g, src.b * tint->b, src.a) : src;
+    if (disabled) {
+        const float l = 0.299f * v.r + 0.587f * v.g + 0.114f * v.b;
+        v = Color(l, l, l, v.a * 0.55f);
+    }
+    v.a *= alpha;
+    return v;
 }
 
 } // namespace ui

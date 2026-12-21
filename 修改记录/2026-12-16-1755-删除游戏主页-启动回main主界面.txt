@@ -1,0 +1,18 @@
+# 2026-12-16 17:55 删除游戏主页 GameHome，启动回到 main 主界面
+
+## 用户要求
+删掉游戏主页（GameHome / "万象沙盒"圆钮页），回到最初页面——上一份备份 Plume-UI- 一启动打开的那个（旧备份只注册 "main"/"test"，默认 main = MainUI 主绘制页）。
+
+## 改动
+- 删除 src/ui/GameHome.cpp、src/ui/GameHome.h
+- 删除孤儿文件 src/ui/win/WinHandlers_GameMenu.cpp（其处理器早已不在注册表，仅死代码）
+- AppContent.cpp：kDefaultAppContent "game" → "main"；删 GameHome include、gameInit~gameCollectText 及 "game" 注册；注释更新
+- AppContent.h：默认页注释同步为 "main"
+- AppWindow.cpp：删 #include "../ui/GameHome.h"
+- StartPage.cpp：requestContentSwitch("game") → "main"
+- StartPage.h：注释同步
+
+## 验证
+- Release 全量编译 0 error / 0 warning，sandbox_workshop.exe 生成
+- 冒烟：启动 --shot smoke2 --shotdelay 3，6 秒存活；截图确认启动即显示 main 主界面（概览 / UI模板 / 分割 / 沙盘 / 其他 页签），与旧备份开局一致
+- 其余窗口未逐个肉眼验收；无 commit/push

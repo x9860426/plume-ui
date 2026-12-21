@@ -1,0 +1,31 @@
+一句话：处理 P3.3~P4 复核报告的 9 条非阻断备注（清理测试布局、补 tip 翻转日志、undotest 补测拆分/属性/视角+比例合并键+共享重建重绑、回退字体 Resize 补偿+3D tooltip 走 i18n、bounds 比较含 pos.x、注释/文档口径修正、清 demo.layout）
+
+原因：复核结论 PASS 但附 9 条非阻断建议，按用户既有习惯「复核 PASS 后顺手处理非阻断建议」逐条落地
+
+改动（写入前已核对现有声明/行号）：
+1. 环境清理：删除 `0-Release\userdata\screens\demo.layout`（原 4-Area 测试布局）；复检重跑基于默认 2-Area 布局（area0 view.3d + area1 props，split V 0.72），交付前再次删除该运行时文件让首启重建默认布局（ScreenDemo.cpp buildDefaultLayout 自动写盘）。
+2. ui/tip/TipSystem.cpp：Service 增 `pendingShowLog`；show 日志改为算完最终框后打印 `[tip] show id="…" text="…" target=(…) box=(bx,by,bw,bh) flipUp=0/1 clampX=0/1`（`TipSystem.cpp:174`，无 dev 兜底 `:190`）；同 id 命中期间形状变化也刷新光标 `[tip] cursor -> … (shape changed)`（不重置悬停计时）；无 dev 兜底日志。TipSystem.cpp 212→233 行。
+3. ui/undo/ScreenUndo.cpp：`ScreenRatioCmd` 实现 `key()="screen.ratio"` + `mergeWith`（同一 splitId 相邻命令合并：保留最初 before 与最终 after；`:42-47`），与 UndoStack.h 注释「连续拖比例合并」一致；文件 154 行。
+4. ui/screen/ScreenLayout.cpp：`applyScreenDef` 末尾 `if (primaryScreen()==&scr && sharedMode()) setPrimaryScreen(&scr)`（`:195`）——共享模式快照重建后自动重绑宿主（修 screenShutdown→screenPrimaryGone 清 boundArea 后不恢复同步）。
+5. UiMain.cpp `--undotest S` 扩展（步骤 4 拆分 / 步骤 5 Space 级命令 / 步骤 6 done）：`undoSplit` 后 undo/redo/undo 逐项 `layoutSig` 对比；`props.grid` 走 `a.space->focusActivate` 压 `PropsToggleCmd` → undo/redo/undo；`view.3d` 先 `wheel(scale=1.0)` 把 zoom 改 1.10 → `focusActivate("view3d")` 压 `View3dResetCmd` → undo(1.10)/redo(1.00)/undo(1.10)；`--tiptest S` 贴底矩形改 y=690..720（下方放不下）使日志实证 flipUp=1。
+6. AppWindow.cpp `applyResize`：给 `fallbackFont_` 设 `renderScale = pxN / pixelHeight`（与三档字体同口径，Resize 过渡期回退字形不跳）。
+7. ui/screen/SpaceView3d.cpp + ui/i18n/I18n.cpp：3D 三按钮 tooltip 文案改 `i18n::tr("demo.tip.back/open_float/shared")`（新增 3 条文案，表 14→17 条）；I18n.cpp 90 行。
+8. ui/screen/ScreenImeTest.cpp / ScreenTestHost.cpp：bounds 变化判断补 `pos.x`（四字段全比较，左右 inset 同增同减宽度不变也重排）。
+9. ui/win/UiContext.h：`segContentMs` 注释改为「内容层 + 顶栏（prepareFrame 计入总帧时、不单列分项）」。
+10. 文档（平台+项目根同步哈希一致）：检查方案-P3商业化补课.md 修正文案条数（17）/单测项数（units3+Screen14+Undo14+i18n5=36）/Window.cpp 1096 行/修改记录名，§2.6~§2.9 行号与日志更新，新增 §2.13「复检非阻断建议处理」；扩展指南.md §1.4 注明 service 登记与扫描范围（ui/tip|undo|i18n 不在 biz 扫描范围，仍只建一份+回填清单）；引擎模块清单.md/P3 行同步（tip show 日志、RatioCmd 合并键、applyScreenDef 重绑、文案 17 条）。
+
+系统文件改动单列理由（N7）：AppWindow.cpp（applyResize 回退字体补偿 2 行）、ScreenLayout.cpp（applyScreenDef 共享重绑 2 行）、ScreenUndo.cpp（合并键实现）、SpaceView3d/ScreenImeTest/ScreenTestHost/Space*（调用点与比较修正）、UiContext.h 注释、UiMain.cpp（自测钩子扩展）、TipSystem/I18n（新系统层自文件）。未改 WindowManager/LayerStack/RegionSystem/WindowConfig/WindowInstance。
+
+验证：
+- 全量 clean 重编 build_p3_p4_recheck_final.log：exit 0、0 error、本工程 0 warning（32 条 lua 基线）；ui_core_test 同步构建
+- tools/check_rules.ps1：-SelfTest exit 0；全量 exit 0、违规 0（白名单 74 条）
+- verify.ps1：核心 6 项 PASS（产物比源码新 exe=04:02:15 / 存活 / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- ui_core_test.exe：36 passed, 0 failed（exit 0）
+- `--gl --tiptest 1.2`（3.6s alive=True 无[E]）：`[tip] show id="tip.btn" … target=(100,100,120,32) box=(100,139,182,29) flipUp=0 clampX=0`；`[tip] show id="tip.bottom" text="底部悬停提示（应翻到上方）" target=(500,690,140,30) box=(500,654,145,29) flipUp=1 clampX=0`（贴底翻转日志实证）
+- `--gl --content screen_demo --contentafter 0.8 --undotest 1.8`（6.4s alive=True 无[E]）：`start primary=demo areas=2`；`split target=a0(view.3d) -> new a2`，split undo `matchBefore=1` / redo `matchAfterOp=1` / undo2 `matchBefore=1`；`[undo] push props.toggle` + `[props] undo/redo toggle row=2 -> 开/关/开`，`props.grid focusActivate ok=1 pushDepth=1 endUndoDepth=0`；`[undo] push view3d.reset` + `[view3d] undo/redo view -> … zoom=1.10 / 1.00 / 1.10`，`view3d wheel ok=1 reset ok=1`；`undotest: done`
+- `--gl --open screen_float --screenshared --content screen_demo --contentafter 0.8 --undotest 1.8`（6.6s alive=True 无[E]）：每次 `[screen] apply def: areas=…` 后 `[screen] primary screen -> demo (sharedMode=1)` + `[screen] shared host: host=1 area 0 (view.3d) -> primary area 0, instance …, refs=2`（共享模式重建自动重绑）
+- `--gl --i18ntest 1.2` 回归：`[font] fallback hit cp=U+0400 -> fallbackFont(tex=8 px=28)` + probe mainHas=0 owner=fallbackFont 正常
+- 未肉眼验收（tip 框观感/共享重建同步肉眼/中英 3D 按钮 tooltip 英文观感等仍待用户）；未 commit 未 push
+备份：收尾快照 F:\0-Plume-UI\备份\Plume-UI-engine-20261221-P3.3-P4-r2（不含 0-Release；src 哈希一致）；前序快照 -P3.3-P4、-P3.2-r3-full（含 0-Release）
+
+遗留：Android 真机生命周期未验证；界面观感待用户按检查方案 §2.6~§2.13 手工验收；旧页迁移另行排期

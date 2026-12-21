@@ -1,20 +1,12 @@
 // AI生成
 #pragma once
-// ============================================================
-// 沙盘系统（系统派发：可平移可缩放的无限画布容器，又称特殊滚轮容器）
+// 沙盘系统（重写版 2026-11-30）：世界几何、视图变换、网格、边界、原点、坐标轴的唯一实现。
 //
-// 业务在世界坐标（逻辑像素）放置元素，系统提供 viewport 变换（pan+zoom）：
-//   交互：Ctrl+滚轮=缩放（以鼠标为中心）/ 滚轮=竖向平移 / Shift+滚轮=横向平移
-//         中键或空格+左键=拖拽平移
-//   变换：screen = world * zoom + pan（pan = 世界原点映射到的屏幕坐标）
-//   裁剪：begin 设视口裁剪，业务在内绘制，end 恢复
-//   网格：可选画无限网格背景（密度随 zoom 自适应）
-//
-// 元素缩放模式由业务自选（系统不强制）：
-//   - 跟随缩放：size * h.zoom（元素随画布缩放）
-//   - 不缩放：size（固定屏幕大小，只有 pan）
-//   - LOD：按 h.zoom 阈值切换显示（如 zoom>0.5 画图标+文字，0.2~0.5 只画文字，<0.2 只画点）
-// ============================================================
+// 坐标口径（全系统唯一，没有第二种）：
+//   世界坐标以 (0,0) 为显示区中心；x 向右为正、向左为负；y 向下为正、向上为负。
+//   有限世界 = [-W/2,W/2] × [-H/2,H/2]（W/H 由业务声明；0 = 该轴无限）。
+//   无限世界：不设边界，网格铺满视口，靠 pan/zoom 移动（地图）；有限世界：成就系统/大表格这类固定画幅。
+//   业务只声明世界与内容，禁止在页面里另写 zoom/pan/灰边/网格公式。
 #include "WinCommon.h"
 #include "WindowInstance.h"
 #include <string>
@@ -22,47 +14,62 @@
 
 namespace ui {
 
+// 滚轮缩放的系统默认档（全系统唯一默认值）：
+//   system 派发 = 默认行为；业务要改倍率/改锚点/禁用，走 applyWheelZoom 或
+//   SandboxRequest::wheelZoomStep 申请，不要在页面里自己乘 zoom。
+static constexpr float kDefaultWheelZoomStep = 1.1f;
+
 struct SandboxRequest {
-    Rect viewRect;              // 沙盘视口区域（屏幕绝对坐标）
-    const char* id = "";        // 逻辑名（窗口内唯一，跨帧续期 zoom/pan）
-    float minZoom = 0.2f;       // 缩放下限
-    float maxZoom = 5.0f;       // 缩放上限
-    float initZoom = 1.0f;      // 初始缩放（首次创建）
-    bool  panEnabled = true;    // 允许平移
-    bool  zoomEnabled = true;   // 允许缩放
-    bool  showGrid = true;      // 网格辅助线（向系统申请；默认显示；有限沙盘只画世界内）
-    bool  showZoomHud = true;   // 右下角 zoom% 指示（向系统申请；默认显示）
-    float worldW = 0;           // 世界宽（0=无限不钳制；>0 有限沙盘）
-    float worldH = 0;           // 世界高（0=无限）
-    float worldPad = 200.0f;    // 沙盘外显示余量（有限沙盘）：不管缩放多少可视范围
-                                // 恒为 (W+2pad)×(H+2pad)——边缘最多显示 pad 的沙盘外；
-                                // 平移以可视框为界；动态 minZoom = 可视框恰好铺满
-                                // 视口的倍率（视口=世界 200×200、pad=200 时=33%），
-                                // 再小视口会超出可视框出现空白，故以此为缩放下限
+    Rect viewRect;
+    const char* id = "";
+    float minZoom = 0.2f;          // 业务地板；系统按「全貌」再向下让位
+    float maxZoom = 5.0f;
+    float initZoom = 1.0f;
+    bool  panEnabled = true;
+    bool  zoomEnabled = true;
+    bool  showGrid = true;
+    bool  showZoomHud = true;
+    float worldW = 0;              // 0 = 无限；>0 = 该轴世界边长（以 0 为中心对称）
+    float worldH = 0;
+    bool  showWorldBounds = true;  // 有限世界画世界底/压暗/红边界
+    bool  wheelZooms = false;      // 历史字段（聚合初始化位序不能动）：滚轮缩放已统一由
+                                   // 系统默认开启（见 SandboxState::wheelZoomOn），本字段不再参与判定；
+                                   // 要禁用请调 applyWheelZoom(win, id, false)
+    Color worldFill = Color(0.0f, 0.0f, 0.0f, 0.0f);
+    bool  showOrigin = false;      // 画 (0,0) 十字 + x/y 轴方向（-x 左 / x 右 / -y 上 / y 下）
+    bool  showAxes = true;         // 与 showOrigin 搭配：轴线是否贯穿视口
+    // 滚轮缩放锚点：false = 鼠标位置（地图类，指哪缩哪）；true = 视口中心（沙盘类，
+    // 缩放永远围绕 (0,0)，缩完 0,0 还在显示区中心 —— 用户口径 2026-11-30）。
+    bool  zoomAtCenter = false;
+    // 显示区白底（世界坐标矩形，size 0 = 不单独铺，退回 worldW/H 的世界矩形）。
+    // 无限沙盘（世界 0）也必须有这块白底：它就是「显示区域」，不是世界边界。
+    Rect  board{};
+    // 每档滚轮倍率（追加字段，只能加在末尾）：0 = 用系统默认 kDefaultWheelZoomStep。
+    // 想要更细腻/更粗暴的缩放节奏在这里声明，不要改 handleWheel 里的常量。
+    float wheelZoomStep = 0.0f;
 };
 
 struct SandboxHandle {
     bool  valid = false;
     int   winId = 0;
-    const char* id = nullptr;   // 逻辑名（指向持久状态；越界警告去重用）
-    Rect  viewRect;             // 视口（屏幕绝对）
-    float zoom = 1.0f;          // 当前缩放
-    Vec2  pan;                  // 世界原点(0,0)映射到的屏幕坐标
-    bool  panning = false;      // 平移中（业务可锁点击）
-    float worldW = 0, worldH = 0;   // 世界边界（drawNode 越界检测用）
-    float worldPad = 200.0f;        // 显示余量（可视框 = 世界外扩 pad）
-    bool  showZoomHud = true;   // HUD 显示（end 按此画）
+    const char* id = nullptr;
+    Rect  viewRect;
+    float zoom = 1.0f;
+    Vec2  pan;                     // 世界坐标 (0,0) 的屏幕位置
+    bool  panning = false;
+    float worldW = 0, worldH = 0;
+    bool  showWorldBounds = true;
+    bool  showZoomHud = true;
 };
 
-// ====== 沙盘节点声明（业务只填此结构；绘制/LOD/配色系统全包） ======
 struct SandboxNode {
-    Vec2  world;                // 世界坐标
-    const char* label = nullptr; // 标签（null = 不画文字）
-    int   mode = 0;             // 0=跟随缩放（尺寸×zoom） 1=固定屏幕尺寸 2=LOD 分级
-    int   colorMode = 0;        // 0=accent 1=bg3 2=btnBg1（主题色单源，业务零配色）
-    float size = 28.0f;         // 基准尺寸（世界单位）
-    float lodHigh = 0.5f;       // LOD 上阈值：zoom≥此值 画完整（块+文字）
-    float lodLow  = 0.2f;       // LOD 下阈值：低于只画点；区间内只画文字
+    Vec2  world;
+    const char* label = nullptr;
+    int   mode = 0;                // 0 跟随缩放 / 1 固定屏幕尺寸 / 2 LOD
+    int   colorMode = 0;
+    float size = 28.0f;
+    float lodHigh = 0.5f;
+    float lodLow = 0.2f;
 };
 
 struct SandboxState {
@@ -73,15 +80,25 @@ struct SandboxState {
     Vec2 pan;
     float minZoom = 0.2f, maxZoom = 5.0f;
     bool panEnabled = true, zoomEnabled = true, showGrid = true;
-    float worldW = 0, worldH = 0;   // 世界边界（0=无限）
-    float worldPad = 200.0f;        // 显示余量（可视框钳制单位）
+    float worldW = 0, worldH = 0;
+    bool showWorldBounds = true;
+    bool wheelZooms = false;
+    Color worldFill = Color(0.0f, 0.0f, 0.0f, 0.0f);
+    bool showOrigin = false;
+    bool showAxes = true;
+    bool zoomAtCenter = false;     // 滚轮缩放围绕视口中心（沙盘类）
+    // 滚轮缩放（系统默认开；业务可申请改档/改锚点/禁用）
+    bool  wheelZoomOn = true;                        // false = 滚轮不缩放（退化为平移）
+    float wheelZoomStep = kDefaultWheelZoomStep;     // 每档倍率
+    Rect board;                    // 显示区白底（世界坐标）；size 0 = 不单独铺
     bool panning = false;
     Vec2 panDragOff;
     bool hover = false;
     bool inited = false;
-    Vec2 lastViewPos;           // 上帧视口左上（窗口移动检测：pan 同步平移）
+    Vec2 lastViewPos;
+    Vec2 lastViewSize;
     bool viewInited = false;
-    bool outWarned = false;     // 节点越界警告已发（去重；每沙盘一次）
+    bool outWarned = false;
     uint64_t frameStamp = 0;
     bool active = false;
 };
@@ -92,38 +109,52 @@ public:
     void end(RenderDevice* dev, const SandboxHandle& h, float alpha);
 
     bool handleWheel(WindowInstance& win, const Vec2& m, float delta, bool ctrl, bool shift);
+    // 滚轮缩放申请（业务唯一入口；不调用 = 用系统默认「光标缩放 + 1.1 档」）：
+    //   enabled=false → 滚轮不再缩放（panEnabled 时退化为平移）
+    //   step          → 每档倍率（<=0 视为默认 kDefaultWheelZoomStep）
+    //   atCenter=true → 围绕视口中心缩（沙盘类）；false → 跟随光标（地图/画布类）
+    bool applyWheelZoom(WindowInstance& win, const char* id, bool enabled,
+                        float step = kDefaultWheelZoomStep, bool atCenter = false);
+    // 查询某点所在沙盘的每档倍率（双指捏合用它换算档数，保持与滚轮同一口径）
+    float wheelZoomStepAt(const WindowInstance& win, const Vec2& m) const;
     bool handlePress(WindowInstance& win, const Vec2& m, bool panModifier);
     void handleDrag(WindowInstance& win, const Vec2& m);
     void endDrag();
     void updateHover(WindowInstance& win, const Vec2& m);
 
-    // 视图复位（「调用」语义：把该沙盘的 pan/zoom 回到初始居中视图；
-    // 无限沙盘=世界原点回视口中心，有限沙盘=世界铺满视口）
     bool resetView(WindowInstance& win, const char* id);
+    bool setZoom(WindowInstance& win, const char* id, float zoom);
+    bool fitWorldRect(WindowInstance& win, const char* id,
+                      const Vec2& worldPos, const Vec2& worldSize, float padPct = 0.92f);
+    // 全貌单源：有限轴连同两端相对灰边一起装进视口并居中；无限轴不限制缩放。
+    bool fitWorld(WindowInstance& win, const char* id, float padPct = 0.92f);
+    // 把世界 (0,0) 放回视口中心（不动倍率）。布局/窗口变化后由调用方逐帧对齐用。
+    bool centerWorldView(WindowInstance& win, const char* id);
 
     void endFrame();
     void removeWindow(int winId);
-
     const SandboxState* find(int winId, const char* id) const;
 
-    // 坐标变换单源（世界→屏幕）：业务禁止自己乘 zoom/pan
     Vec2  worldToScreen(const SandboxHandle& h, const Vec2& world) const;
-    float worldToScreenSize(const SandboxHandle& h, float worldLen) const;
-    // 世界矩形→屏幕矩形（中心锚点：world 为矩形中心，size 为世界尺寸）
-    Rect  worldToScreenRect(const SandboxHandle& h, const Vec2& world,
+    // 只读视图（运行时页面等）：按「世界矩形完整装进视口」建一个 handle，
+    // 不参与输入/持久状态；zoom↔像素的具体换算仍走本系统 worldScale。
+    SandboxHandle makeFitView(const Rect& view, const Vec2& worldSize) const;    Rect  worldToScreenRect(const SandboxHandle& h, const Vec2& world,
                             const Vec2& worldSize) const;
-    // 世界字号→屏幕字号（传给 wctl 控件 px 前需再经 fontPxForScreen）
+    float worldToScreenSize(const SandboxHandle& h, float worldLen) const;
+    const Rect& viewRect(const SandboxHandle& h) const;
     float nodeFontPx(const SandboxHandle& h, float worldPx) const;
-
-    // 节点绘制系统派发：三模式尺寸 + LOD 阈值切换 + 主题色单源全包，
-    // 业务只声明 SandboxNode（对照 g_dropdowns.draw 范式）
     void drawNode(RenderDevice* dev, const SandboxHandle& h,
                   const SandboxNode& n, float alpha);
 
 private:
     SandboxState* findOrCreate(WindowInstance& win, const char* id);
     void drawGrid(RenderDevice* dev, const SandboxState& st, float alpha);
-    void drawWorldBounds(RenderDevice* dev, const SandboxState& st, float alpha);
+    // 世界视觉分两层画（用户口径 2026-11-30：红线 < 白底 < 内容）：
+    //   drawWorldEdge = 视口边缘灰 / 世界外压暗（最底）
+    //   drawWorldFill = 世界白底 + 边界红线（压在轴线上，内容再压在它上面）
+    void drawWorldEdge(RenderDevice* dev, const SandboxState& st, float alpha);
+    void drawWorldFill(RenderDevice* dev, const SandboxState& st, float alpha);
+    void drawOriginAxes(RenderDevice* dev, const SandboxState& st, float alpha);   // 轴线（最上层）
     std::vector<SandboxState> items_;
     uint64_t frame_ = 0;
 };

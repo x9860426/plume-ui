@@ -20,10 +20,10 @@
 // 例外：WindowConfig.h 是纯数据配置表（只依赖 <cstdint>），
 //   刻意不包含本头——配置表与渲染无关，保持零依赖可移植。
 // ============================================================
-#include "../../core/Math.h"
-#include "../../core/Input.h"
-#include "../../render/RenderDevice.h"
+#include "core/Math.h"
+#include "core/Input.h"
+#include "render/RenderDevice.h"
 #include "../Font.h"
 #include "../Theme.h"
 #include "../Element.h"
-#include "../../app/AppFwd.h"
+#include "UiEngineContext.h"

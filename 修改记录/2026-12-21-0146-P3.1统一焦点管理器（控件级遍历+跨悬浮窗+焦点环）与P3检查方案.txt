@@ -1,0 +1,50 @@
+一句话：P3 开工——出《检查方案-P3商业化补课.md》（P3.1~P3.8 批次 Gate）并完成 P3.1 统一焦点管理器（控件级焦点遍历 + 跨悬浮窗/多宿主 + 悬浮窗宿主 Tab 焦点链 + Enter/Space 激活 + 鼠标焦点跟随 + 焦点环），取代 P2 的 Area 级焦点环
+
+原因：用户选定「按设计 P3 清单开工（先出 P3 检查方案再改代码）」；P2 复检时已明示控件级焦点遍历/统一焦点管理器/悬浮窗宿主 Tab 链归 P3，规范 §7.4 要求全条落地
+
+改动：
+【P3 检查方案】
+- 平台+项目根 新增《检查方案-P3商业化补课.md》：P3.1~P3.8 批次表（P3.1 统一焦点管理器✅ / P3.2 IME 中文输入 / P3.3 tooltip 与光标形状 / P3.4 undo/redo 命令栈 / P3.5 多语言与字体回退 / P3.6 高 DPI 与安全区 / P3.7 Android 生命周期对齐 / P3.8 性能门限与超预算告警）、P3.1 Gate（E1~E6 / N1~N10 / 红线 / 待肉眼验收 / 命令 / 报告模板）；平台 00-索引 已挂
+- 检查方案-骨架爆改.md：P2 基线「焦点链边界」句后补「（2026-12-21 更新：P3.1 已交付统一焦点管理器取代 Area 级焦点环，见《检查方案-P3商业化补课.md》§2。）」
+- 设计-骨架爆改计划.md：状态行 → P3 进行中 · P3.1 已完成；P3 行标 P3.1 ✅ 与待做清单
+- UI骨架规范.md §7.4：「分期边界（P2/P3）」替换为「落地状态（P3.1 已完成 2026-12-21）」：Space 用 collectFocus/focusActivate 声明控件、不存焦点 bool 不自画焦点环；FocusRef{host,area,key}；Tab/Shift+Tab/Enter/Space KSCOPE_ALL+reason；focusAtPointer 鼠标跟随；focus::render 由 AppWindow::frame 调
+- 引擎模块清单.md（根+平台）：总表新增「统一焦点管理器（P3.1 新增）」行；P2 新增子系统登记表加「统一焦点管理器（P3.1）」行
+- 系统派发清单.md：新增「键盘焦点链（P3.1）」派发行（调用点/系统负责/扩展只能做）
+【P3.1 代码】
+- 新增 src/ui/focus/FocusManager.h（72 行）+ FocusManager.cpp（280 行）：显式 service svc()（白名单登记）；FocusItem{host,area,key,label,rect,isWindow} / FocusRef{host,area,key}；registerHostFocus/unregisterHostFocus/forgetHost（宿主 provider 表）；collectScreenItems（逐可见 Area 问 Space::collectFocus）；activateScreenItem（Space::focusActivate）；rebuild 收集顺序 = 主 Screen(host=0) 各可见 Area 控件 → g_layerStack.allWindows() 各悬浮窗（有 provider 的走 provider；旧悬浮窗整窗一个节点 label=窗口标题，激活 = bringToFront）；项消失自动清焦点并打 [focus] cleared (focused item gone)；step/stepActive（FocusRef 循环移动，[focus] step 日志）；activate/activateActive（[focus] activate ... ok/unhandled）；clear/refresh/logState（items 明细 + current）/describe；focusAtPointer（屏幕绝对坐标命中可聚焦控件即成为焦点，[focus] pointer 日志）；render（按焦点项 rect 外扩 kRingGapDp{3} 画 kRingDp{2} accent 圆角环，kRingRadiusDp{6}）
+- ScreenTypes.h 末尾追加 struct FocusEntry{id,label,rect,enabled}（rect = 屏幕绝对逻辑像素，与 PointerEvent.pos 同口径）
+- SpaceRegistry.h：SpaceType 末尾追加 void (*collectFocus)(Area&, void*, std::vector<FocusEntry>&) 与 bool (*focusActivate)(Area&, void*, const char* id)
+- SpaceProps.cpp：propsCollectFocus（props.grid 显示网格 = kRowGrid、props.snap 吸附对齐 = kRowSnap 两行，rect=rowRect 屏幕绝对）；propsFocusActivate（按 key 切换 toggle 并打 [props] toggle ... -> 开/关）；SpaceType 初始化补 nullptr, propsCollectFocus, propsFocusActivate；include Log.h/<cstring>
+- SpaceView3d.cpp：新增复位常量 kViewDefaultYaw{0.65}/kViewDefaultPitch{0.42}/kViewDefaultZoom{1.0}（View3dState 默认值同源）；view3dCollectFocus（整视口 FocusEntry id="view3d" rect=a.content，label=3D 视口）；view3dFocusActivate（视角复位并打 [view3d] focus activate -> view reset）；SpaceType 初始化补 nullptr, view3dCollectFocus, view3dFocusActivate；include Log.h/<cstring>
+- ScreenFloatWin.cpp（悬浮窗宿主 Tab 焦点链）：include focus/FocusManager.h；floatCollectFocus/floatActivateFocus（findWindow(hostId) → FloatHost → collectScreenItems/activateScreenItem）；ensureInit 里 focus::registerHostFocus(win.id, floatCollectFocus, floatActivateFocus)；~FloatHost 里 focus::forgetHost(scr.myHostId)
+- ScreenSystem.cpp：include focus/FocusManager.h；processDown Area 点击后调 focus::focusAtPointer(scr.myHostId, *a, m)（焦点跟随点击）；screenRender 删除旧 Area 级焦点框绘制（由统一焦点环取代，避免双环；screen::focusStep 保留兼容但不再绑键）
+- WinHandlers_BusinessConfig.cpp：原 P2 Tab/Shift+Tab（KSCOPE_ONLY {"screen_demo"} → screen::focusStepActive）替换为 4 条 KSCOPE_ALL + reason：Tab(258)/Shift+Tab(258+SHIFT) → focus::stepActive(±1)、Enter(257)/Space(32) → focus::activateActive()；include 换为 focus/FocusManager.h（文本输入有焦点时 KeyRouter route 第 0 条整链让位）
+- AppWindow.cpp：include ui/focus/FocusManager.h；frame() 在 winMgr.frame(...)（③ 悬浮窗层）之后、drawToastOverlay()（④ HUD）之前加 focus::render(device_.get(), ctx.scale > 0.0001f ? ctx.scale : 1.0f)
+- CMakeLists.txt：UI_ENGINE_UI_SOURCES glob 增 "${SRC}/ui/focus/*.cpp"（系统层）
+- UiMain.cpp：Cli 增 --focustest S（字段 focusTestAfter + parse + CliTimer focusTestDone + tick 一段：logState before → step+1 → step+1 → activate → step+1 → activate → step+1 → step+1 → activate → step-1 → logState after，与真人 Tab/Enter 同 API）；include ui/focus/FocusManager.h
+- tools/check_rules_whitelist.txt：新增 1 条 no-static-var（src/ui/focus/FocusManager.cpp 显式 service svc() 理由）
+
+系统文件改动单列理由（N7）：
+- CMakeLists.txt：仅 +1 行 glob 把系统层 src/ui/focus/*.cpp 纳入 ui_engine
+- AppWindow.cpp：仅 +1 include 与 +1 行 focus::render 调用（悬浮窗层之后 HUD 之前，不改层级/帧序/结构）
+- WinHandlers_BusinessConfig.cpp：仅焦点链键位表 2 行→4 键 4 行 + include 替换（加/改表行，非改框架）
+- ScreenSystem.cpp：+1 include、+1 行 focusAtPointer、删 3 行旧 Area 焦点框
+- ScreenFloatWin.cpp：+provider 注册/注销约 25 行（宿主接入统一焦点管理器）
+- UiMain.cpp：+--focustest S 验证钩子（字段/parse/1 done/1 段 tick/1 include）
+- SpaceRegistry.h / ScreenTypes.h：末尾追加字段/结构；SpaceProps/SpaceView3d：按新接口补 collectFocus/focusActivate（Space 自身文件）
+- 未改 WindowManager / LayerStack / RegionSystem / WindowConfig / WindowInstance（哈希与 P2-recheck 备份一致）
+
+验证：
+- 全量 clean 重编 build_p3_1_final.log：exit 0、0 error、本工程 0 warning（32 条均为第三方 deps/lua-5.4/luaconf.h）
+- tools/check_rules.ps1 全量 exit 0（违规 0；白名单 71 条）；-SelfTest exit 0
+- 行数：FocusManager.h 72 / FocusManager.cpp 280；ScreenSystem.cpp 667；SpaceProps.cpp 183；SpaceView3d.cpp 219；ScreenFloatWin.cpp 226；UiMain.cpp 692；AppWindow.cpp 1357（全 src/ui/** 仍 ≤1000）
+- verify.ps1：核心 6 项 PASS（产物比源码新 exe 01:45:35 / 进程存活 4s / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- 焦点链日志实证（clean 产物复跑，跑 5s，alive=True、crash.log=False、无 [E]）：
+  · `--content screen_demo --contentafter 1.0 --focustest 2.0`：focustest before items=3（0:0:view3d、0:1:props.grid、0:1:props.snap）→ step view3d → step props.grid → [props] toggle props.grid -> 关 + [focus] activate ok → step props.snap → [props] toggle props.snap -> 开 + activate ok → step 环回 view3d → step props.grid → toggle 开 → step -1 → focustest after current=0:0:view3d
+  · `--content screen_demo --contentafter 1.0 --open screen_float --screenshared --focustest 2.2`：items=4（含 host=1 area=0 view3d rect=(110,120,538,348)）→ 两开关激活 → step 到 host=1 area=0 view3d → step 环回 host=0 view3d → activate → [view3d] focus activate -> view reset (yaw=0.65 pitch=0.42 zoom=1.00) → step -1 反向回 host=1 → focustest after current=1:0:view3d
+  · keyrouter audit：key=258/257/32 四条均打印 [A 全局 ] reason（KSCOPE_ALL 必填 reason 通过）
+- 未肉眼验收（Tab/Shift+Tab 焦点环在 3D 视口框↔属性两开关行↔悬浮窗视口框移动观感、Enter/Space 切换属性开关与视口复位、鼠标点控件后焦点环跟随、焦点环压在悬浮窗之上的层级效果、旧悬浮窗整窗焦点环节点）；未 commit 未 push
+
+备份：F:\0-Plume-UI\备份\Plume-UI-engine-20261221-P3.1（完整工程快照，不含 0-Release；src 哈希一致）
+
+遗留：P3.2~P3.8 待开工（IME、tooltip/光标、undo/redo、多语言/字体回退、高 DPI/安全区、Android 生命周期、性能门限）；焦点链当前覆盖 Screen 型宿主（screen_demo/test/screen_float）与旧悬浮窗整窗节点，旧悬浮窗内部控件级焦点待旧页迁 Screen 时自然获得

@@ -1,7 +1,7 @@
 // AI生成
 #include "KeyRouter.h"
-#include "../../core/Input.h"
-#include "../../core/Log.h"
+#include "core/Input.h"
+#include "core/Log.h"
 #include <cstring>
 #include <string>
 

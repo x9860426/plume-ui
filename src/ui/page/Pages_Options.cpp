@@ -10,6 +10,7 @@
 //      按钮文案 = 名字-id（如「主题工作室-theme_studio」），按下 g_winMgr.openWindow(id)。
 // ============================================================
 #include "PageControls.h"
+#include "core/Text.h"
 #include "Pages.h"
 #include "../MainUI.h"
 #include "../win/RegionSystem.h"
@@ -30,10 +31,10 @@ static const char* REGION_ID = "options_main";
 static constexpr int HIT_WALL_BASE = 10;
 static constexpr int HIT_ROUND     = 9;    // 应用窗口圆润值滑条
 
-// ---- 应用窗口：边框模式切换（系统边框 ⇄ 完全自绘）----
+// ---- 应用窗口：边框模式切换（win边框 ⇄ 引擎边框）----
 // 自绘 = 去掉系统标题栏，引擎自己画 - 口 X 与标题（见 AppWindow 应用标题栏）；
-// 切换必须重启整个应用窗口渲染（GLFW_DECORATED 只在建窗瞬间生效）——
-// 这里只置 ctx.windowFrameDirty，重启由宿主快照链路完成（布局不丢）
+// 这里只声明档位 ctx.setFrameMode，AppWindow 帧边界运行期改 GLFW_DECORATED，
+// 窗口与 GL 上下文不销毁重建（嵌入式 3D 世界持有宿主窗口时也安全）
 static const char* FRAME_SECTION = u8"应用窗口";
 static const char* FRAME_LABEL   = u8"完全自己画 UI（自绘 - 口 X）";
 // 圆润值（应用窗口外角）：0..2 → 基准半径 UiContext::WINDOW_ROUND_BASE(16px)；
@@ -41,23 +42,6 @@ static const char* FRAME_LABEL   = u8"完全自己画 UI（自绘 - 口 X）";
 static const char* FRAME_ROUND_LABEL = u8"圆润值";
 // 全屏（F11）隐藏顶部 UI：开启后自绘标题栏在全屏时让位（内容铺满）
 static const char* FRAME_FULL_LABEL  = u8"全屏（F11）时隐藏顶部 UI";
-// 帧率开关（主循环单点消费，开关即时生效，无需重启）：
-//   最小化限帧 = iconified 应用降到 UiContext::FPS_MINIMIZED 跳帧；
-//   自适应帧率 = 空闲按 FrameGovernor 阶梯逐档降帧（总闸）；
-//   空闲最低帧率 = 底 UI 申请的下限（0 不降，3 = 极低省电档）
-static const char* FPS_MIN_LABEL   = u8"最小化时限制帧率（省资源）";
-static const char* FPS_ADAPT_LABEL = u8"自适应帧率（空闲逐档降帧）";
-static const char* FPS_FLOOR_LABEL = u8"空闲最低帧率";
-// 最低帧率候选（点击循环，单源）：3 = 极低省电 / 5 / 10 / 30 保守
-static const int FPS_FLOOR_STEPS[] = { 3, 5, 10, 30 };
-// 方案 1 / 方案 2 开关（用户可随时切换，改完界面就告诉他在干什么）
-static const char* REGION_IDLE_LABEL = u8"区域独立降帧（各窗按自己的空闲判定）";
-static const char* BASE_CAP_LABEL    = u8"底 UI 封顶 60fps（帧数让给高需求窗）";
-// 「这有用吗」的直白说明（用户要求告知）：高帧需求优先 + 其余区域让步
-static const char* FPS_HINT =
-    u8"说明：哪个窗申请更高帧率，整机就跟它跑；没被碰的区域按自身空闲速率让步";
-static const char* FPS_HINT2 =
-    u8"（整帧仍会重绘，所以省的是「唤醒与推进」，不是像素）";
 
 // ---- 输入框区（点击弹出对应小键盘；物理键盘同时可用） ----
 static const char* INPUT_TITLE   = u8"输入框（点击弹出小键盘）";
@@ -79,17 +63,18 @@ static const WallEntry WALL[] = {
     { WG_REAL, u8"调色板",     "color_picker" },
     { WG_REAL, u8"数字键盘",   "keypad_numeric" },
     { WG_REAL, u8"身份证输入器", "keypad_idcard" },
+    { WG_REAL, u8"3D 倾斜页面", "tilt_page" },
     // 模板：内置演示窗
     { WG_TPL,  u8"设置",       "settings" },
-    { WG_TPL,  u8"登录",       "login" },
-    { WG_TPL,  u8"注册",       "register" },
-    { WG_TPL,  u8"版权",       "about" },
+    { WG_TPL,  u8"关于",       "about" },
     { WG_TPL,  u8"警告",       "warning" },
     { WG_TPL,  u8"侧边设置",   "side_settings" },
     { WG_TPL,  u8"停靠-LR",    "dock_lr" },
     { WG_TPL,  u8"停靠-TB",    "dock_tb" },
     { WG_TPL,  u8"调试",       "debug" },
-    { WG_TPL,  u8"3D 倾斜页面", "tilt_page" },
+    { WG_TPL,  u8"分割器测试", "splitter_demo" },
+    { WG_TPL,  u8"沙盘测试",   "sandbox_demo" },
+    { WG_TPL,  u8"悬浮球测试", "ball_demo" },
 };
 static const int WALL_COUNT = (int)(sizeof(WALL) / sizeof(WALL[0]));
 static const char* WALL_TITLE_REAL = u8"真实功能（名字-id）";
@@ -106,12 +91,6 @@ struct Layout {
     Rect frameLabel, frameToggle;          // 边框模式：标签 / 开关
     Rect frameRoundLabel, frameRoundSlider, frameRoundValue;  // 圆润值：标签/滑条/数值
     Rect frameFullLabel, frameFullToggle;  // 全屏隐藏顶部 UI：标签 / 开关
-    Rect fpsMinLabel, fpsMinToggle;        // 最小化限帧：标签 / 开关
-    Rect fpsAdaptLabel, fpsAdaptToggle;    // 自适应帧率：标签 / 开关
-    Rect fpsFloorLabel, fpsFloorBtn;       // 空闲最低帧率：标签 / 值按钮（点击循环）
-    Rect regionIdleLabel, regionIdleToggle; // 方案1：区域独立降帧
-    Rect baseCapLabel, baseCapToggle;       // 方案2：底 UI 封顶 60fps
-    Rect fpsHint;                           // 帧率说明（告知用户「有没有用」）
     Rect inputTitle;                       // 输入框区标题
     Rect numLabel, numBox;                 // 数字：标签 / 输入框
     Rect idLabel,  idBox;                  // 身份证：标签 / 输入框
@@ -162,35 +141,7 @@ static Layout layout(PageEnv& env) {
         float togW = 56.0f * s, togH = 28.0f * s;
         L.frameFullLabel  = Rect(Vec2(cx, y), Vec2(cw - togW - 12.0f * s, rowH));
         L.frameFullToggle = Rect(Vec2(cx + cw - togW, y + (rowH - togH) * 0.5f), Vec2(togW, togH));
-        y += rowH + 10.0f * s;
-    }
-
-    // ---- 帧率三行（最小化限帧 / 自适应帧率 / 空闲最低帧率；标签左、控件右）----
-    {
-        float rowH = 34.0f * s;
-        float togW = 56.0f * s, togH = 28.0f * s;
-        L.fpsMinLabel    = Rect(Vec2(cx, y), Vec2(cw - togW - 12.0f * s, rowH));
-        L.fpsMinToggle   = Rect(Vec2(cx + cw - togW, y + (rowH - togH) * 0.5f), Vec2(togW, togH));
-        y += rowH + 10.0f * s;
-        L.fpsAdaptLabel  = Rect(Vec2(cx, y), Vec2(cw - togW - 12.0f * s, rowH));
-        L.fpsAdaptToggle = Rect(Vec2(cx + cw - togW, y + (rowH - togH) * 0.5f), Vec2(togW, togH));
-        y += rowH + 10.0f * s;
-        // 最低帧率：胶囊值按钮（点击循环候选值），宽度容纳「nn fps」
-        float btnW = 76.0f * s, btnH = 28.0f * s;
-        L.fpsFloorLabel = Rect(Vec2(cx, y), Vec2(cw - btnW - 12.0f * s, rowH));
-        L.fpsFloorBtn   = Rect(Vec2(cx + cw - btnW, y + (rowH - btnH) * 0.5f), Vec2(btnW, btnH));
-        y += rowH + 10.0f * s;
-        // 方案1：区域独立降帧（每窗自己的空闲时钟）
-        L.regionIdleLabel  = Rect(Vec2(cx, y), Vec2(cw - togW - 12.0f * s, rowH));
-        L.regionIdleToggle = Rect(Vec2(cx + cw - togW, y + (rowH - togH) * 0.5f), Vec2(togW, togH));
-        y += rowH + 10.0f * s;
-        // 方案2：底 UI 封顶 60fps（关 = 底 UI 不限，交给高需求窗）
-        L.baseCapLabel  = Rect(Vec2(cx, y), Vec2(cw - togW - 12.0f * s, rowH));
-        L.baseCapToggle = Rect(Vec2(cx + cw - togW, y + (rowH - togH) * 0.5f), Vec2(togW, togH));
-        y += rowH + 6.0f * s;
-        // 说明行（让用户直接看懂这两个开关值不值得开）
-        L.fpsHint = Rect(Vec2(cx, y), Vec2(cw, 34.0f * s));
-        y += 34.0f * s + 18.0f * s;
+        y += rowH + 18.0f * s;
     }
 
     // ---- 输入框区：标题 + 两行（标签在左、输入框在右）----
@@ -270,7 +221,7 @@ static void renderOptions(PageEnv& env) {
     if (!h.valid) return;
     float dy = -h.scrollY;
 
-    // ---- 应用窗口：边框模式开关（切换后整个应用窗口重启渲染）----
+    // ---- 应用窗口：边框模式开关（运行期切换装饰，不重启渲染）----
     pctl::drawTextLeft(env.dev, f, options::FRAME_SECTION,
                        options::at(L.frameSection, dy),
                        Color(c.accent.r, c.accent.g, c.accent.b, 235.0f / 255.0f));
@@ -297,42 +248,6 @@ static void renderOptions(PageEnv& env) {
                        options::at(L.frameFullLabel, dy), lblCol);
     pctl::drawToggle(env.dev, options::at(L.frameFullToggle, dy),
                      g_uiCtx.fullscreenHideBar);
-
-    // 帧率三行：最小化限帧 / 自适应逐档降帧 / 空闲最低帧率（main 循环每帧读单源，即时生效）
-    pctl::drawTextLeft(env.dev, sf, options::FPS_MIN_LABEL,
-                       options::at(L.fpsMinLabel, dy), lblCol);
-    pctl::drawToggle(env.dev, options::at(L.fpsMinToggle, dy),
-                     g_uiCtx.limitFpsMinimized);
-    pctl::drawTextLeft(env.dev, sf, options::FPS_ADAPT_LABEL,
-                       options::at(L.fpsAdaptLabel, dy), lblCol);
-    pctl::drawToggle(env.dev, options::at(L.fpsAdaptToggle, dy),
-                     g_uiCtx.adaptiveFps);
-    // 空闲最低帧率：值按钮（点击循环候选值；0 = 不降帧）
-    pctl::drawTextLeft(env.dev, sf, options::FPS_FLOOR_LABEL,
-                       options::at(L.fpsFloorLabel, dy), lblCol);
-    {
-        char fb[24];
-        if (g_uiCtx.baseFrameMin > 0) snprintf(fb, sizeof(fb), "%d fps", g_uiCtx.baseFrameMin);
-        else                          snprintf(fb, sizeof(fb), "%s", u8"不降");
-        pctl::drawSegItem(env.dev, options::at(L.fpsFloorBtn, dy), fb,
-                          g_uiCtx.adaptiveFps ? pctl::STATE_NORMAL : pctl::STATE_HOVER, sf);
-    }
-    // 方案1 / 方案2：切换即生效（main 每帧读 ctx，无需重启）
-    pctl::drawTextLeft(env.dev, sf, options::REGION_IDLE_LABEL,
-                       options::at(L.regionIdleLabel, dy), lblCol);
-    pctl::drawToggle(env.dev, options::at(L.regionIdleToggle, dy), g_uiCtx.regionIdle);
-    pctl::drawTextLeft(env.dev, sf, options::BASE_CAP_LABEL,
-                       options::at(L.baseCapLabel, dy), lblCol);
-    pctl::drawToggle(env.dev, options::at(L.baseCapToggle, dy), g_uiCtx.baseFrameCap60);
-    // 说明行（告知用户这两个开关到底值不值得开）：标签色更淡，两行绘制
-    {
-        Color hintCol(c.text.r, c.text.g, c.text.b, 130.0f / 255.0f);
-        Rect r1 = options::at(L.fpsHint, dy);
-        pctl::drawTextLeft(env.dev, sf, options::FPS_HINT, r1, hintCol);
-        Rect r2 = r1;
-        r2.pos.y += 17.0f * env.scale();
-        pctl::drawTextLeft(env.dev, sf, options::FPS_HINT2, r2, hintCol);
-    }
 
     // ---- 输入框区：标题 + 标签 + 两个可编辑输入框 ----
     pctl::drawTextLeft(env.dev, f, options::INPUT_TITLE,
@@ -373,9 +288,8 @@ static void renderOptions(PageEnv& env) {
             Color(c.accent.r, c.accent.g, c.accent.b, 200.0f / 255.0f) :
             Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 120.0f / 255.0f);
         drawRoundedBorder(env.dev, r, bc, g_uiCtx.borderWidth(), rad);
-        char lbl[128];
-        snprintf(lbl, sizeof(lbl), "%s-%s", options::WALL[i].label, options::WALL[i].winId);
-        pctl::drawTextCentered(env.dev, f, lbl, r, hov ? (Color)c.accent : (Color)c.text);
+        const std::string lbl = ui::fmt("%s-%s", options::WALL[i].label, options::WALL[i].winId);
+        pctl::drawTextCentered(env.dev, f, lbl.c_str(), r, hov ? (Color)c.accent : (Color)c.text);
     }
 
     g_regions.end(env.dev, h, L.contentH);
@@ -389,10 +303,9 @@ static bool clickOptions(PageEnv& env, const Vec2& m) {
     float scroll = g_regions.getScroll(env.vwin().id, options::REGION_ID);
     Vec2 lm(m.x, m.y + scroll);
 
-    // 应用窗口：边框模式开关 → 翻转并请求整体重启（宿主快照重建全部应用窗口）
+    // 应用窗口：边框模式开关 → 翻转档位（AppWindow 帧边界运行期改装饰）
     if (L.frameToggle.contains(lm)) {
-        g_uiCtx.windowFrame = g_uiCtx.windowFrame ? 0 : 1;
-        g_uiCtx.windowFrameDirty = true;   // AppWindow 帧内消费 → frameRestart
+        g_uiCtx.setFrameMode(g_uiCtx.frameMode() == 0 ? 2 : 0);
         return true;
     }
 
@@ -415,37 +328,6 @@ static bool clickOptions(PageEnv& env, const Vec2& m) {
         return true;
     }
 
-    // 帧率开关 → 翻转（main 循环每帧读 UiContext 单源，即时生效无需重启）
-    if (L.fpsMinToggle.contains(lm)) {
-        g_uiCtx.limitFpsMinimized = !g_uiCtx.limitFpsMinimized;
-        return true;
-    }
-    if (L.fpsAdaptToggle.contains(lm)) {
-        g_uiCtx.adaptiveFps = !g_uiCtx.adaptiveFps;
-        return true;
-    }
-    // 方案1 / 方案2 → 翻转（main 每帧读 UiContext 单源，即时生效）
-    if (L.regionIdleToggle.contains(lm)) {
-        g_uiCtx.regionIdle = !g_uiCtx.regionIdle;
-        return true;
-    }
-    if (L.baseCapToggle.contains(lm)) {
-        g_uiCtx.baseFrameCap60 = !g_uiCtx.baseFrameCap60;
-        return true;
-    }
-    // 空闲最低帧率 → 循环候选值（3/5/10/30；到底回 3）。作为「底 UI」的
-    // 申请下限写进 baseFrameMin，主循环下帧即按新下限走阶梯
-    if (L.fpsFloorBtn.contains(lm)) {
-        const int n = (int)(sizeof(options::FPS_FLOOR_STEPS) / sizeof(options::FPS_FLOOR_STEPS[0]));
-        int cur = g_uiCtx.baseFrameMin;
-        int next = options::FPS_FLOOR_STEPS[0];
-        for (int i = 0; i < n; ++i) {
-            if (options::FPS_FLOOR_STEPS[i] == cur) { next = options::FPS_FLOOR_STEPS[(i + 1) % n]; break; }
-        }
-        g_uiCtx.baseFrameMin = next;
-        return true;
-    }
-
     // 输入框：聚焦（物理键盘可用）+ 光标定位 + 绑定键盘窗目标 + 弹出小键盘
     // 注：帧首已 blurAll 提交旧焦点，此处的 requestFocus 即"点击输入框聚焦"语义
     if (L.numBox.contains(lm)) {
@@ -453,7 +335,7 @@ static bool clickOptions(PageEnv& env, const Vec2& m) {
         int page = env.ui->pageSel();
         tis.requestFocus(TEXT_OWNER_PAGE, page, s.numEdit);
         tis.placeCaret(s.numEdit, options::at(L.numBox, -scroll), m.x);
-        bindKeypadTarget(false, &s.numEdit, page);
+        bindKeypadTarget(false, &s.numEdit, TEXT_OWNER_PAGE, page);
         if (!g_layerStack.findWindowByConfig(options::KEYPAD_NUM_ID))
             g_winMgr.openWindow(options::KEYPAD_NUM_ID);
         return true;
@@ -463,7 +345,7 @@ static bool clickOptions(PageEnv& env, const Vec2& m) {
         int page = env.ui->pageSel();
         tis.requestFocus(TEXT_OWNER_PAGE, page, s.idEdit);
         tis.placeCaret(s.idEdit, options::at(L.idBox, -scroll), m.x);
-        bindKeypadTarget(true, &s.idEdit, page);
+        bindKeypadTarget(true, &s.idEdit, TEXT_OWNER_PAGE, page);
         if (!g_layerStack.findWindowByConfig(options::KEYPAD_ID_ID))
             g_winMgr.openWindow(options::KEYPAD_ID_ID);
         return true;
@@ -520,16 +402,6 @@ static void collectOptions(std::string& out) {
     out += options::FRAME_LABEL;
     out += options::FRAME_ROUND_LABEL;
     out += options::FRAME_FULL_LABEL;
-    out += options::FPS_MIN_LABEL;
-    out += options::FPS_ADAPT_LABEL;
-    out += options::FPS_FLOOR_LABEL;
-    out += options::REGION_IDLE_LABEL;
-    out += options::BASE_CAP_LABEL;
-    out += options::FPS_HINT;
-    out += options::FPS_HINT2;
-    // 最低帧率值按钮的动态文本（数字 + 单位 + 「不降」态）：预热全部字形
-    out += "0 fps 12345";
-    out += u8"不降";
     out += options::INPUT_TITLE;
     out += options::LABEL_NUM;
     out += options::LABEL_ID;
@@ -552,6 +424,7 @@ void RegisterOptionsPage(PageHandlerRegistry& reg) {
     h.drag    = dragOptions;
     h.release = releaseOptions;
     h.collect = collectOptions;
+    h.scrollRegionId = options::REGION_ID;
     reg.registerHandler("page_options", h);
 }
 

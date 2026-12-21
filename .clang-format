@@ -1,0 +1,23 @@
+# Plume-UI+ 代码格式化约定（P0 立契约 · 对应《UI骨架规范.md》§10）
+# 用法：clang-format --style=file -i <改动/新增的文件>
+# 只套用新改/新增文件；禁止一次性全仓格式化。
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++17
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 0
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+PointerAlignment: Left
+ReferenceAlignment: Left
+AccessModifierOffset: -4
+NamespaceIndentation: None
+SortIncludes: false
+AlignAfterOpenBracket: Align
+IndentCaseLabels: true
+FixNamespaceComments: false
+InsertNewlineAtEOF: true

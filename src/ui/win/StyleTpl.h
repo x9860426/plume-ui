@@ -43,19 +43,16 @@ static const int COUNT = 4;
 } // namespace button
 
 // ---- 滑动条（wctl::drawSlider / drawSliderValue；g_uiCtx.sliderStyle）----
+// 已按用户要求删除 3 档：值文字条、值-霓虹、值-大圆（存活项按原相对顺序压实）。
+// 带值族只剩 值-圆柄 / 值-分段，其数值文字仍未接（传 nullptr = 只画几何）。
 namespace slider {
 enum : int { FOLLOW = 0, DEFAULT = 1, NEON_THIN = 2, NEON_VBAR = 3, SPRING = 4, PIXEL = 5,
-             ROUND = 6, VALUE = 7,
-             // 4 个「中间带值」模板（游戏ID 8..11）：值文字整框居中。
-             // 由来：原 10 个精简为 4 个（用户"就保留 值-霓虹/值-大圆/值-分段/值-圆柄"）；
-             // 删除属"可重排"情形 → 存活项按原相对顺序压实为 8..11。
-             VB_RHANDLE = 8, VB_SEG = 9, VB_NEON = 10, VB_BIGCIRCLE = 11 };
+             ROUND = 6, VB_RHANDLE = 7, VB_SEG = 8 };
 static const char* const NAMES[] = {
     u8"系统跟随", u8"系统默认", u8"霓虹细轨", u8"竖柄霓虹", u8"春意描边", u8"像素霓虹",
-    u8"圆润", u8"值文字条",
-    u8"值-圆柄", u8"值-分段", u8"值-霓虹", u8"值-大圆"
+    u8"圆润", u8"值-圆柄", u8"值-分段"
 };
-static const int COUNT = 12;
+static const int COUNT = 9;
 } // namespace slider
 
 // ---- 环形进度（pctl::drawCircularProgress；g_uiCtx.ringStyle）----
@@ -118,19 +115,6 @@ static const char* const NAMES[] = {
 };
 static const int COUNT = 5;
 } // namespace ball
-
-// ---- 环形菜单悬浮球（OrbMenuSystem；g_uiCtx.orbStyle）----
-// 「注册模板」：本族是环形菜单悬浮球的绘制变体入口，与 ball 族（窗口收拢球）
-// 互不干扰——前者是应用内全局悬浮层，后者是窗口收拢态。
-// 游戏ID 规则同全局：0=系统跟随 1=系统默认 2..N=变体（新增变体只加常量、不改旧号）。
-namespace orb {
-enum : int { FOLLOW = 0, DEFAULT = 1 };
-enum : int { I_DEFAULT = 0 };                 // 内部 0 基渲染值
-static const char* const NAMES[] = {
-    u8"系统跟随", u8"系统默认（甜甜圈）"
-};
-static const int COUNT = 2;
-} // namespace orb
 
 // ---- 沙盘（SandboxSystem；形态而非绘制风格）----
 // 用户要求「有线和无限都单独 ID」：有限沙盘 / 无限沙盘 各占一个游戏ID，
@@ -261,7 +245,6 @@ inline const ControlEntry* controlRoster(int& n) {
         { u8"分割线",   splitter::NAMES,  splitter::COUNT,  K_NONE },
         { u8"沙盘",     sandbox::NAMES,   sandbox::COUNT,   K_NONE },
         { u8"悬浮球",   ball::NAMES,      ball::COUNT,      K_NONE },
-        { u8"环形菜单", orb::NAMES,       orb::COUNT,       K_NONE },
         { u8"滚动条",   scrollbar::NAMES, scrollbar::COUNT, K_NONE },
         { u8"环形进度", ring::NAMES,      ring::COUNT,      K_NONE },
         { u8"页签",     tab::NAMES,       tab::COUNT,       K_TAB },

@@ -1,0 +1,22 @@
+# 2026-12-17 04:05 备份后删除设置操作页与可视化编辑器多余标签
+
+## 备份（先做）
+- F:\0-workspace\0-Plume-UI\备份\Plume-UI-engine-20261217-0347\（全量源码/资源，排除 0-Release 构建目录，2024 个文件）
+
+## 1) 设置页（F4）
+- 删除整个「操作」页：PAGES_PLAYER 只留「界面」一页；删除 buildCtlRows 全部实现（触屏模式 / 移动按钮 / 轮盘 / 灵敏度 / 准星 / 手持显示 / 陀螺仪 / 键鼠光标 / 鼠标灵敏度）
+- WinHandlers_Graphics_Model.cpp：删 CtrlMode.h include、buildCtlRows、buildPlayerRows 里的调用、buildRows 的 page==1 分支
+- 删除不再被引用的 src/ui/win/CtrlMode.h
+
+## 2) 可视化编辑页（可视化UI / F5）
+- 左侧控制条只留三枚：关闭 / −（收成球）/ 页面；删除【编写】【模组】【道具】【1】【2】【+】标签按钮
+- WinHandlers_ModPage.h：kBandCount 9→3，删 kBtnVis1/kBtnVis2/kBtnPlus/kBtnWrite/kBtnMod/kBtnItem/kBtnWriteItem，新增 kBtnPage=2；State::itemMode 默认 0→2（打开即【页面】页）
+- ModPage_Chips.cpp：bandRowH / bandBtnRect 按 kBtnPage 算文字包裹高度
+- ModPage_Render.cpp：drawBand 只画关闭/−/页面（页面竖排两字）
+- ModPage_Interact_Hover.cpp：左侧条 hover 去 vis1/vis2 跳过
+- ModPage_Interact_Click.cpp：clickLeftBand 只处理 关闭/收起球/页面（页面=回页面库卡片列表并落盘）
+
+## 验证
+- Release 全量编译 0 error / 0 warning
+- 截图验证：--open mod_page 只显示 关闭/页面 左侧条 + 页面库（底/悬浮窗）；--open game_settings 设置只剩「界面」页
+- 备份目录保留，恢复时拷回即可

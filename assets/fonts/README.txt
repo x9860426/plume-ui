@@ -1,11 +1,31 @@
-本工程默认加载：
-    SourceHanSansSC-Regular.otf   （必需；缺失时 CMake 配置会告警，运行全界面无字）
-    SourceHanSansSC-Bold.otf      （可选；缺失时大标题回退 Regular）
+字体库（assets/fonts）
+=====================
 
-16MB 字体不进 Git，清理构建目录/换机后最容易丢。可从同版本
-0-Verify/assets/fonts/ 或上一版本 assets/fonts/ 复制回来。
+【怎么加字体】
+把任意 .ttf / .otf / .ttc 丢进本目录，重启程序即可。
+文件名（去掉扩展名）就是字体选择里显示的名字。
+中文文件名可直接用（读取走 UTF-8 宽字符路径），例如 "站酷快乐体.ttf"。
 
-也可以放任意 TTF/OTF 并改名 font.ttf（当前 AppWindow 仍优先读上面的
-SourceHan 文件名；换字体时请同步改 src/app/AppWindow.cpp 的加载路径）。
-示例（Windows 自带微软雅黑）：
-    copy C:\Windows\Fonts\msyh.ttf font.ttf
+【当前内置（均为免费/OFL，可商用）】
+  SourceHanSansSC-Bold.otf / -Medium.otf / -Regular.otf   思源黑体（Adobe，OFL）
+  站酷快乐体.ttf        圆润活泼        （站酷 ZCOOL，OFL）
+  站酷庆科黄油体.ttf    黄油感圆体      （站酷 ZCOOL，OFL）
+  站酷小薇体.ttf        手写感          （站酷 ZCOOL，OFL）
+  得意黑.ttf            斜切窄黑        （Smiley Sans，OFL）
+  霞鹜文楷.ttf          楷体            （LXGW WenKai，OFL）
+  龙藏体.ttf            奔放书法        （Long Cang，OFL）
+  马善政毛笔.ttf        毛笔            （Ma Shan Zheng，OFL）
+注：商业字库「奶酪体」不在免费之列，未内置；想要圆润可爱风可先用
+「站酷快乐体」或「站酷庆科黄油体」。
+
+【默认 / 系统字体】
+文本元素的 fontPath 为空 = 「默认（跟随系统）」。
+系统字体存在 system.txt（一行 = 字体的相对路径，如
+assets/fonts/站酷快乐体.ttf）；没有该文件时自动挑「快乐体」，再不行取第一档。
+文本快捷面板底部「把「X」设为系统字体」= 一键切换系统字体，
+写一行 system.txt；所有用「默认」的文本下一帧立刻换过来。
+属性面板「字体」行点一下就循环到下一档（含默认）。
+
+【说明】
+字形按需烘焙：先用 2048×2048 图集，满了自动扩到 4096×4096；
+字体里没有的码点只影响它自己（画成「?」），不会连累整段文字。

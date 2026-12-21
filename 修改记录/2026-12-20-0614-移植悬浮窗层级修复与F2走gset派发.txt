@@ -1,0 +1,20 @@
+一句话：从 minixlu 选择性移植「悬浮窗层级修复（浮窗显示在顶栏之上）」+「F2 调试窗走 gset 设置系统派发」
+
+原因：用户在 minixlu_ 修了窗口最上层显示（悬浮窗层级）与 F2 调试绘制；minixlu 去 Win32 边框/删窗口模式是 minixlu 项目特殊（跨平台引擎边框），不移植；只挑层级与 F2 两项回两个项目。
+
+改动：
+- 层级（AppWindow::frame 渲染层表，自下而上唯一顺序）：
+  ① 内容层 content_->render 收到顶栏下方（setScissorRect(0, top, W, H-top)）——顶栏「占空间」只作用于内容层
+  ② 顶栏层 drawAppTitleBar（底板 alpha 246/255 → 1.0 完全不透明）
+  ③ 悬浮窗层 + 悬浮球 winMgr.frame（不裁剪，显示在顶栏之上）
+  ④ 全局 HUD 层 drawToastOverlay / drawFloatTextOverlay
+- 顶栏输入让位（AppWindow）：appChromeHitTest 光标下有悬浮窗/悬浮球 → 返 HTCLIENT(1) 不交 HTCAPTION；handleAppChrome 在 barResizeDir_==0 且 winMgr.consumedThisFrame()/layerStack.hitTest/hitTestBall 命中时直接让位
+- LayerStack.h/.cpp：hitTest / hitTestBall 改 const
+- F2 调试窗改走 gset 系统派发：
+  · WinHandlers_DebugSettings.cpp 重写：只留 dbset 数据收集 + gset::buildDebugRows 行表；render/click/hover/drag/release/wheel 全委托 gset::render/click/... + layout().scrollR 里画 LayerGraph
+  · WinHandlers_Graphics_Model.cpp：新增 PAGES_DEBUG + kDebugVariant + buildRows 分派 buildDebugRows
+  · WinHandlers_Graphics_Internal.h：声明 kDebugVariant / buildDebugRows
+  · UiContext.h：新增 dualModeMark（0=游戏模式 1=3d模式）
+- 未移植（minixlu 项目特殊）：去 Win32 边框/固定引擎边框、删 frameMode 窗口模式与 --framemode、标题栏改版（左图标/右关闭窗口化-/顶部空间 topBarPct/图标 png）、去掉 win.mode 持久化等
+
+验证：Release 编译零错误零警告（EXIT=0）；4 秒冒烟 alive=True / Responding=True / 0 条 [E]，[engine] Plume UI 1.0.0；未肉眼验收；未 commit、未 push。

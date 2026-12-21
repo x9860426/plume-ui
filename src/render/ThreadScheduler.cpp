@@ -294,23 +294,4 @@ void ThreadScheduler::parallelFor(size_t count,
 // ============================================================
 // 性能统计快照（调试/调优观测；线程安全）
 // ============================================================
-ThreadScheduler::Stats ThreadScheduler::stats() const {
-    std::lock_guard<std::mutex> lk(mu_);
-    Stats s;
-    s.replayCount = replayN_;
-    s.replayAvgMs = replayN_ > 0 ? replayMsSum_ / replayN_ : 0.0;
-    s.acquireBlocks = acquireBlocks_;
-    s.acquireBlockMs = acquireBlockMs_;
-    s.pipelineDepth = (int)inflight_;
-    s.workerCount = (int)workers_.size();
-    // 工作线程利用率 = 忙碌时间 / 存活时间
-    if (workerStatT_.time_since_epoch().count() != 0) {
-        double totalMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - workerStatT_).count();
-        if (totalMs > 0.0)
-            s.workerUtil = workerBusyMs_ / (totalMs * (workers_.empty() ? 1 : workers_.size()));
-    }
-    return s;
-}
-
 } // namespace ui

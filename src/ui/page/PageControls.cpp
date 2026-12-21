@@ -4,6 +4,7 @@
 // 对照行号均指重写前的 MainUI.cpp
 // ============================================================
 #include "PageControls.h"
+#include "core/Math.h"   // kPi / kDegToRad 单源
 #include "../Theme.h"
 #include "../win/UiContext.h"
 #include "../win/WinControls.h"
@@ -133,80 +134,25 @@ void drawSegItem(RenderDevice* dev, const Rect& r, const char* utf8,
 
 // ---------------- 输入框底（原 L295-306 边框三态） ----------------
 
-void drawInputBox(RenderDevice* dev, const Rect& r, int state) {
-    ThemeColors& c = currentColors();
-    float s = g_uiCtx.scale;
-    float inputRad = c.inputRadius * s * g_uiCtx.radiusScale();
-    Color bgAlpha = Color(c.inputBg.r, c.inputBg.g, c.inputBg.b, 240.0f / 255.0f);
-    drawRoundedRect(dev, r, bgAlpha, inputRad);
 
-    Color borderColor;
-    float bw = g_uiCtx.borderWidth();
-    if (state == STATE_ACTIVE) {
-        borderColor = c.accent;
-        bw *= 1.6f;                       // 聚焦边框加粗（对照原 borderWidth(true)）
-    } else if (state == STATE_HOVER) {
-        borderColor = Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 210.0f / 255.0f);
-    } else {
-        borderColor = Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 120.0f / 255.0f);
-    }
-    drawRoundedBorder(dev, r, borderColor, bw, inputRad);
-}
-
-
-// ---------------- 步进器（原 drawStepper L393-429） ----------------
+// ---------------- 步进器（转发到 wctl::drawStepper 唯一实现） ----------------
+// 文字基准传 1.0f（主界面历史观感）；画法只有一份，禁止两处各写一遍。
 
 void drawStepper(RenderDevice* dev, const Rect& minus, const Rect& val,
                  const Rect& plus, const char* valText,
                  bool hoverMinus, bool hoverPlus, Font* f, Font* bigF,
                  bool valFocused, bool valCaretOn, int valCaretByte, bool valHover) {
-    ThemeColors& c = currentColors();
-    float s = g_uiCtx.scale;
-    float rad = 8.0f * s * g_uiCtx.radiusScale();
-    float bw = g_uiCtx.borderWidth();
+    wctl::drawStepper(dev, minus, val, plus, valText, hoverMinus, hoverPlus,
+                      f, bigF, valFocused, valCaretOn, valCaretByte, valHover,
+                      1.0f);
+}
 
-    // 左圆角减号 / 平边数值 / 右圆角加号 三段拼合
-    Color btnBg = Color(c.inputBg.r, c.inputBg.g, c.inputBg.b, 230.0f / 255.0f);
-    drawLeftRoundedRect(dev, minus, btnBg, rad);
-    drawRect(dev, val, Color(c.inputBg.r, c.inputBg.g, c.inputBg.b, 248.0f / 255.0f));
-    drawRightRoundedRect(dev, plus, btnBg, rad);
-
-    // 分隔线（数值区两侧）
-    Color dividerColor = Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 90.0f / 255.0f);
-    drawRect(dev, {Vec2(minus.pos.x + minus.size.x, minus.pos.y + 6.0f * s),
-                   Vec2(1.0f, minus.size.y - 12.0f * s)}, dividerColor);
-    drawRect(dev, {Vec2(plus.pos.x, plus.pos.y + 6.0f * s),
-                   Vec2(1.0f, plus.size.y - 12.0f * s)}, dividerColor);
-
-    // 整组外框
-    Rect groupRect = Rect(minus.pos, Vec2(plus.pos.x + plus.size.x - minus.pos.x, minus.size.y));
-    Color groupBorder = Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 140.0f / 255.0f);
-    drawRoundedBorder(dev, groupRect, groupBorder, bw, rad);
-    // 数值区焦点/悬停高亮（输入框反馈；系统级——任何步进器数值区均可编辑）
-    if (valFocused || valHover) {
-        Color hb = Color(c.accent.r, c.accent.g, c.accent.b,
-                         (valFocused ? 200.0f : 120.0f) / 255.0f);
-        drawRoundedBorder(dev, val, hb, valFocused ? 1.6f * bw : bw, 2.0f * s);
-    }
-
-    // ±号（hover 高亮 accent）
-    drawTextCentered(dev, bigF, "-", minus, hoverMinus ? c.accent : c.text);
-    drawTextCentered(dev, bigF, "+", plus, hoverPlus ? c.accent : c.text);
-
-    // 数值区：居中数值（保持原外观）+ 焦点光标（与居中文本同基线；缩放同源 uiTextFit）
-    const char* vs = valText ? valText : "";
-    drawTextCentered(dev, f, vs, val, c.inputText);
-    if (valFocused && valCaretOn && f && f->isReady()) {
-        float sc = wctl::uiTextFit(f, vs, 1.0f, val.size.y);   // 与 drawTextCentered 完全同缩放
-        float tw = f->measureText(vs) * sc;
-        int cb = valCaretByte; if (cb < 0 || cb > 120) cb = 120;
-        char pre[128];
-        snprintf(pre, sizeof(pre), "%.*s", cb, vs);            // 光标前缀（至多 120 字节）
-        float cx = val.pos.x + (val.size.x - tw) * 0.5f + f->measureText(pre) * sc;
-        float chh = val.size.y * 0.55f;
-        drawRect(dev, Rect(Vec2(cx, val.pos.y + (val.size.y - chh) * 0.5f),
-                           Vec2(1.5f * s, chh)), c.inputText);
-    }
+// ---------------- 选项切换器（转发到 wctl::drawOptionSwitch 唯一实现） ----------------
+void drawOptionSwitch(RenderDevice* dev, const Rect& left, const Rect& val,
+                      const Rect& right, const char* optionText,
+                      bool hoverLeft, bool hoverRight, Font* f, Font* bigF) {
+    wctl::drawOptionSwitch(dev, left, val, right, optionText, hoverLeft, hoverRight,
+                           f, bigF, 1.0f);
 }
 
 // ---------------- 聚焦光晕（原 L492-495） ----------------
@@ -245,8 +191,8 @@ void drawGradientArc(RenderDevice* dev, float cx, float cy, float radius,
         float sw = step + (i < seg - 1 ? 0.5f : 0.0f);   // 仅段间重叠，末段不越界
         drawArc(dev, cx, cy, radius, penW, startAngleDeg + step * i, sw, col, false);
     }
-    float r0 = startAngleDeg * 3.14159f / 180.0f;
-    float r1 = (startAngleDeg + sweepDeg) * 3.14159f / 180.0f;
+    float r0 = startAngleDeg * kDegToRad;
+    float r1 = (startAngleDeg + sweepDeg) * kDegToRad;
     fillCircle(dev, cx + cosf(r0) * radius, cy + sinf(r0) * radius, penW * 0.5f, c1);
     fillCircle(dev, cx + cosf(r1) * radius, cy + sinf(r1) * radius, penW * 0.5f, c2);
 }
@@ -255,17 +201,25 @@ void drawGradientArc(RenderDevice* dev, float cx, float cy, float radius,
 
 void drawCircularProgress(RenderDevice* dev, const Rect& r, bool loading,
                           float animTime, Font* f, Font* bigF, Font* smallF,
-                          const char* hint) {
+                          const char* hint, float penW, float zoom,
+                          float textPx, const Color* textCol) {
     ThemeColors& c = currentColors();
     float s = g_uiCtx.scale;
     float cx = r.pos.x + r.size.x * 0.5f;
     float cy = r.pos.y + r.size.y * 0.5f;
-    float radius = r.size.x * 0.5f - 6.0f * s;
-    float penW = 9.0f * s;
+    // 缩放的唯一基准：块内按「环直径/100」等比（100 = 设计基准），屏幕调用仍用 g_uiCtx.scale。
+    // 原来是 6*scale / 9*scale 的固定像素 —— 元素框放大后环和环宽都锁死不变，看着像贴上去的。
+    const float mn = std::min(r.size.x, r.size.y);
+    const float u = (zoom > 0.0f) ? (mn / 100.0f) : s;
+    float radius = mn * 0.5f - 6.0f * u;
+    float penWReal = (penW > 0.0f) ? penW * u : 9.0f * u;
+    if (penWReal > radius * 0.9f) penWReal = radius * 0.9f;   // 环宽别把洞吃没
+    const float pen = penWReal;
+
 
     // 底轨整圈
     Color trackColor = Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 60.0f / 255.0f);
-    drawArc(dev, cx, cy, radius, penW, 0.0f, 360.0f, trackColor, false);
+    drawArc(dev, cx, cy, radius, pen, 0.0f, 360.0f, trackColor, false);
 
     // 模板联动（g_uiCtx.ringStyle 单源）：1=加载环模板 → 恒显加载态；
     // 0=进度环模板 → 由 loading 参数（页面点击切换）决定。使环形下拉成为真开关，而非空控件。
@@ -275,21 +229,28 @@ void drawCircularProgress(RenderDevice* dev, const Rect& r, bool loading,
         float sweep = 60.0f;
         float startAngle = fmodf(animTime / 1.2f, 1.0f) * 360.0f;
         if (g_uiCtx.circGrad)
-            drawGradientArc(dev, cx, cy, radius, penW, startAngle, sweep, c.accent, c.accent2);
+            drawGradientArc(dev, cx, cy, radius, pen, startAngle, sweep, c.accent, c.accent2);
         else
-            drawArc(dev, cx, cy, radius, penW, startAngle, sweep, c.accent, true);
+            drawArc(dev, cx, cy, radius, pen, startAngle, sweep, c.accent, true);
         drawTextCentered(dev, bigF, u8"…", r, c.accent);
     } else {
         // 进度态：0→100% 循环填充（3s/圈，12 点钟方向起）
         float progress = fmodf(animTime / 3.0f, 1.0f) * 100.0f;
         float sweep = progress / 100.0f * 360.0f;
         if (g_uiCtx.circGrad)
-            drawGradientArc(dev, cx, cy, radius, penW, -90.0f, sweep, c.accent, c.accent2);
+            drawGradientArc(dev, cx, cy, radius, pen, -90.0f, sweep, c.accent, c.accent2);
         else
-            drawArc(dev, cx, cy, radius, penW, -90.0f, sweep, c.accent, true);
+            drawArc(dev, cx, cy, radius, pen, -90.0f, sweep, c.accent, true);
         char buf[16];
         snprintf(buf, sizeof(buf), "%d%%", (int)progress);
-        drawTextCentered(dev, f, buf, r, c.accent);
+        // 环中心百分比：字号跟「环直径」走（textPx 由调用方按块高给），不再用固定字号的 drawTextCentered
+        if (textPx > 0.0f) {
+            wctl::drawTextScaled(dev, f, buf, r,
+                                 textCol ? Color(textCol->r, textCol->g, textCol->b, textCol->a)
+                                         : c.accent, textPx, 1);
+        } else {
+            drawTextCentered(dev, f, buf, r, c.accent);
+        }
     }
 
     // 环下方小字提示（可省）
@@ -326,69 +287,8 @@ void drawProgressBar(RenderDevice* dev, const Rect& r, float t,
 // ---------------- 三风格开关（原 drawToggleSwitch L683-752） ----------------
 
 void drawToggle(RenderDevice* dev, const Rect& r, bool on) {
-    // 风格由 g_uiCtx.switchStyle 单源驱动（0=系统圆润 1=方形 2=半圆润）
-    // 3..4 = 「特别绘制」族（游戏ID 4..5：机械/渐变）：委托 wctl::drawToggleStyled 统一绘制
-    if (g_uiCtx.switchStyle > 2) {
-        wctl::drawToggleStyled(dev, r, on, 1.0f, 1.0f, g_uiCtx.switchStyle);
-        return;
-    }
-    ThemeColors& c = currentColors();
-    float s = g_uiCtx.scale;
-    float bw = g_uiCtx.borderWidth();
-    int ex = g_uiCtx.switchExtra;
-
-    // 宝石变色(6)：底+滑块全由扩展图案绘制（含 on/off 双态底色）
-    if (ex == 6) {
-        float fs = r.size.y - 8.0f * s;
-        float fx = on ? r.pos.x + r.size.x - fs * 0.5f - 4.0f * s
-                      : r.pos.x + fs * 0.5f + 4.0f * s;
-        wctl::drawSwitchExtra(dev, r, Vec2(fx, r.pos.y + r.size.y * 0.5f),
-                              fs * 0.5f, on, 1.0f);
-        return;
-    }
-
-    if (g_uiCtx.switchStyle == 1) {
-        // 方形（像素街机）：直角底 + 方块滑块（滑块每侧再缩 2px 更轻盈）
-        float fs = r.size.y - 6.0f * s;
-        float fx = on ? r.pos.x + r.size.x - fs - 3.0f * s : r.pos.x + 3.0f * s;
-        float fy = r.pos.y + 3.0f * s;
-        drawRect(dev, r, on ? c.toggleOnBg : c.toggleOffBg);
-        drawBorder(dev, r, on ? c.toggleOnBorder : c.toggleOffBorder, bw);
-        if (ex > 0) {
-            wctl::drawSwitchExtra(dev, r, Vec2(fx + fs * 0.5f, fy + fs * 0.5f), fs * 0.5f, on, 1.0f);
-        } else {
-            drawRect(dev, Rect(Vec2(fx, fy), Vec2(fs, fs)), on ? c.toggleOnSlider : c.toggleOffSlider);
-        }
-    } else if (g_uiCtx.switchStyle == 2) {
-        // 半圆润（使命风）：小圆角底(10/32h) + 圆角方块滑块
-        float rad = r.size.y * (10.0f / 32.0f);
-        float fs = r.size.y - 8.0f * s;
-        float fx = on ? r.pos.x + r.size.x - fs - 4.0f * s : r.pos.x + 4.0f * s;
-        float fy = r.pos.y + 4.0f * s;
-        drawRoundedRect(dev, r, on ? c.toggleOnBg : c.toggleOffBg, rad);
-        drawRoundedBorder(dev, r, on ? c.toggleOnBorder : c.toggleOffBorder, bw, rad);
-        if (ex > 0) {
-            wctl::drawSwitchExtra(dev, r, Vec2(fx + fs * 0.5f, fy + fs * 0.5f), fs * 0.5f, on, 1.0f);
-        } else {
-            drawRoundedRect(dev, Rect(Vec2(fx, fy), Vec2(fs, fs)),
-                            on ? c.toggleOnSlider : c.toggleOffSlider, fs / 3.0f);
-        }
-    } else {
-        // 系统圆润：胶囊底 + 圆滑块
-        float rad = c.toggleRadius * s * g_uiCtx.radiusScale();
-        drawRoundedRect(dev, r, on ? c.toggleOnBg : c.toggleOffBg, rad);
-        drawRoundedBorder(dev, r, on ? c.toggleOnBorder : c.toggleOffBorder, bw, rad);
-        float sliderSize = r.size.y - 4.0f * s;
-        float sliderX = on ? r.pos.x + r.size.x - sliderSize - 2.0f * s : r.pos.x + 2.0f * s;
-        float sliderY = r.pos.y + 2.0f * s;
-        if (ex > 0) {
-            wctl::drawSwitchExtra(dev, r, Vec2(sliderX + sliderSize * 0.5f, sliderY + sliderSize * 0.5f),
-                                  sliderSize * 0.5f, on, 1.0f);
-        } else {
-            drawRoundedRect(dev, Rect(Vec2(sliderX, sliderY), Vec2(sliderSize, sliderSize)),
-                            on ? c.toggleOnSlider : c.toggleOffSlider, sliderSize * 0.5f);
-        }
-    }
+    // 三风格 on/off 单源实现已收编到 wctl::drawToggle（悬浮窗与页面共用）
+    wctl::drawToggle(dev, r, on, 1.0f);
 }
 
 // ---------------- 完整滑条（原 drawSlider L641-681） ----------------
@@ -399,15 +299,7 @@ void drawSliderFull(RenderDevice* dev, const Rect& groove, float t, bool hover,
     // zoom：局部缩放（默认 1）；细节尺寸与 groove 同比例，外观不失调
     float s = g_uiCtx.scale * zoom;
 
-    // 值文字条（内部 6 = 游戏ID 7）：整框 + 竖直抓块 + 居中值文字（参考帧滑块 1:1）
-    if (g_uiCtx.sliderStyle == 6) {
-        char vb[16];
-        snprintf(vb, sizeof(vb), "%d%%", (int)(t * 100.0f + 0.5f));
-        wctl::drawSliderValue(dev, groove, t, vb, hover, 1.0f, zoom);
-        return;
-    }
-
-    // 非默认风格（1-5）：统一委托 wctl（霓虹细轨/竖柄霓虹/春意描边/像素霓虹/圆润）
+    // 值文字条模板已删除；非默认风格（1..5 纯图形、6..7 带值两档）统一委托 wctl。
     if (g_uiCtx.sliderStyle != 0) {
         wctl::drawSlider(dev, groove, t, hover, 1.0f, zoom);
         return;

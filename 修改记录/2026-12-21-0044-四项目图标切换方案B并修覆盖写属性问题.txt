@@ -1,0 +1,10 @@
+一句话：F 盘 4 个项目文件夹图标切到方案 B（圆角方块造型），并修 --apply 覆盖已有隐藏 ico 时的 PermissionError
+
+原因：用户要求改用方案 B；首跑 --apply b 报 PermissionError——上次方案 A 写入的 folder-icon.ico 带隐藏+系统属性，Python 以写模式打开已有隐藏文件被系统拒绝
+
+改动：
+- tools\folder_icons\make_icons.py · 新增 _clear_attrs_for_write()；apply_style 里在写 folder-icon.ico / desktop.ini 前先调用：文件已存在则 SetFileAttributesW(0x80 FILE_ATTRIBUTE_NORMAL) 清掉隐藏/系统/只读，覆盖写后再加回 隐藏+系统
+- F:\0-AIStation\、F:\0-minixlu\、F:\0-Plume-UI\、F:\0-Vastbox\ 的 folder-icon.ico 替换为 out\b\*.ico（与 out\b 同名文件 SHA256 逐一比对一致），desktop.ini 不变
+
+验证：重跑 `python make_icons.py --apply b` 四个项目全部成功；用 SHGetImageList(SHIL_JUMBO=256px) 取 4 个文件夹图标均为方案 B 圆角方块造型、边缘平滑（此前像手动验证图是 32px 大图标被最近邻放大 4 倍导致，不代表资源管理器实际显示）；已刷新图标缓存
+遗留：无

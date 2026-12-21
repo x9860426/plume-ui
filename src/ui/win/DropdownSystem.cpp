@@ -7,13 +7,14 @@
 // 打开定位选中项 / 吞点击防穿透 / 单开 / 帧末失活。
 // ============================================================
 #include "DropdownSystem.h"
-#include "WinControls.h"          // wctl::drawTextLeftAt
+#include "WinControls.h"          // wctl::drawTextScaled（下拉文字单源）
 #include "UiContext.h"
 #include "StyleTpl.h"             // tpl::internalOf（「下拉按钮」游戏ID 单源分派）
 #include "../Element.h"
 #include "../Theme.h"
-#include "../../core/Log.h"
+#include "core/Log.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace ui {
@@ -22,13 +23,13 @@ namespace ui {
 static constexpr float kListGap    = 2.0f;   // 按钮底与列表顶间距
 static constexpr float kRadius     = 4.0f;   // 按钮/列表圆角
 static constexpr float kBtnBorderW = 1.0f;   // 按钮边框线宽
-static constexpr float kArrowOffX  = 12.0f;  // 箭头距按钮右边的偏移
 static constexpr float kTextPadX   = 8.0f;   // 按钮文字左内边距
 static constexpr float kItemPadX   = 6.0f;   // 列表项文字左内边距
 static constexpr float kClipInset  = 2.0f;   // 列表裁剪内缩（避圆角）
 static constexpr float kScrollbarW = 3.0f;   // 迷你滚动条宽度
 static constexpr float kScrollbarPad = 3.0f; // 迷你滚动条轨道内边距
 static constexpr int   kMaxVisible = 5;      // 下拉列表一次最多显示项数（超出滚动）
+
 
 
 DropdownState* DropdownSystem::findOrCreate(WindowInstance& win, const char* id) {
@@ -102,7 +103,8 @@ bool DropdownSystem::draw(RenderDevice* dev, WindowInstance& win,
     st->itemH = req.itemH > 0 ? req.itemH : (20.0f * g_uiCtx.scale);
     st->font = req.font;
     // 防御：fontSize 约定为逻辑像素（0 = 自动）。超出可读区间说明调用方
-    // 误传了屏幕坐标/窗口坐标，一律回落自动字号并告警一次。
+    // 误传了屏幕坐标/窗口坐标（历史事故：upBound 错位成字号 → 文字巨大
+    // 且随窗口移动变化），一律回落自动字号并告警一次。
     float fs = req.fontSize;
     if (fs != 0.0f && (fs < 6.0f || fs > 72.0f)) {
         static bool warned = false;
@@ -131,40 +133,18 @@ bool DropdownSystem::draw(RenderDevice* dev, WindowInstance& win,
     Font* font = req.font ? req.font : g_uiCtx.smallFont;
     bool open = st->open;
 
-    // 按钮绘制：全引擎下拉按钮唯一单源。模板由「下拉按钮」游戏ID 单源控制
-    // （g_uiCtx.dropdownStyle / tpl::dropdown）：
-    //   内部 0 = 系统默认（单块 bg2 底 + 边框 + 左对齐文字 + 右侧三角，默认行为不变）
-    //   内部 0 = 系统默认（单块 bg2 底 + 边框 + 左对齐文字 + 右侧三角，默认行为不变）
-    //   内部 1..2 = 「特别绘制」族（游戏ID 2..3：圆角胶囊 / 空心描边 → wctl::drawComboBtnStyled）
+    // 按钮绘制：全引擎下拉按钮唯一单源（wctl::drawDropdownButton，连「系统默认」也在那里画）。
+    // 模板由「下拉按钮」游戏ID 单源控制（g_uiCtx.dropdownStyle / tpl::dropdown）：
+    //   内部 0 = 系统默认 / 1 = 圆角胶囊 / 2 = 空心描边
     // 扩展代码禁止自绘下拉按钮。
-    const char* vname = (req.selected >= 0 && req.selected < req.itemCount)
-                      ? req.items[req.selected] : "-";
-    int ds = tpl::internalOf(0, g_uiCtx.dropdownStyle);
-    if (ds >= 1) {
-        wctl::drawComboBtnStyled(dev, req.btnRect, vname, st->hoverBtn, open, alpha, font, ds);
-    } else {
-        // 按钮底（bg2 半透，默认原样）
-        drawRoundedRect(dev, req.btnRect,
-                        Color(c.bg2.r, c.bg2.g, c.bg2.b, 160.0f / 255.0f * alpha),
-                        kRadius * s);
-        // 按钮边框：开或 hover → accent，普通 → inputBorder
-        Color bc = (open || st->hoverBtn) ?
-            Color(c.accent.r, c.accent.g, c.accent.b, 180.0f / 255.0f * alpha) :
-            Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 180.0f / 255.0f * alpha);
-        drawRoundedBorder(dev, req.btnRect, bc, kBtnBorderW * s, kRadius * s);
-        // 当前选中项文字（字号单源：控件高 × 0.46，随控件/缩放跟随）
-        wctl::drawTextScaled(dev, font, vname,
-                             Rect(Vec2(req.btnRect.pos.x + kTextPadX * s, req.btnRect.pos.y),
-                                  Vec2(req.btnRect.size.x - (kTextPadX + kArrowOffX) * s,
-                                       req.btnRect.size.y)),
-                             Color(c.text.r, c.text.g, c.text.b, 220.0f / 255.0f * alpha),
-                             st->fontSize > 0.0f ? st->fontSize : wctl::textPxForCtrl(req.btnRect.size.y), 0);
-        // 下拉箭头（矢量小三角，SDF 软边）
-        float ax = req.btnRect.pos.x + req.btnRect.size.x - kArrowOffX * s;
-        float ay = req.btnRect.pos.y + req.btnRect.size.y * 0.5f;
-        fillTriangle(dev, ax - 4.0f * s, ay - 2.0f * s, ax + 4.0f * s, ay - 2.0f * s,
-                     ax, ay + 3.0f * s,
-                     Color(c.text.r, c.text.g, c.text.b, 160.0f / 255.0f * alpha));
+    // 例外（声明式，不是自带一套）：req.drawButton=false → 调用方自绘按钮外观，
+    // 本系统只提供弹层/滚动/命中。白卡风格面板用这一档。
+    if (req.drawButton) {
+        const char* vname = (req.selected >= 0 && req.selected < req.itemCount)
+                          ? req.items[req.selected] : "-";
+        const int ds = tpl::internalOf(0, g_uiCtx.dropdownStyle);
+        wctl::drawDropdownButton(dev, req.btnRect, vname, st->hoverBtn, open, alpha, font, ds,
+                                 nullptr, 1.0f, 0.0f);
     }
     return open;
 }
@@ -184,6 +164,16 @@ void DropdownSystem::renderPopups(RenderDevice* dev, WindowInstance& win, float 
         if (startIdx > maxScroll) startIdx = maxScroll;
         if (startIdx < 0) startIdx = 0;
         Font* font = st.font ? st.font : g_uiCtx.smallFont;
+        // 弹层是系统层遮挡：必须近乎不透明，且文字按底亮度自适应对比。
+        // 否则页面传 alpha（如编辑页 0.55）会让「底 + 字」一起半透，白底白字看不清。
+        const float popA = 0.98f;
+        const float bgLum = 0.299f * c.tabBg.r + 0.587f * c.tabBg.g + 0.114f * c.tabBg.b;
+        const Color popText = (bgLum > 0.60f)
+            ? Color(0.100f, 0.110f, 0.130f, 1.0f)
+            : Color(c.text.r, c.text.g, c.text.b, 0.96f);
+        const Color popSelText = (bgLum > 0.60f)
+            ? Color(0.060f, 0.220f, 0.520f, 1.0f)
+            : Color(c.accent.r, c.accent.g, c.accent.b, 1.0f);
         // 区内裁剪：整个弹出层限制在 [upBound, downBound]（区域外一律不显示）
         bool bounded = (st.upBound > 0 && st.downBound > 0);
         if (bounded) {
@@ -191,12 +181,12 @@ void DropdownSystem::renderPopups(RenderDevice* dev, WindowInstance& win, float 
                                  (int)lr.size.x, (int)(st.downBound - st.upBound));
         }
 
-        // 列表底 + 边框
+        // 列表底 + 边框（底不随页面 alpha 变淡，保证可读）
         drawRoundedRect(dev, lr,
-                        Color(c.tabBg.r, c.tabBg.g, c.tabBg.b, 250.0f / 255.0f * alpha),
+                        Color(c.tabBg.r, c.tabBg.g, c.tabBg.b, popA),
                         kRadius * s);
         drawRoundedBorder(dev, lr,
-                          Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 200.0f / 255.0f * alpha),
+                          Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 220.0f / 255.0f),
                           kBtnBorderW * s, kRadius * s);
         // 项区裁剪（滚动越界部分不绘制；内缩避开圆角边框）
         int px = (int)(lr.pos.x + kClipInset * s);
@@ -211,15 +201,17 @@ void DropdownSystem::renderPopups(RenderDevice* dev, WindowInstance& win, float 
                     Vec2(lr.size.x - 10.0f * s, st.itemH));  // 右侧留滚动条空间
             if (item == st.hoverItem)
                 drawRoundedRect(dev, ir,
-                                Color(c.accent.r, c.accent.g, c.accent.b, 60.0f / 255.0f * alpha),
+                                Color(c.accent.r, c.accent.g, c.accent.b, 70.0f / 255.0f),
                                 3.0f * s);
             bool sel = (item == st.selected);
+            // 项文字字号同样按行高换算（同一单源；不再随字体图集大小漂移）
+            float itemFs = st.fontSize > 0 ? st.fontSize : wctl::textPxForCtrl(ir.size.y);
+            Rect itemTextR(ir.pos.x + kItemPadX * s, ir.pos.y + 1.0f * s,
+                           ir.size.x - kItemPadX * s * 2.0f, ir.size.y - 2.0f * s);
             wctl::drawTextScaled(dev, font, st.items[item],
-                                 Rect(Vec2(ir.pos.x + kItemPadX * s, ir.pos.y),
-                                      Vec2(ir.size.x - kItemPadX * s, ir.size.y)),
-                                 sel ? Color(c.accent.r, c.accent.g, c.accent.b, alpha)
-                                     : Color(c.text.r, c.text.g, c.text.b, 200.0f / 255.0f * alpha),
-                                 st.fontSize > 0.0f ? st.fontSize : wctl::textPxForCtrl(ir.size.y), 0);
+                                 itemTextR,
+                                 sel ? popSelText : popText,
+                                 itemFs, 0);
         }
         dev->popScissorRect();
         // 迷你滚动条（内容超出列表高度时显示：轨道 + accent 拇指指示位置）
@@ -229,17 +221,36 @@ void DropdownSystem::renderPopups(RenderDevice* dev, WindowInstance& win, float 
             float trackY = lr.pos.y + kScrollbarPad * s;
             float trackH = lr.size.y - kScrollbarPad * 2.0f * s;
             drawRect(dev, Rect(Vec2(trackX, trackY), Vec2(barW, trackH)),
-                     Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b,
-                           100.0f / 255.0f * alpha));
+                     Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 0.40f));
             float thumbH = trackH * (float)visCount / (float)total;
             if (thumbH < barW * 1.5f) thumbH = barW * 1.5f;
             float thumbY = trackY + (trackH - thumbH) *
                            ((float)startIdx / (float)maxScroll);
             drawRect(dev, Rect(Vec2(trackX, thumbY), Vec2(barW, thumbH)),
-                     Color(c.accent.r, c.accent.g, c.accent.b, 170.0f / 255.0f * alpha));
+                     Color(c.accent.r, c.accent.g, c.accent.b, 0.80f));
         }
         if (bounded) dev->popScissorRect();
     }
+}
+
+int DropdownSystem::listVisible(const DropdownState& st) const {
+    int total = st.itemCount;
+    int vis = (st.itemH > 0.0f) ? (int)(st.listRect.size.y / st.itemH + 0.01f) : total;
+    if (vis > total) vis = total;
+    if (vis < 1) vis = 1;
+    return vis;
+}
+
+int DropdownSystem::listMaxScroll(const DropdownState& st) const {
+    const int maxS = st.itemCount - listVisible(st);
+    return maxS > 0 ? maxS : 0;
+}
+
+void DropdownSystem::applyIndex(DropdownState& st, int idx) {
+    if (idx < 0 || idx >= st.itemCount) return;
+    if (st.target) *st.target = idx;
+    if (st.dirty && st.selected != idx) *st.dirty = true;
+    st.selected = idx;
 }
 
 DropdownHit DropdownSystem::handlePress(WindowInstance& win, const Vec2& m) {
@@ -249,19 +260,11 @@ DropdownHit DropdownSystem::handlePress(WindowInstance& win, const Vec2& m) {
         DropdownState& st = items_[i];
         if (st.winId != win.id || !st.active || !st.open) continue;
         if (!st.listRect.contains(m)) continue;
-        int total = st.itemCount;
-        int visCount = (int)(st.listRect.size.y / st.itemH + 0.01f);
-        if (visCount > total) visCount = total;
-        int maxScroll = total - visCount;
-        int startIdx = (int)st.scroll;
-        if (startIdx > maxScroll) startIdx = maxScroll;
-        if (startIdx < 0) startIdx = 0;
+        const int startIdx = (int)std::min(std::max(st.scroll, 0.0f), (float)listMaxScroll(st));
         int row = (int)((m.y - st.listRect.pos.y) / st.itemH);
         int idx = startIdx + row;   // 实际项号 = 滚动偏移 + 可见行（与渲染一致）
-        if (idx >= 0 && idx < total) {
-            if (st.target) *st.target = idx;
-            if (st.dirty && st.selected != idx) *st.dirty = true;
-            st.selected = idx;
+        if (idx >= 0 && idx < st.itemCount) {
+            applyIndex(st, idx);
             result.id = st.id.c_str();
             result.newIndex = idx;
         }
@@ -340,8 +343,63 @@ bool DropdownSystem::handleWheel(WindowInstance& win, const Vec2& m, float delta
     return false;
 }
 
-void DropdownSystem::endFrame() {
-    // 本帧未续期（frameStamp 停在旧帧）→ 失活（切页整组隐藏 / 窗口隐藏 / tab 切换）
+// ---- 触屏三段：按下挂起 / 滑动滚列表 / 抬手轻点才选中 ----
+// 修「触摸模式下列表一按就选中、根本滑不动」：列表里按下先只记录，
+// 手指移动超过 slop 就改成滚列表（跟手），抬手没滑动过才当点击选中。
+bool DropdownSystem::touchBegin(WindowInstance& win, const Vec2& m) {
+    tWin_ = -1;
+    tIdx_ = -1;
+    tMoved_ = false;
+    for (int i = (int)items_.size() - 1; i >= 0; i--) {
+        DropdownState& st = items_[i];
+        if (st.winId != win.id || !st.active || !st.open) continue;
+        if (!st.listRect.contains(m)) continue;
+        const int startIdx = (int)std::min(std::max(st.scroll, 0.0f), (float)listMaxScroll(st));
+        const int row = (int)((m.y - st.listRect.pos.y) / st.itemH);
+        const int idx = startIdx + row;
+        tWin_ = win.id;
+        tIdx_ = (idx >= 0 && idx < st.itemCount) ? idx : -1;
+        tStartY_ = m.y;
+        tScroll0_ = st.scroll;
+        return true;   // 列表内按下先吞下，抬手再决定「选中」还是「滑过」
+    }
+    return false;
+}
+
+bool DropdownSystem::touchDrag(const Vec2& m) {
+    if (tWin_ < 0) return false;
+    DropdownState* st = nullptr;
+    for (auto& d : items_)
+        if (d.winId == tWin_ && d.active && d.open) { st = &d; break; }
+    if (!st) { tWin_ = -1; tIdx_ = -1; tMoved_ = false; return false; }
+    // 阈值 8*scale：小于它算手指抖动，仍按轻点处理（与区域系统挂起口径一致）
+    if (!tMoved_ && std::fabs(m.y - tStartY_) > 8.0f * g_uiCtx.scale) tMoved_ = true;
+    if (!tMoved_) return true;
+    const float maxS = (float)listMaxScroll(*st);
+    // 手指上移（y 变小）→ 内容向上走 → 看到更靠后的项
+    float v = tScroll0_ + (tStartY_ - m.y) / std::max(st->itemH, 1.0f);
+    v = std::min(std::max(v, 0.0f), maxS);
+    st->scroll = v;
+    return true;
+}
+
+bool DropdownSystem::touchEnd(const Vec2& m) {
+    (void)m;
+    if (tWin_ < 0) return false;
+    DropdownState* st = nullptr;
+    for (auto& d : items_)
+        if (d.winId == tWin_ && d.active && d.open) { st = &d; break; }
+    if (st && !tMoved_ && tIdx_ >= 0) {
+        applyIndex(*st, tIdx_);
+        st->open = false;   // 轻点选中 → 收起（与鼠标点击同一条路）
+    }
+    tWin_ = -1;
+    tIdx_ = -1;
+    tMoved_ = false;
+    return true;
+}
+
+void DropdownSystem::endFrame() {    // 本帧未续期（frameStamp 停在旧帧）→ 失活（切页整组隐藏 / 窗口隐藏 / tab 切换）
     for (auto& st : items_) {
         if (st.frameStamp != frame_) {
             st.active = false;

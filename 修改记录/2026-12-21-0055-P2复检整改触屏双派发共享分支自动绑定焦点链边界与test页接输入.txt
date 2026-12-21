@@ -1,0 +1,50 @@
+一句话：P2 复检 4 条整改全落地——① 触屏双派发修复（触点表非空跳过 id=0 合成鼠标指针 + trackIndex 同步更新 pointerType）② 共享分支自动绑定（splitArea/mergeArea/关闭宿主自动维护共享实例与宿主登记，覆盖底分支与悬浮窗分支）③ 焦点链边界写明归 P3 ④ test 迁移页接 screenUpdate 消除死按钮
+
+原因：检查 AI 复核结论（P1 PASS；E2/E4/E5 PASS；余下 FAIL/观察 4 条）：触点重复派发、共享分支未自动绑定、焦点链只到 Area 级需明示边界、test 页按钮画了点不动
+
+改动：
+【1. 触屏双派发（ScreenSystem.cpp / Screen.h / UI骨架规范 §7.1）】
+- ScreenSystem.cpp screenUpdate：新增 hasTouch = (touchCount>0 && touchPos && touchIds)；if (floatOnTop || hasTouch) 走「只补 hover Leave」分支——触点表非空时跳过 id=0 合成鼠标指针，只派发真实触点（id = touchId+1）；触摸批次条件由 touchCount>0 && ... 改为 hasTouch && !floatOnTop（结果一致，判定单源）
+- ScreenSystem.cpp trackIndex：已存在 track 同步 tr.pointerType = pointerType 后再返回（鼠标 hover 过再触屏不再沿用旧类型）
+- Screen.h / UI骨架规范 §7.1 写明「防双派发」硬规则
+【2. 共享分支自动绑定（ScreenShare.cpp / Screen.cpp / Screen.h / UI骨架规范 §7.5）】
+- ScreenShare.cpp：bindHost 改为绑定后按 ha->inst == ta->inst 幂等补 boundArea（已同实例不重复加引用）；主 Screen 无同类型时把 refs<=1 的 shared 标志复位；新增 bindHostToOther(h, exclude)（原绑定目标被移除时改绑主 Screen 其它同类型 Area，跳过 exclude）；setPrimaryScreen(nullptr) 先对所有宿主 unbindHost 拆回独立实例；新增 screenNotifyAreaCreated / screenNotifyAreaRemoved / screenPrimaryGone
+  · screenNotifyAreaCreated：共享模式开时，底 Screen 新分支 bindShared 到同类型已有 Area（底分支同步渲染）；宿主（悬浮窗/悬浮窗分支）新 Area 先 bindShared 到主 Screen 同类型实例再 registerSharedHost 登记（refs++）
+  · screenNotifyAreaRemoved：摘除被移除 Area 自身的宿主登记项；若移除的是主 Screen Area，曾绑它的宿主改绑其它同类型 Area（无则保持独立实例）
+  · screenPrimaryGone：主 Screen 关闭时宿主 boundArea 复位（引用随 releaseAreaInstance 递减）
+- Screen.cpp：splitArea 末尾调 screenNotifyAreaCreated（拆分按钮走同一 splitArea）；mergeArea 移除 Area 前调 screenNotifyAreaRemoved（先取 spaceType，传递在 Area 仍在列表时排除被移除 id）；screenShutdown 在 releaseAreaInstance 前调 screenPrimaryGone
+- Screen.h 声明上述三个函数（系统内部自动调，业务不直接调）
+- UI骨架规范 §7.5 写入「共享分支自动维护」规则
+【3. 焦点链边界明示（文档 + Screen.h 注释）】
+- Screen.h 焦点链节注释、UI骨架规范 §7.4 增「分期边界（P2/P3）」、检查方案增「P2 复检整改基线」：P2 只交付 Area 级焦点环（Tab/Shift+Tab 遍历当前 Screen 可见 Area + SpaceType::focus 回调 + 焦点环；仅 screen_demo 页 KSCOPE_ONLY）；控件级焦点遍历、统一焦点管理器（跨悬浮窗/多宿主）、悬浮窗宿主 Tab 焦点链归 P3
+【4. test 页接输入（ScreenTestHost.cpp / ScreenFloatWin.h/.cpp / UiMain.cpp）】
+- ScreenTestHost.cpp screenTestUpdate：接 screenUpdate(host->scr, in, app->ctx.scale, app->frameDt(), tp, ti, tn)（含触摸触点表）；include Input.h / TouchSystem.h —— 迁移页拆分/最大化按钮、分割线、hover、焦点环与 Demo 同路，不再是死按钮
+- ScreenFloatWin.h/.cpp：新增 screenFloatSplitForCheck()（--floatsplit 验证入口：findWindowByConfig("screen_float") → FloatHost → splitArea 内部分支，与悬浮窗拆分按钮同一路径；include LayerStack.h）
+- UiMain.cpp：Cli 增 --screensplit S / --floatsplit S / --screenmergeafter S 三个单次触发验证钩子（CliTimer 三个 done 标志 + cliTimersTick 三段：主 Screen area0 splitArea / screenFloatSplitForCheck / mergeArea 最后一个 Area，并调 screenShareLog）；include ScreenFloatWin.h
+【检查方案 / 规范同步】
+- 检查方案-骨架爆改.md：P2 复检整改基线段（4 条整改 + 四组日志实证 + 验证入口说明）
+- UI骨架规范.md：§7.1 防双派发硬规则、§7.4 分期边界、§7.5 共享分支自动维护
+- 平台↔项目根：检查方案、UI骨架规范 哈希一致
+
+系统文件改动单列理由（N7）：
+- UiMain.cpp：仅加 3 个验证钩子（Cli 3 字段 + 3 条 parse + CliTimer 3 个 done + cliTimersTick 3 段 + 2 个 include），不涉业务帧序/快照/结构段；--screensplit/--floatsplit/--screenmergeafter 与界面拆分按钮/合并同一 API 路径
+- ScreenFloatWin.h/.cpp：新增 screenFloatSplitForCheck 验证入口（同拆分按钮路径）；其余为复用已有 FloatHost
+- ScreenTestHost.cpp：screenTestUpdate 由空实现改为接 screenUpdate（整改点 4 本身）
+- Screen.h：末尾追加 3 个声明（screenNotifyAreaCreated / screenNotifyAreaRemoved / screenPrimaryGone）+ 注释；未改结构体布局（SpaceInstance/SharedEdge/PointerTrack 字段未动）
+- ScreenShare.cpp / ScreenSystem.cpp / Screen.cpp：整改点 1/2 实现本身
+- 未改 WindowManager / LayerStack / RegionSystem / WindowConfig / WindowInstance / AppWindow / CMakeLists
+
+验证：
+- 全量 clean 重编 build_p2_recheck_final.log：exit 0、errors 0、本工程 warnings 0（32 条均 deps/lua-5.4/luaconf.h 第三方）
+- tools/check_rules.ps1 全量 exit 0（违规 0，白名单压 70 条）；-SelfTest exit 0
+- 行数：ScreenSystem.cpp 667、Screen.cpp 426、ScreenShare.cpp 298、ScreenFloatWin.cpp 206、ScreenTestHost.cpp 90、Screen.h 188、UiMain.cpp 670（均 ≤1000）
+- verify.ps1：核心 6 项 PASS（产物比源码新 exe 00:57:49 / 进程存活 4s / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- 共享分支日志实证（--content screen_demo --contentafter 1.0 --open screen_float --screenshared --screensplit 2.2 --floatsplit 3.2 --screenmergeafter 4.2，跑 8s，alive=True crash.log=False 无 [E]）：
+  · 主分支拆分：shared branch: primary area 2 (view.3d) -> area 0, instance 2 refs=3；primary after split: areas=3 edges=2 verts=4；area0/area2 instance=2 refs=3 shared=1
+  · 悬浮窗分支拆分：shared branch: host=1 area 1 (view.3d) -> primary area 0, instance 2 refs=4；shared host: host=1 area 1 ... instance 2 refs=4；float after split: host=1 areas=2 edges=1 verts=2；area0/area1 均 instance=2 refs=4 shared=1
+  · 合并回收：space instance 2 (view.3d) release: refs=3 keep (hosts remain)；merge area 2 into 0 (areas=2 splits=1)；primary after merge: areas=2 edges=1 verts=2；area0 instance=2 refs=3 shared=1、props inst=3 refs=1
+  · 切后端重建回归（--backendswitchafter 2.6）：float window host destroyed → instance 2 release: refs=1 keep → primary screen -> (null) → instance 2 refs=0 shutdown / instance 3 (props) refs=0 shutdown；新 app ready backend=Vulkan；alive=True crash.log=False
+- 触屏双派发：触摸注入需真机/驱动，无界面自动化，证据 = 代码路径（ScreenSystem.cpp screenUpdate hasTouch 分支 + trackIndex 更新 pointerType）+ 规范规则文本
+- 未肉眼验收（触屏点属性开关单次切换、拖 3D 单倍位移、test 页按钮点击/拖动、虚线预览/合并/最大化、悬浮窗共享同步、Tab 焦点环）；未 commit 未 push
+
+备份：F:\0-Plume-UI\备份\Plume-UI-engine-20261221-P2-recheck（完整工程快照，不含 0-Release；src 哈希一致）

@@ -20,17 +20,16 @@ float titleBarHeight(const WindowInstance& win);
 
 // ====== 按钮命中矩形（单源化：所有调用方共享同一计算） ======
 Rect closeBtnRect(const WindowInstance& win);     // 关闭
-Rect floatBallBtnRect(const WindowInstance& win); // 悬浮球
-Rect pinTopBtnRect(const WindowInstance& win);    // 置顶
-Rect fixSizeBtnRect(const WindowInstance& win);   // 固定大小
-Rect collapseBtnRect(const WindowInstance& win);  // 折叠
-Rect resizeGripRect(const WindowInstance& win);   // 右下角缩放手柄
 
 // ====== 右上角按钮区安全宽度（扩展内容避让的唯一来源） ======
 // 返回右侧按钮列实际占宽（右边距 + 各按钮 + 间距）。窗口内容要把控件/
 // 按钮排到标题行右侧时，右边界必须用 win.x + win.w - rightButtonsWidth()，
 // 否则会被关闭键压住（历史上扩展内容被 X 遮挡即此因）。按钮增减自动跟随。
-float rightButtonsWidth(const WindowInstance& win);
+Rect floatBallBtnRect(const WindowInstance& win); // 悬浮球
+Rect pinTopBtnRect(const WindowInstance& win);    // 置顶
+Rect fixSizeBtnRect(const WindowInstance& win);   // 固定大小
+Rect collapseBtnRect(const WindowInstance& win);  // 折叠
+Rect resizeGripRect(const WindowInstance& win);   // 右下角缩放手柄
 
 // ====== hover 态更新（系统每帧调用，flags 过滤） ======
 void updateHover(WindowInstance& win, const Vec2& m);
@@ -41,12 +40,12 @@ BtnAction handlePress(WindowInstance& win, const Vec2& m);
 
 // ====== 绘制（窗口 chrome 阶段由系统调用） ======
 void drawTitleBarButtons(RenderDevice* dev, WindowInstance& win, float alpha);
+// 标题栏图标按钮底（与悬浮球/折叠钮同一配色：idle = tabText@120，
+// hover = accent@hoverA）。窗口内容区自绘的图标钮（如设置窗"全部折叠"）
+// 必须调它，禁止自己再写一份圆角底配色。
+void drawIconBtnBg(RenderDevice* dev, const Rect& r, bool hover, float alpha,
+                   float hoverA = 200.0f);
 void drawResizeGrip(RenderDevice* dev, WindowInstance& win, float alpha);
-
-// ====== 关闭键统一绘制（单源；系统 chrome 与倾斜页面共用） ======
-// r = 关闭键矩形（页面坐标系下可直接传页面坐标，随页面一起倾斜）；
-// hover = 是否悬停（红底）；alpha = 整体透明度。样式/线宽/内缩全部在此函数内。
-void drawCloseButton(RenderDevice* dev, const Rect& r, bool hover, float alpha);
 
 } // namespace wbtn
 } // namespace ui

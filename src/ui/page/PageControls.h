@@ -52,7 +52,6 @@ void drawSegItem(RenderDevice* dev, const Rect& r, const char* utf8,
 
 // ====== 输入框底（对照原 drawEditableInput 边框三态 L295-306） ======
 // state: 0普通(inputBorder@120) / 1hover(@210) / 2聚焦(accent + 1.6倍线宽)
-void drawInputBox(RenderDevice* dev, const Rect& r, int state);
 
 
 // ====== 步进器（三键一体绘制；对照原 drawStepper L393-429） ======
@@ -65,6 +64,11 @@ void drawStepper(RenderDevice* dev, const Rect& minus, const Rect& val,
                  bool hoverMinus, bool hoverPlus, Font* f, Font* bigF,
                  bool valFocused = false, bool valCaretOn = false,
                  int valCaretByte = -1, bool valHover = false);
+
+// ====== 选项切换器（转发到 wctl::drawOptionSwitch 唯一实现） ======
+void drawOptionSwitch(RenderDevice* dev, const Rect& left, const Rect& val,
+                      const Rect& right, const char* optionText,
+                      bool hoverLeft, bool hoverRight, Font* f, Font* bigF);
 
 // ====== 聚焦光晕（按钮 focus 态共用；对照原 L492-495 外扩光晕+描边环） ======
 // glowA/ringA 为 0~1 透明度；radius 为按钮圆角（环自动外扩 3px）
@@ -80,9 +84,15 @@ void drawGradientArc(RenderDevice* dev, float cx, float cy, float radius,
 // loading=true 旋转加载弧（60°扫过） / false 进度弧（0→100% 循环）
 // animTime 由页面 State 累加（render 期 env.dt 推进）
 // hint 非空时在环下方绘制小字提示
+// penW = 环宽（设计像素，基准 = 环直径 100；0 = 跟随系统 9）；
+// zoom > 0 = 画板块内（坐标是设计单位）：环半径/环宽按「短边/100」等比，不再乘屏幕 scale；
+//          = 0 = 屏幕像素调用方（保持原观感）
+// textPx > 0 = 环中心百分比的字号（按环直径派生；0 = 历史固定字号）；textCol = 文字色（nullptr = accent）
 void drawCircularProgress(RenderDevice* dev, const Rect& r, bool loading,
                           float animTime, Font* f, Font* bigF, Font* smallF,
-                          const char* hint);
+                          const char* hint,
+                          float penW = 0.0f, float zoom = 0.0f,
+                          float textPx = 0.0f, const Color* textCol = nullptr);
 
 // ====== 条形进度（对照原 drawProgressBar L615-639） ======
 // label 左上 + 百分比右上 + 圆角轨道 + accent→accent2 渐变填充

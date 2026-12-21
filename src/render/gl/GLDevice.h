@@ -2,6 +2,7 @@
 #include "../RenderDevice.h"
 #include <array>
 #include <atomic>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -20,7 +21,7 @@ public:
     void setRecording(FramePacket* pkt) override { rec_ = pkt; }
     bool isRecording() const override { return rec_ != nullptr; }
     void replay(const FramePacket& pkt) override;
-    // 渲染线程粘性上下文释放（RenderThread::pause 挂起前调用；见
+    // 渲染线程粘性上下文释放（线程调度器挂起前调用；见
     // RenderDevice.h 契约注释——粘性绑定消除逐包跨线程迁移开销）
     void releaseThreadContext() override;
 
@@ -40,17 +41,39 @@ public:
     void popScissorRect() override;
 
     uint32_t createTexture(int w, int h, const uint8_t* rgba) override;
+    uint32_t createSdfTexture(int w, int h, const uint8_t* rgba, int kind = 1) override;
+    bool supportsSdfTexture() const override { return true; }
+    void setTextureAA(bool imgAA, float imgStr, bool fontAA, float fontStr) override {
+        aaTex_ = imgAA; aaTexStr_ = imgStr; aaFont_ = fontAA; aaFontStr_ = fontStr;
+    }
+    void setAAStrength(float s) override { aaStr_ = s; }
     void destroyTexture(uint32_t id) override;
+    void setTextureFilter(uint32_t id, bool linear) override;
+    bool supportsTextureUpdate() const override { return true; }
+    bool updateTexture(uint32_t id, int w, int h, const uint8_t* rgba) override;
+    uint32_t registerExternalTexture(uint32_t glTexId, int w, int h) override;
 
     void drawTrianglesRaw(const Vertex* verts, int vcount,
-                          const uint32_t* indices, int icount,
-                          uint32_t textureId, bool textured) override;
+                       const uint32_t* indices, int icount,
+                       uint32_t textureId, bool textured) override;
 
     void setSDFParams(int mode, float x, float y, float w, float h,
                       float rTL, float rTR, float rBR, float rBL, float thickness) override;
+    void setSDFRotation(float deg) override { sdfRot_ = deg; }
+
     void setAAEnabled(bool on) override;
-    // 渲染目标逻辑尺寸（真·分辨率降档，见 RenderDevice.h 契约注释）
+    bool aaEnabled() const override { return aaOn_ > 0.5f; }
+    // 全屏抗锯齿（FSAA）：present 前整帧一趟 FXAA（见 RenderDevice.h 契约注释）
+    void setFSAA(bool on, float strength) override { fsaaOn_ = on; fsaaStrength_ = strength; }
+    // 渲染目标尺寸（逻辑尺寸 / 光栅像素尺寸分离，见 RenderDevice.h 契约注释）
     void setTargetSize(int w, int h) override;
+    void setPixelSize(int w, int h)  override;
+
+    // ---- 世界离屏目标（见 RenderDevice.h 契约注释）----
+    bool ensureWorldTarget(int w, int h) override;
+    uint32_t worldTexId() const override { return worldTexId_; }
+    bool beginWorldRender(int w, int h) override;
+    void endWorldRender() override;
 
 private:
     bool compileShaders();
@@ -72,14 +95,19 @@ private:
     void*  native_ = nullptr;
     int    w_ = 0, h_ = 0;          // 物理窗口尺寸（blit 目标区域/截图尺寸）
     bool   ready_ = false;
+    int    swapInterval_ = -1;      // 已下发的 glfwSwapInterval（帧率单源变化时重下发）
 
-    // ---- 离屏渲染目标（真·分辨率降档）----
-    // 所有绘制 1:1 光栅化到 tw_ x th_ 的 MSAA FBO，present 时 blit 到
-    // 默认帧缓冲（1:1=NEAREST；缩放=先 NEAREST resolve 到单样本 FBO、
-    // 再 LINEAR 放大——MSAA read fb 的 blit 规范要求 NEAREST）。
-    // targetDirty_ 跨线程置位（setTargetSize 纯数据写入），FBO 重建延迟
+    // ---- 离屏渲染目标（真·画质：逻辑尺寸 / 光栅像素尺寸分离）----
+    // 所有绘制按 NDC（基准=逻辑尺寸 tw_ x th_）光栅化到 pw_ x ph_ 的
+    // MSAA FBO，present 时 blit 到默认帧缓冲（1:1=NEAREST；缩放=先
+    // NEAREST resolve 到单样本 FBO、再 LINEAR 缩放——MSAA read fb 的
+    // blit 规范要求 NEAREST）。GPU 真实负载 = pw_ x ph_，布局零感知。
+    // targetDirty_ 跨线程置位（两个 set*Size 纯数据写入），FBO 重建延迟
     // 到持上下文线程（直通 beginFrame / 回放 replay BeginFrame）。
-    int    tw_ = 0, th_ = 0;              // 渲染目标逻辑尺寸
+    int    tw_ = 0, th_ = 0;              // 布局逻辑尺寸（NDC/裁剪基准）
+    int    pw_ = 0, ph_ = 0;              // 离屏光栅像素尺寸（画质档）
+    float pixelSx() const { return (tw_ > 0 && pw_ > 0) ? (float)pw_ / tw_ : 1.0f; }
+    float pixelSy() const { return (th_ > 0 && ph_ > 0) ? (float)ph_ / th_ : 1.0f; }
     bool   targetDirty_ = true;           // 首帧必建
     unsigned msaaFbo_ = 0;                // MSAA 离屏帧缓冲（renderbuffer 附件）
     unsigned msaaColorRB_ = 0;            // MSAA 颜色 renderbuffer（tw_ x th_ x samples）
@@ -101,9 +129,12 @@ private:
     int     locRadiusBR_   = -1;
     int     locRadiusBL_   = -1;
     int     locBorderThk_  = -1;
+
     int     locAAOn_       = -1;
-    int     locPageOn_     = -1;      // 页面坐标系 SDF 开关
-    int     locPageInv0_   = -1;      // 屏幕→页面 逆单应第 0 行
+    // 倾斜页面的页面坐标 SDF（屏幕 → 页面 逆单应，行主序 3×3）
+    int     locPageOn_     = -1;
+    int     locSDFRot_     = -1;
+    int     locPageInv0_   = -1;
     int     locPageInv1_   = -1;
     int     locPageInv2_   = -1;
 
@@ -111,12 +142,29 @@ private:
     float   sdfX_ = 0, sdfY_ = 0, sdfW_ = 0, sdfH_ = 0;
     float   sdfRadiusTL_ = 0, sdfRadiusTR_ = 0, sdfRadiusBR_ = 0, sdfRadiusBL_ = 0;
     float   sdfThickness_ = 0;
+    float   sdfRot_       = 0;        // SDF 图元整体旋转角（度，模式 1/3 用；画完归零）
+    int     locSdfTex_    = -1;       // uSdfTex uniform 位置
+    int     locSdfKind_   = -1;       // uSdfKind：0 普通 / 1 图片 / 2 字体
+    int     locTexAA_     = -1;       // uTexAA：图片抗锯齿开关
+    int     locFontAA_    = -1;       // uFontAA：字体抗锯齿开关
+    int     locTexAAStr_  = -1;       // uTexAAStr：图片软边强度
+    int     locFontAAStr_ = -1;       // uFontAAStr：字体软边强度
+    bool    batchSdf_     = false;    // 当前批是否覆盖率场纹理（与普通纹理拆批）
+    int     batchSdfKind_ = 0;        // 当前批纹理类型：0 普通 / 1 图片 / 2 字体
+    bool    aaTex_        = true;     // 图片抗锯齿开关
+    bool    aaFont_       = true;     // 字体抗锯齿开关
+    float   aaStr_        = 1.0f;     // 矢量图软边强度倍数
+    float   aaTexStr_     = 1.0f;     // 图片软边强度倍数
+    float   aaFontStr_    = 1.0f;     // 字体软边强度倍数
+
     float   aaOn_ = 1.0f;             // SDF 软边 AA（1=开 0=硬边）
 
 
     unsigned whiteTex_ = 0;
     uint32_t nextId_   = 1;
     std::unordered_map<uint32_t, unsigned> textures_;
+    std::set<uint32_t> externalTexIds_;
+    std::unordered_map<uint32_t, uint8_t> sdfTexKind_;   // 覆盖率场纹理：id → 1 图片 / 2 字体
     std::vector<std::array<int, 4>> scissorStack_;
 
     // ---- 截图请求（请求-消费模式，跨线程安全）----
@@ -127,9 +175,33 @@ private:
     // 离屏 FBO 按需重建（tw_/th_ 或样本数变化时；调用方须持 GL 上下文）
     void ensureOffscreenMSAA();
     // 离屏画面 blit 到默认帧缓冲（MSAA resolve + 缩放；调用方须持上下文）
-    void blitToScreen();
+    // fsaa=true 时改走「resolve 到纹理 → 全屏 FXAA 一趟 → 上屏」（同一趟顺带做缩放）
+    void blitToScreen(bool fsaa, float strength);
+    bool ensureFsaaProgram();        // FSAA 专用程序（懒编译，持上下文线程调用）
+    // 单层全屏 FSAA：把「铺满画布」的纹理按 FXAA 写进当前目标（仅游戏画面模式用）
+    bool drawTextureFSAA(uint32_t texId, int texW, int texH, float strength) override;
+    // ---- 全屏抗锯齿（FSAA）资源 ----
+    // 独立程序 + 空 VAO（全屏三角形由 gl_VertexID 生成，不需要顶点缓冲）；
+    // 开关/强度逐帧由 AppWindow 从 g_uiCtx.fsaa / fsaaStrength 下发，随 Present 命令快照进帧包。
+    bool     fsaaOn_ = true;
+    float    fsaaStrength_ = 1.0f;   // 0..1：后处理结果与原图混合比例
+    unsigned fsaaProg_ = 0;
+    unsigned fsaaVao_  = 0;
+    int      locFsaaTex_   = -1;
+    int      locFsaaTexel_ = -1;
+    int      locFsaaStr_   = -1;
     std::atomic<bool> shotReq_{ false };
     char shotTag_[64] = { 0 };
+
+    // ---- 世界离屏目标（3D 引擎渲进这里，UI 当底图）----
+    unsigned worldFbo_ = 0;
+    unsigned worldColorTex_ = 0;
+    unsigned worldDepthRb_ = 0;
+    int worldW_ = 0, worldH_ = 0;
+    uint32_t worldTexId_ = 0;
+    int worldPrevFbo_ = 0;
+    int worldPrevViewport_[4] = {0, 0, 0, 0};
+    unsigned char worldPrevScissorOn_ = 0;
 };
 
 } // namespace ui

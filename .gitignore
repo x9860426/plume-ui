@@ -1,34 +1,28 @@
-﻿node_modules/
-dist/
+# 构建产物（体积大、可复现，不入库）
+0-Release/
 build/
-out/
-coverage/
-*.log
-.env
-.env.*
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
-
-__pycache__/
-*.py[cod]
-
-# ---- C++ 构建产物与本地验证目录 ----
-build/
-build-*/
-0-Verify/
-_probe_archive/
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-*.exe
 *.obj
-*.a
-*.lib
-*.pdb
-*.ilk
-glfw-build/
+*.o
 
-# ---- 驱动/工具运行时目录 ----
-NVIDIA Corporation/
+# 安卓打包中间产物：资源是构建时从 0-Release 拷过来的（见 android/build_apk.ps1）
+android/app/src/main/assets/bundle/
+android/app/build/
+android/.gradle/
+android/local.properties
+
+# 日志与临时文件
+*.log
+*.bak
+*.tmp
+Thumbs.db
+.DS_Store
+
+# 截图 / 阴影图转储（诊断用，不入库）
+shot-*.png
+shadowmap-*.bmp
+_*.err
+
+# 大字体文件不进 Git（README 构建节说明：自行放置 assets/fonts/）
+assets/fonts/*.ttf
+assets/fonts/*.otf
+

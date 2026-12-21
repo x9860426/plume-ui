@@ -2,18 +2,17 @@
 #include "VKDevice.h"
 #include "ui_shaders.h"
 #include "../ThreadScheduler.h"
-#include "../../core/Log.h"
+#include "core/Log.h"
+#include "config/FpsQualityApi.hpp"   // 帧率单源（垂直同步）
 
 #include <cstring>
 #include <cstdlib>
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
-
 namespace ui {
-
 #if UI_VK_ON
-static uint32_t findMemoryType(VkPhysicalDevice pd, uint32_t typeFilter,
+uint32_t VKDevice::findMemoryType(VkPhysicalDevice pd, uint32_t typeFilter,
                                VkMemoryPropertyFlags props) {
     VkPhysicalDeviceMemoryProperties mp;
     vkGetPhysicalDeviceMemoryProperties(pd, &mp);
@@ -25,19 +24,9 @@ static uint32_t findMemoryType(VkPhysicalDevice pd, uint32_t typeFilter,
     return UINT32_MAX;
 }
 #endif // UI_VK_ON
-
+#if UI_VK_ON
 VKDevice::VKDevice() = default;
 VKDevice::~VKDevice() { shutdown(); }
-
-bool VKDevice::fullyCapable() const {
-#if UI_VK_ON
-    return true;
-#else
-    return false;
-#endif
-}
-
-#if UI_VK_ON
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL dbg(
     VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
@@ -129,10 +118,13 @@ bool VKDevice::init(void* nativeHandle, int w, int h) {
 
     if (!createPipeline()) { UI_LOG_ERROR("pipeline creation failed"); return false; }
 
+    // 描述符池容量：每张纹理占 1 个 COMBINED_IMAGE_SAMPLER set。
+    // 原来 256，界面贴图（图标/字体图集/方块六面/缩略图）一多就会分配失败，
+    // 失败的那张纹理永久回退白纹理（面变白、字消失），所以留足余量。
     VkDescriptorPoolSize ps{}; ps.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ps.descriptorCount = 256;
+    ps.descriptorCount = 1024;
     VkDescriptorPoolCreateInfo dpci{}; dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    dpci.maxSets = 256; dpci.poolSizeCount = 1; dpci.pPoolSizes = &ps;
+    dpci.maxSets = 1024; dpci.poolSizeCount = 1; dpci.pPoolSizes = &ps;
     dpci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
     if (vkCreateDescriptorPool(device_, &dpci, nullptr, &descPool_) != VK_SUCCESS)
         return false;
@@ -244,7 +236,9 @@ bool VKDevice::createPipeline() {
 
     VkPushConstantRange pc{};
     pc.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    pc.offset = 0; pc.size = 112;
+    // push constant 布局必须与 UI.vert / UI.frag 的 PC 块逐字段一致：
+    // 偏移见 src/render/vk/ui_shaders.h 顶部注释（脚本生成、经 spirv-cross --reflect 核对）。
+    pc.offset = 0; pc.size = 116;
 
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -341,144 +335,6 @@ bool VKDevice::createPipeline() {
     return true;
 }
 
-uint32_t VKDevice::createTexture(int w, int h, const uint8_t* rgba) {
-    if (rec_) {
-        // 录制模式：只分配逻辑 id + 记命令（像素拷入命令载荷），GPU
-        // 上传与对象创建由渲染线程 replay 执行——计算线程零 VK 调用。
-        // texCmdsRec_ 跨帧累积（两帧之间的图集烘焙同样覆盖），
-        // present 时整批移交帧包，帧外命令不丢失
-        FramePacket::VKTexCmd tc;
-        tc.destroy = false;
-        tc.id = nextTexId_++;   // 逻辑 id：录制模式下仅计算线程写 nextTexId_
-        tc.w = w; tc.h = h;
-        tc.rgba.assign(rgba, rgba + (size_t)w * h * 4);
-        texCmdsRec_.push_back(std::move(tc));
-        return tc.id;
-    }
-    return createTextureInternal(w, h, rgba);
-}
-
-uint32_t VKDevice::createTextureInternal(int w, int h, const uint8_t* rgba,
-                                         uint32_t forceId) {
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkDeviceMemory mem = VK_NULL_HANDLE;
-
-    VkImageCreateInfo ii{};
-    ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ii.imageType = VK_IMAGE_TYPE_2D;
-    ii.format = VK_FORMAT_R8G8B8A8_UNORM;
-    ii.extent = { (uint32_t)w, (uint32_t)h, 1 };
-    ii.mipLevels = 1; ii.arrayLayers = 1;
-    ii.samples = VK_SAMPLE_COUNT_1_BIT;
-    ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ii.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(device_, &ii, nullptr, &image) != VK_SUCCESS) return 0;
-
-    VkMemoryRequirements req; vkGetImageMemoryRequirements(device_, image, &req);
-    VkMemoryAllocateInfo ai{};
-    ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex = findMemoryType(physical_, req.memoryTypeBits,
-                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (vkAllocateMemory(device_, &ai, nullptr, &mem) != VK_SUCCESS) return 0;
-    vkBindImageMemory(device_, image, mem, 0);
-
-    VkDeviceSize size = (VkDeviceSize)w * h * 4;
-    VkBuffer sbuf = VK_NULL_HANDLE; VkDeviceMemory smem = VK_NULL_HANDLE;
-    if (!createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                      sbuf, smem)) return 0;
-    void* p = nullptr;
-    vkMapMemory(device_, smem, 0, size, 0, &p);
-    std::memcpy(p, rgba, (size_t)size);
-    vkUnmapMemory(device_, smem);
-
-    VkCommandBuffer cb = beginOneShot();
-    transitionImageLayout(cb, image, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    VkBufferImageCopy region{};
-    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.imageSubresource.layerCount = 1;
-    region.imageExtent = { (uint32_t)w, (uint32_t)h, 1 };
-    vkCmdCopyBufferToImage(cb, sbuf, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-    transitionImageLayout(cb, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    endOneShot(cb);
-
-    vkDestroyBuffer(device_, sbuf, nullptr);
-    vkFreeMemory(device_, smem, nullptr);
-
-    VkImageViewCreateInfo vi{};
-    vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    vi.image = image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = VK_FORMAT_R8G8B8A8_UNORM;
-    vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    vi.subresourceRange.levelCount = 1;
-    vi.subresourceRange.layerCount = 1;
-    if (vkCreateImageView(device_, &vi, nullptr, &view) != VK_SUCCESS) return 0;
-
-    VkDescriptorSet dset = VK_NULL_HANDLE;
-    VkDescriptorSetAllocateInfo dai{};
-    dai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    dai.descriptorPool = descPool_; dai.descriptorSetCount = 1;
-    dai.pSetLayouts = &descLayout_;
-    if (vkAllocateDescriptorSets(device_, &dai, &dset) != VK_SUCCESS) return 0;
-    VkDescriptorImageInfo dimg{};
-    dimg.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    dimg.imageView = view; dimg.sampler = sampler_;
-    VkWriteDescriptorSet wd{};
-    wd.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    wd.dstSet = dset; wd.dstBinding = 0; wd.descriptorCount = 1;
-    wd.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    wd.pImageInfo = &dimg;
-    vkUpdateDescriptorSets(device_, 1, &wd, 0, nullptr);
-
-    // id 分配：回放路径用包内 id（录制侧已分配，保持两线程 id 空间
-    // 一致）；直通路径自增
-    uint32_t id = forceId ? forceId : nextTexId_++;
-    Texture t;
-    t.image = image; t.mem = mem; t.view = view; t.dset = dset;
-    textures_[id] = t;
-    return id;
-}
-
-void VKDevice::destroyTexture(uint32_t id) {
-    if (rec_) {
-        // 录制模式：销毁命令随帧包走（present 移交），回放时摘除映射
-        // 挂 retired_ 延迟释放——与直通 destroyTexture 同一安全策略
-        FramePacket::VKTexCmd tc;
-        tc.destroy = true;
-        tc.id = id;
-        texCmdsRec_.push_back(std::move(tc));
-        return;
-    }
-    auto it = textures_.find(id);
-    if (it == textures_.end()) return;
-    // 延迟释放：drawTriangles 是延迟批量（present 才消费 cmds_），
-    // 帧内 rebuild atlas 会先销毁旧纹理再建新纹理，立即释放会使
-    // cmds_ 中已记录的 dset 悬垂 → vkCmdBindDescriptorSets 驱动崩溃。
-    // 因此帧内只摘除映射，资源挂入 retired_，present 提交后统一释放。
-    retired_.push_back(it->second);
-    textures_.erase(it);
-}
-
-void VKDevice::freeTexture(const Texture& t) {
-    if (t.dset) vkFreeDescriptorSets(device_, descPool_, 1, &t.dset);
-    if (t.view) vkDestroyImageView(device_, t.view, nullptr);
-    if (t.image) vkDestroyImage(device_, t.image, nullptr);
-    if (t.mem) vkFreeMemory(device_, t.mem, nullptr);
-}
-
-void VKDevice::flushRetired() {
-    if (retired_.empty()) return;
-    vkDeviceWaitIdle(device_);
-    for (auto& t : retired_) freeTexture(t);
-    retired_.clear();
-}
-
 void VKDevice::setSDFParams(int mode, float x, float y, float w, float h,
                             float rTL, float rTR, float rBR, float rBL, float thickness) {
     sdfMode_ = mode;
@@ -489,10 +345,18 @@ void VKDevice::setSDFParams(int mode, float x, float y, float w, float h,
 
 void VKDevice::setAAEnabled(bool on) { aaOn_ = on ? 1.0f : 0.0f; }
 
-// 渲染目标逻辑尺寸（纯数据写入：跨线程安全，离屏重建延迟到 presentImpl）
+// 布局逻辑尺寸（纯数据写入：跨线程安全，离屏重建延迟到 presentImpl）
 void VKDevice::setTargetSize(int w, int h) {
     if (w <= 0 || h <= 0 || (w == tw_ && h == th_)) return;
     tw_ = w; th_ = h;
+    targetDirty_.store(true, std::memory_order_release);   // 渲染线程消费
+}
+
+// 离屏光栅像素尺寸（画质档唯一入口）：GPU 真实处理 pw_ x ph_ 个像素，
+// 布局/字号零感知；运行期改档只需重建离屏 image，不动交换链与窗口。
+void VKDevice::setPixelSize(int w, int h) {
+    if (w <= 0 || h <= 0 || (w == pw_ && h == ph_)) return;
+    pw_ = w; ph_ = h;
     targetDirty_.store(true, std::memory_order_release);   // 渲染线程消费
 }
 
@@ -534,8 +398,8 @@ void VKDevice::popScissorRect() {
 }
 
 void VKDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
-                                const uint32_t* indices, int icount,
-                                uint32_t textureId, bool textured) {
+                             const uint32_t* indices, int icount,
+                             uint32_t textureId, bool textured) {
     if (!ready_ || vcount <= 0 || icount <= 0) return;
     // 目标选择：录制模式写帧包（渲染线程回放），直通写成员（present 消费）。
     // 两路径命令生成逻辑完全一致（含合批判断），仅数据落点不同 → 逐位一致。
@@ -555,6 +419,7 @@ void VKDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
     // 逻辑纹理 id：0 = 白纹理（textured=false 或 id 无效回退，回退判定
     // 挪到呈现时 presentImpl 按 textures_ 查找——录制侧不碰映射）
     c.texId = (textured && textureId) ? textureId : 0;
+    c.textured = c.texId ? 1 : 0;   // 必须同步：覆盖率场类型查询与回放都按它判断
     c.sdfMode = sdfMode_;
     // SDF 快照原值（离屏 1:1 光栅化，present 时直接 push 常量）
     c.sdfX = sdfX_; c.sdfY = sdfY_;
@@ -562,13 +427,20 @@ void VKDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
     c.sdfRadiusTL = sdfRadiusTL_; c.sdfRadiusTR = sdfRadiusTR_;
     c.sdfRadiusBR = sdfRadiusBR_; c.sdfRadiusBL = sdfRadiusBL_;
     c.sdfThickness = sdfThickness_;
-    c.aaOn = aaOn_;
+    // 软边强度：录制侧就把「开关 × 强度倍数」合成一个数（0 = 硬边），
+    // 回放侧直接 push，不依赖渲染线程读到的开关状态。
+    c.aaOn = aaOn_ ? aaStr_ : 0.0f;
+    c.rot = sdfRot_;
     c.pageOn = pageTransformOn() ? 1 : 0;
-    const float* pr = pageInvRows();
-    for (int k = 0; k < 3; ++k) {
-        c.pr0[k] = pr[k];
-        c.pr1[k] = pr[3 + k];
-        c.pr2[k] = pr[6 + k];
+    if (c.pageOn) {
+        const float* m = pageInvRows();
+        for (int mi = 0; mi < 9; ++mi) c.pInv[mi] = m[mi];
+    }
+    // 覆盖率场类型（1 图片 / 2 字体）：决定片元着色器让不让自己走软边分支。
+    // 只查录制侧维护的 sdfTexKind_（不碰 textures_，不跨线程）。
+    if (c.texId) {
+        auto kit = sdfTexKind_.find(c.texId);
+        if (kit != sdfTexKind_.end()) c.sdfKind = kit->second;
     }
 
     uint32_t base = (uint32_t)dv.size();
@@ -661,15 +533,16 @@ bool VKDevice::recreate() {
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     sci.preTransform = cap.currentTransform;
     sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    // ---- Present mode 选择（不锁帧优先，UI_VSYNC=1 恢复垂直同步）----
+    // ---- Present mode 选择（读帧率单源：垂直同步档走 FIFO，其余不锁帧）----
     // FIFO = 队列等待刷新率（锁 60/120fps 的元凶）。默认走不锁帧链：
     // MAILBOX（三重缓冲，无撕裂不锁上限）→ IMMEDIATE（立即呈现，可能
     // 撕裂）→ FIFO（规范保证可用的最终回落）。选择基于设备实际支持
     // 列表查询，非硬编码假设——扩展性：改优先级只动此数组。
     sci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
     {
-        const char* vs = std::getenv("UI_VSYNC");
-        const bool wantVsync = vs && vs[0] == '1';
+        // 单源读取：swapchain 创建时按档位选 present mode；运行中改档后
+        // 由 F2 切后端（重建设备/swapchain）或下次启动生效，不再有环境变量开关。
+        const bool wantVsync = wx::shared::fps::isVSync(wx::shared::fps::state().uiCap);
         if (!wantVsync) {
             uint32_t pmc = 0;
             vkGetPhysicalDeviceSurfacePresentModesKHR(physical_, surface_, &pmc, nullptr);
@@ -732,112 +605,21 @@ bool VKDevice::recreate() {
 //
 // 资源：msaaImage_（MSAA 渲染附件）+ offscreenImage_（resolve 目标，
 // 亦即 presentImpl blit 到交换链的源）+ fb_（唯一离屏 framebuffer）。
-// 尺寸 = tw_ x th_（逻辑尺寸：renderRes 强制档=查表值；跟随窗口=物理），
+// 尺寸 = 光栅像素尺寸 pixelW() x pixelH()（画质档；跟随窗口=物理），
+// NDC/裁剪仍按逻辑尺寸 tw_/th_ 映射到这块离屏目标，布局零感知。
 // 与交换链尺寸解耦——交换链重建/窗口 resize 不触发本函数重建（幂等），
-// setTargetSize 尺寸变化才重建（presentImpl 渲染线程 GPU 空闲点消费）。
+// 两个 set*Size 尺寸变化才重建（presentImpl 渲染线程 GPU 空闲点消费）。
 // fb_ 依赖 renderPass_：recreate() 重建 rp 后必调本函数重建 fb。
 // ============================================================
-void VKDevice::ensureOffscreen() {
-    if (!device_) return;
-    if (tw_ <= 0 || th_ <= 0) { tw_ = (int)extent_.width; th_ = (int)extent_.height; }
-    const uint32_t w = (uint32_t)tw_, h = (uint32_t)th_;
-
-    // ---- image/view：尺寸未变且句柄有效 → 跳过（recreate 重入幂等）----
-    if (msaaImage_ == VK_NULL_HANDLE || offscreenImage_ == VK_NULL_HANDLE ||
-        offscreenW_ != w || offscreenH_ != h) {
-        // GPU 空闲点重建（presentImpl fence 已等 / recreate 单线程独占）
-        vkDeviceWaitIdle(device_);
-        if (msaaView_) vkDestroyImageView(device_, msaaView_, nullptr);
-        if (msaaImage_) vkDestroyImage(device_, msaaImage_, nullptr);
-        if (msaaMem_) vkFreeMemory(device_, msaaMem_, nullptr);
-        if (offscreenView_) vkDestroyImageView(device_, offscreenView_, nullptr);
-        if (offscreenImage_) vkDestroyImage(device_, offscreenImage_, nullptr);
-        if (offscreenMem_) vkFreeMemory(device_, offscreenMem_, nullptr);
-        msaaView_ = VK_NULL_HANDLE; msaaImage_ = VK_NULL_HANDLE; msaaMem_ = VK_NULL_HANDLE;
-        offscreenView_ = VK_NULL_HANDLE; offscreenImage_ = VK_NULL_HANDLE;
-        offscreenMem_ = VK_NULL_HANDLE;
-
-        // MSAA 渲染附件（样本数与旧交换链直通路径一致，视觉不变）
-        if (msaaSamples_ != VK_SAMPLE_COUNT_1_BIT) {
-            VkImageCreateInfo mii{}; mii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-            mii.imageType = VK_IMAGE_TYPE_2D;
-            mii.format = format_;
-            mii.extent = { w, h, 1 };
-            mii.mipLevels = 1; mii.arrayLayers = 1;
-            mii.samples = msaaSamples_;
-            mii.tiling = VK_IMAGE_TILING_OPTIMAL;
-            mii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            mii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            mii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            vkCreateImage(device_, &mii, nullptr, &msaaImage_);
-            VkMemoryRequirements req; vkGetImageMemoryRequirements(device_, msaaImage_, &req);
-            VkMemoryAllocateInfo mai{}; mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-            mai.allocationSize = req.size;
-            mai.memoryTypeIndex = findMemoryType(physical_, req.memoryTypeBits,
-                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            vkAllocateMemory(device_, &mai, nullptr, &msaaMem_);
-            vkBindImageMemory(device_, msaaImage_, msaaMem_, 0);
-            VkImageViewCreateInfo mvi{}; mvi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            mvi.image = msaaImage_; mvi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            mvi.format = format_; mvi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            mvi.subresourceRange.levelCount = 1; mvi.subresourceRange.layerCount = 1;
-            vkCreateImageView(device_, &mvi, nullptr, &msaaView_);
-        }
-
-        // 离屏 resolve 目标（blit 源需要 TRANSFER_SRC usage）
-        VkImageCreateInfo oii{}; oii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        oii.imageType = VK_IMAGE_TYPE_2D;
-        oii.format = format_;
-        oii.extent = { w, h, 1 };
-        oii.mipLevels = 1; oii.arrayLayers = 1;
-        oii.samples = VK_SAMPLE_COUNT_1_BIT;
-        oii.tiling = VK_IMAGE_TILING_OPTIMAL;
-        oii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        oii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        oii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        vkCreateImage(device_, &oii, nullptr, &offscreenImage_);
-        VkMemoryRequirements oreq; vkGetImageMemoryRequirements(device_, offscreenImage_, &oreq);
-        VkMemoryAllocateInfo omai{}; omai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        omai.allocationSize = oreq.size;
-        omai.memoryTypeIndex = findMemoryType(physical_, oreq.memoryTypeBits,
-                                              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        vkAllocateMemory(device_, &omai, nullptr, &offscreenMem_);
-        vkBindImageMemory(device_, offscreenImage_, offscreenMem_, 0);
-        VkImageViewCreateInfo ovi{}; ovi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        ovi.image = offscreenImage_; ovi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        ovi.format = format_; ovi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        ovi.subresourceRange.levelCount = 1; ovi.subresourceRange.layerCount = 1;
-        vkCreateImageView(device_, &ovi, nullptr, &offscreenView_);
-        offscreenW_ = w; offscreenH_ = h;
-        UI_LOG_INFO("vk offscreen target %ux%u (msaa=%d)", w, h, (int)msaaSamples_);
-    }
-
-    // ---- fb：renderPass 就绪即重建（rp 重建后必须跟着重建）----
-    if (renderPass_ != VK_NULL_HANDLE) {
-        if (fb_) vkDestroyFramebuffer(device_, fb_, nullptr);
-        VkImageView fbAtts[2] = { msaaView_, offscreenView_ };
-        VkFramebufferCreateInfo fbi{}; fbi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-        fbi.renderPass = renderPass_; fbi.attachmentCount = 2; fbi.pAttachments = fbAtts;
-        fbi.width = w; fbi.height = h; fbi.layers = 1;
-        vkCreateFramebuffer(device_, &fbi, nullptr, &fb_);
-    }
-}
-
-void VKDevice::destroySwapchainDeps() {
-    // fb 依赖 renderPass：先 fb 后 rp（离屏 fb 不绑交换链 image，但随
-    // renderPass 生命周期重建；msaa/offscreen image 归 ensureOffscreen
-    // 管理，不随交换链销毁——尺寸与交换链解耦）
-    if (fb_) vkDestroyFramebuffer(device_, fb_, nullptr);
-    fb_ = VK_NULL_HANDLE;
-
-    images_.clear();
-    if (renderPass_) vkDestroyRenderPass(device_, renderPass_, nullptr);
-    renderPass_ = VK_NULL_HANDLE;
-    if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
-    swapchain_ = VK_NULL_HANDLE;
-}
-
+// ============================================================
+// 3D 世界背景目标（VU）：世界渲进 worldColor_，UI 当底图采样
+//
+// 与 textures_ 分离管理（不进纹理回收路径），presentImpl 对 worldTexId_
+// 走专用 dset 分支。颜色格式固定 RGBA8（UI 采样管线唯一格式），深度
+// D32_SFLOAT（世界需要深度测试）。尺寸变化整组重建（GPU 空闲点）。
+// 调用方：宿主在进世界 / 窗口尺寸变化时调；必须在地设备空闲（单线程
+// 直通或渲染线程竞态外）——VU 世界强制单线程，故主线程调用安全。
+// ============================================================
 void VKDevice::shutdown() {
     if (!instance_) return;
     if (device_) vkDeviceWaitIdle(device_);
@@ -854,6 +636,7 @@ void VKDevice::shutdown() {
     vbo_ = ibo_ = VK_NULL_HANDLE; vboMapped_ = iboMapped_ = nullptr;
 
     if (pipeline_) vkDestroyPipeline(device_, pipeline_, nullptr);
+    destroyFsaa();   // 必须在 descPool_ 之前（fsaaDset_ 从这里分配）
     if (pipelineLayout_) vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
     if (descLayout_) vkDestroyDescriptorSetLayout(device_, descLayout_, nullptr);
     if (descPool_) vkDestroyDescriptorPool(device_, descPool_, nullptr);
@@ -884,6 +667,21 @@ void VKDevice::shutdown() {
     if (shotImg_ != VK_NULL_HANDLE) vkDestroyImage(device_, shotImg_, nullptr);
     if (shotMem_ != VK_NULL_HANDLE) vkFreeMemory(device_, shotMem_, nullptr);
     shotImg_ = VK_NULL_HANDLE; shotMem_ = VK_NULL_HANDLE;
+    // 3D 世界背景目标（独立于纹理表，单独回收；dset 随 descPool_ 一起销毁，
+    // 这里只回收 image/view/memory，pool 在下方统一销毁）
+    if (worldColorView_) vkDestroyImageView(device_, worldColorView_, nullptr);
+    if (worldColor_) vkDestroyImage(device_, worldColor_, nullptr);
+    if (worldColorMem_) vkFreeMemory(device_, worldColorMem_, nullptr);
+    if (worldDepthView_) vkDestroyImageView(device_, worldDepthView_, nullptr);
+    if (worldDepth_) vkDestroyImage(device_, worldDepth_, nullptr);
+    if (worldDepthMem_) vkFreeMemory(device_, worldDepthMem_, nullptr);
+    worldColorView_ = VK_NULL_HANDLE;
+    worldColor_ = VK_NULL_HANDLE;
+    worldColorMem_ = VK_NULL_HANDLE;
+    worldDepthView_ = VK_NULL_HANDLE;
+    worldDepth_ = VK_NULL_HANDLE;
+    worldDepthMem_ = VK_NULL_HANDLE;
+    worldDset_ = VK_NULL_HANDLE; worldTexId_ = 0; worldW_ = worldH_ = 0;
     destroySwapchainDeps();
     if (device_) vkDestroyDevice(device_, nullptr);
     if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
@@ -907,448 +705,6 @@ void VKDevice::resize(int w, int h) {
     recreate();
 }
 
-void VKDevice::beginFrame() {
-    if (rec_) {
-        // 录制模式：清帧包 VK 载荷（RenderThread acquire 已整包 reset，
-        // 此处与直通路径对称清几何）。texCmdsRec_ 不清——帧外（两帧
-        // 之间）烘焙产生的纹理命令必须随下一包移交，否则纹理丢失
-        rec_->vkCmds.clear();
-        rec_->verts.clear();
-        rec_->indices.clear();
-    } else {
-        verts_.clear(); indices_.clear(); cmds_.clear();
-    }
-    scStack_.clear(); scOn_ = false;   // 帧级防御：裁剪栈失衡不跨帧累积
-}
-void VKDevice::endFrame()   {}
-
-void VKDevice::setRecording(FramePacket* pkt) {
-    // 切换录制目标。texCmdsRec_ 刻意不清空：模式切换（pause 同步点）
-    // 时若有未移交的纹理命令，保留到下一次录制随包移交——这些命令
-    // 对应的逻辑 id 已返回给调用方（字体图集等），丢弃创建命令会让
-    // 后续绘制永久回退白纹理（文字消失）
-    rec_ = pkt;
-}
-
-void VKDevice::present() {
-    if (!ready_) return;
-    if (rec_) {
-        // 录制模式：VK 载荷打包移交（清屏色快照 + 帧内外累积的纹理
-        // 命令），GPU 提交由渲染线程 replay 执行——本函数零 VK 调用。
-        // move 后显式 clear 保证源容器回到确定的空状态
-        rec_->vkCr = clearColor_.r; rec_->vkCg = clearColor_.g;
-        rec_->vkCb = clearColor_.b; rec_->vkCa = clearColor_.a;
-        rec_->vkTexCmds = std::move(texCmdsRec_);
-        texCmdsRec_.clear();
-        return;
-    }
-    presentImpl(verts_, indices_, cmds_, clearColor_);
-}
-
-// ============================================================
-// 帧提交实现（渲染线程执行；数据源参数化）
-//
-// 直通路径：数据来自成员（verts_/indices_/cmds_，主线程 present 调用）；
-// 回放路径：数据来自帧包（replay 转发，渲染线程调用）。
-// 两路径执行完全相同的 VK 调用序列 → 渲染效果逐位一致。
-// dset 解析统一在此处按逻辑 texId 查 textures_（0=白纹理；查不到
-// 回退白纹理——与旧直通路径的回退语义一致）。
-// ============================================================
-void VKDevice::presentImpl(const std::vector<Vertex>& verts,
-                           const std::vector<uint32_t>& indices,
-                           const std::vector<FramePacket::VKCmd>& cmds,
-                           const Color& clearColor) {
-    // 多线程 resize 请求消费（渲染线程串行执行——与回放/提交天然互斥；
-    // 单线程路径 resize() 已立即重建，此处恒 false 零开销）
-    if (resizePending_.exchange(false)) {
-        vkDeviceWaitIdle(device_);
-        destroySwapchainDeps();
-        recreate();
-    }
-    // 帧同步顺序（必须）：先等上一帧提交完成，再 acquire 下一张图。
-    // 反例：先 acquire 再 wait fence → imageAvailable_ 可能仍有未完成的
-    // wait 操作，触发 VUID-vkAcquireNextImageKHR-semaphore-01779（校验层
-    // 报「Semaphore must not have any pending operations」）。
-    vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
-
-    uint32_t idx = 0;
-    VkResult r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
-        imageAvailable_, VK_NULL_HANDLE, &idx);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
-        // fence 保持「已信号」：本帧没有 submit，也没有 Reset，下一帧 wait
-        // 立即返回，不会死等；swapchain 重建后继续。
-        resize(extent_.width, extent_.height); return;
-    }
-    if (r != VK_SUCCESS) return;
-
-    vkResetFences(device_, 1, &fence_);
-
-    // 渲染目标尺寸变更消费（setTargetSize 跨线程置位；此处 GPU 空闲——
-    // fence 已等，ensureOffscreen 内部重建 msaa/offscreen + fb）
-    if (targetDirty_.exchange(false, std::memory_order_acquire))
-        ensureOffscreen();
-    if (fb_ == VK_NULL_HANDLE) return;   // 离屏目标缺失：跳过本帧（异常防御）
-
-    if (!verts.empty() && !indices.empty()) {
-        VkDeviceSize vbytes = verts.size() * sizeof(Vertex);
-        VkDeviceSize ibytes = indices.size() * sizeof(uint32_t);
-        ensureBuffers(vbytes, ibytes);
-        if (!vboMapped_ || !iboMapped_) return;   // 缓冲分配失败：跳过本帧
-        std::memcpy(vboMapped_, verts.data(), (size_t)vbytes);
-        std::memcpy(iboMapped_, indices.data(), (size_t)ibytes);
-    }
-
-    vkResetCommandBuffer(cmd_, 0);
-    VkCommandBufferBeginInfo bi{}; bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd_, &bi);
-    VkClearValue cv{}; cv.color.float32[0] = clearColor.r;
-    cv.color.float32[1] = clearColor.g; cv.color.float32[2] = clearColor.b;
-    cv.color.float32[3] = clearColor.a;
-    VkRenderPassBeginInfo rpbi{}; rpbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    rpbi.renderPass = renderPass_; rpbi.framebuffer = fb_;   // 离屏 fb（逻辑尺寸）
-    rpbi.renderArea.extent = { (uint32_t)tw_, (uint32_t)th_ };
-    rpbi.clearValueCount = 1; rpbi.pClearValues = &cv;
-    vkCmdBeginRenderPass(cmd_, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
-
-    vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-
-    VkViewport vp{};
-    vp.width = (float)tw_; vp.height = (float)th_;           // 渲染目标=离屏逻辑尺寸
-    vp.minDepth = 0.0f; vp.maxDepth = 1.0f;
-    vkCmdSetViewport(cmd_, 0, 1, &vp);
-    VkRect2D sc{}; sc.extent = { (uint32_t)tw_, (uint32_t)th_ };
-    vkCmdSetScissor(cmd_, 0, 1, &sc);
-
-    if (!verts.empty() && !indices.empty()) {
-        VkDeviceSize offsets[1] = { 0 };
-        vkCmdBindVertexBuffers(cmd_, 0, 1, &vbo_, offsets);
-        vkCmdBindIndexBuffer(cmd_, ibo_, 0, VK_INDEX_TYPE_UINT32);
-
-        struct PushData {
-            float resX, resY;
-            int   sdfMode;
-            int   _pad;
-            float p0[4], p1[4], p2[4];        // 屏幕→页面 逆单应（行向量）
-            float rectX, rectY, rectW, rectH;
-            float radiusTL, radiusTR, radiusBR, radiusBL;
-            float borderThickness;
-            float aaOn;
-            int   pageOn;
-            int   _pad2;
-        } pd;
-        pd.resX = (float)tw_;               // NDC 基准=离屏逻辑尺寸
-        pd.resY = (float)th_;
-        pd._pad = 0;
-        pd._pad2 = 0;
-        pd.p0[3] = 0.f; pd.p1[3] = 0.f; pd.p2[3] = 0.f;
-        for (auto& c : cmds) {
-            // 逻辑纹理 id → dset（渲染线程侧映射；0=白纹理；
-            // 查不到回退白纹理，连白纹理都没有则丢弃该批——异常态防御）
-            uint32_t tid = c.texId ? c.texId : whiteTexId_;
-            auto it = textures_.find(tid);
-            if (it == textures_.end()) {
-                it = textures_.find(whiteTexId_);
-                if (it == textures_.end()) continue;
-            }
-            pd.sdfMode = c.sdfMode;
-            pd.rectX = c.sdfX; pd.rectY = c.sdfY;
-            pd.rectW = c.sdfW; pd.rectH = c.sdfH;
-            pd.radiusTL = c.sdfRadiusTL; pd.radiusTR = c.sdfRadiusTR;
-            pd.radiusBR = c.sdfRadiusBR; pd.radiusBL = c.sdfRadiusBL;
-            pd.borderThickness = c.sdfThickness;
-            pd.aaOn = c.aaOn;
-            pd.pageOn = c.pageOn;
-            pd.p0[0] = c.pr0[0]; pd.p0[1] = c.pr0[1]; pd.p0[2] = c.pr0[2];
-            pd.p1[0] = c.pr1[0]; pd.p1[1] = c.pr1[1]; pd.p1[2] = c.pr1[2];
-            pd.p2[0] = c.pr2[0]; pd.p2[1] = c.pr2[1]; pd.p2[2] = c.pr2[2];
-            vkCmdPushConstants(cmd_, pipelineLayout_,
-                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                               0, 112, &pd);
-            // 裁剪：按 Cmd 快照设置（VK 帧缓冲原点左上，无需 Y 翻转；
-            // 手动 clamp 到离屏目标范围，完全在外 → 0 尺寸丢弃）
-            VkRect2D rs{};
-            if (c.scissorOn) {
-                int sx = c.scX < 0 ? 0 : c.scX;
-                int sy = c.scY < 0 ? 0 : c.scY;
-                int ex = c.scX + c.scW; if (ex > tw_) ex = tw_;
-                int ey = c.scY + c.scH; if (ey > th_) ey = th_;
-                if (ex > sx && ey > sy) {
-                    rs.offset = {sx, sy};
-                    rs.extent = {(uint32_t)(ex - sx), (uint32_t)(ey - sy)};
-                }
-            } else {
-                rs.extent = { (uint32_t)tw_, (uint32_t)th_ };
-            }
-            vkCmdSetScissor(cmd_, 0, 1, &rs);
-            vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_,
-                                    0, 1, &it->second.dset, 0, nullptr);
-            vkCmdDrawIndexed(cmd_, c.indexCount, 1, c.indexOffset, 0, 0);
-        }
-    }
-
-    vkCmdEndRenderPass(cmd_);
-
-    // ---- 离屏画面 → 交换链 image（真·分辨率降档的呈现通路）----
-    // offscreen 已由 renderPass finalLayout 转 TRANSFER_SRC（零屏障）；
-    // 交换链 image acquire 后布局未定（UNDEFINED/PRESENT_SRC 均可能），
-    // 用 UNDEFINED→TRANSFER_DST 转换（内容不保——本帧整体覆盖 blit）。
-    // 1:1（跟随窗口）= NEAREST 逐位一致；非 1:1（强制档）= LINEAR 缩放。
-    {
-        const bool same = ((uint32_t)tw_ == extent_.width && (uint32_t)th_ == extent_.height);
-        VkImageMemoryBarrier toDst{};
-        toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        toDst.srcAccessMask = 0;
-        toDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        toDst.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        toDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        toDst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        toDst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        toDst.image = images_[idx];
-        toDst.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-        vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                             0, nullptr, 0, nullptr, 1, &toDst);
-        VkImageBlit blit{};
-        blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-        blit.srcOffsets[0] = { 0, 0, 0 };
-        blit.srcOffsets[1] = { tw_, th_, 1 };
-        blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-        blit.dstOffsets[0] = { 0, 0, 0 };
-        blit.dstOffsets[1] = { (int32_t)extent_.width, (int32_t)extent_.height, 1 };
-        vkCmdBlitImage(cmd_, offscreenImage_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                       images_[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                       1, &blit, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-        VkImageMemoryBarrier toPresent{};
-        toPresent.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        toPresent.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        toPresent.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-        toPresent.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        toPresent.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        toPresent.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        toPresent.image = images_[idx];
-        toPresent.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-        vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
-                             0, nullptr, 0, nullptr, 1, &toPresent);
-    }
-
-    // ---- 截图消费（请求标记原子取走）：renderPass 完成后 blit 交换链
-    //      image → 线性 staging；present 提交后等 fence 读回落盘。
-    //      放 renderPass 后保证读的是本帧完成内容；blit 前后布局屏障
-    //      转换（PRESENT_SRC ↔ TRANSFER_SRC）。----
-    const bool wantShot = shotReq_.exchange(false, std::memory_order_acquire);
-    if (wantShot) {
-        ensureShotStaging();
-        if (shotImg_ != VK_NULL_HANDLE) {
-            VkImageMemoryBarrier b[2]{};
-            b[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            b[0].srcAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-            b[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-            b[0].oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-            b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            b[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b[0].image = images_[idx];
-            b[0].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-            b[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            b[1].srcAccessMask = 0;
-            b[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            b[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            b[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            b[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b[1].image = shotImg_;
-            b[1].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-            vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                                 0, nullptr, 0, nullptr, 2, b);
-            // blit 正序（VK image 坐标原点在左上——线性 staging 行序即
-            // 屏幕顶部序，读回无需翻转；与 GL 路径的翻 Y 语义对齐）
-            VkImageBlit blit{};
-            blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-            blit.srcOffsets[0] = { 0, 0, 0 };
-            blit.srcOffsets[1] = { (int32_t)extent_.width, (int32_t)extent_.height, 1 };
-            blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-            blit.dstOffsets[0] = { 0, 0, 0 };
-            blit.dstOffsets[1] = { (int32_t)extent_.width, (int32_t)extent_.height, 1 };
-            vkCmdBlitImage(cmd_, images_[idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           shotImg_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           1, &blit, VK_FILTER_NEAREST);
-            // 布局回转：交换链回 PRESENT_SRC（present 需要）；staging
-            // 转 GENERAL（host map 读）
-            b[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-            b[0].dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-            b[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            b[0].newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-            b[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            b[1].dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-            b[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            b[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
-            vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
-                                 0, nullptr, 0, nullptr, 2, b);
-        }
-    }
-
-    vkEndCommandBuffer(cmd_);
-
-    VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkSubmitInfo si{}; si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    si.waitSemaphoreCount = 1; si.pWaitSemaphores = &imageAvailable_;
-    si.pWaitDstStageMask = &wait;
-    si.commandBufferCount = 1; si.pCommandBuffers = &cmd_;
-    si.signalSemaphoreCount = 1; si.pSignalSemaphores = &renderFinished_;
-    vkQueueSubmit(queue_, 1, &si, fence_);
-
-    VkPresentInfoKHR pi{}; pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &renderFinished_;
-    pi.swapchainCount = 1; pi.pSwapchains = &swapchain_; pi.pImageIndices = &idx;
-    vkQueuePresentKHR(queue_, &pi);
-
-    // 截图读回：blit 已随本帧提交，等 fence（GPU 完成）后 map staging
-    // → 按格式重排（B8G8R8A8 交换 R/B）+ 去 alpha → 公共 PNG 落盘
-    if (wantShot && shotImg_ != VK_NULL_HANDLE) {
-        vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
-        void* mapped = nullptr;
-        if (vkMapMemory(device_, shotMem_, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS) {
-            const uint32_t w = extent_.width, h = extent_.height;
-            const bool bgra = (format_ == VK_FORMAT_B8G8R8A8_UNORM);
-            std::vector<uint8_t> rgb((size_t)w * h * 3);
-            const uint8_t* src = (const uint8_t*)mapped;
-            for (uint32_t y = 0; y < h; ++y) {
-                const uint8_t* row = src + (size_t)y * w * 4;
-                uint8_t* dst = rgb.data() + (size_t)y * w * 3;
-                for (uint32_t x = 0; x < w; ++x) {
-                    dst[x * 3 + 0] = row[bgra ? x * 4 + 2 : x * 4 + 0];
-                    dst[x * 3 + 1] = row[x * 4 + 1];
-                    dst[x * 3 + 2] = row[bgra ? x * 4 + 0 : x * 4 + 2];
-                }
-            }
-            vkUnmapMemory(device_, shotMem_);
-            writeScreenshotPNG(shotTag_, rgb.data(), (int)w, (int)h);
-        } else {
-            UI_LOG_ERROR("screenshot: staging map failed");
-        }
-    }
-
-    // 本帧已提交：安全释放帧内销毁的纹理（cmds 已消费完毕）
-    flushRetired();
-}
-
-// ============================================================
-// 帧包回放（渲染线程执行）
-//
-// 1) 纹理命令按录制序执行：创建=上传像素并以包内 id 注册（不重分 id，
-//    两线程 id 空间一致）；销毁=摘除映射挂 retired_ 延迟到提交后释放
-//    （帧内重建图集时已记录命令仍安全——与直通同策略）；
-// 2) 帧提交：几何/命令/清屏色全部来自帧包（presentImpl 参数化）。
-// 与直通路径产生完全相同的 VK 调用序列 → 渲染效果逐位一致。
-// ============================================================
-void VKDevice::replay(const FramePacket& pkt) {
-    if (!ready_) return;
-    for (const auto& tc : pkt.vkTexCmds) {
-        if (tc.destroy) {
-            auto it = textures_.find(tc.id);
-            if (it != textures_.end()) {
-                retired_.push_back(it->second);
-                textures_.erase(it);
-            }
-        } else {
-            // 回放侧创建：forceId 用录制侧分配的 id 注册（失败不注册，
-            // 后续绘制该 id 回退白纹理——安全降级）
-            createTextureInternal(tc.w, tc.h, tc.rgba.data(), tc.id);
-        }
-    }
-    presentImpl(pkt.verts, pkt.indices, pkt.vkCmds,
-                Color(pkt.vkCr, pkt.vkCg, pkt.vkCb, pkt.vkCa));
-}
-
-void VKDevice::clear(const Color& c) { clearColor_ = c; }
-void VKDevice::setViewport(int, int, int, int) {}
-
-// ============================================================
-// 窗口截图（引擎内拍照；请求-消费模式，语义同 GLDevice）
-// requestScreenshot 任意线程置标记；presentImpl（直通=主线程 /
-// 回放=渲染线程）renderPass 后 blit 到线性 staging，present 完
-// 等 fence map 读回 → 格式重排 → 公共 PNG 落盘。
-// ============================================================
-void VKDevice::requestScreenshot(const char* tag) {
-    if (!tag || !tag[0]) tag = "default";
-    std::strncpy(shotTag_, tag, sizeof(shotTag_) - 1);
-    shotTag_[sizeof(shotTag_) - 1] = 0;
-    shotReq_.store(true, std::memory_order_release);
-}
-
-void VKDevice::ensureShotStaging() {
-    if (!device_ || extent_.width == 0 || extent_.height == 0) return;
-    // 尺寸未变且已创建：复用
-    if (shotImg_ != VK_NULL_HANDLE &&
-        shotExtent_.width == extent_.width && shotExtent_.height == extent_.height)
-        return;
-    if (shotImg_ != VK_NULL_HANDLE) {
-        vkDestroyImage(device_, shotImg_, nullptr);
-        vkFreeMemory(device_, shotMem_, nullptr);
-        shotImg_ = VK_NULL_HANDLE; shotMem_ = VK_NULL_HANDLE;
-    }
-    // 线性平铺 + host-visible：map 直接读（无需 staging buffer 中转）
-    VkImageCreateInfo ii{}; ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ii.imageType = VK_IMAGE_TYPE_2D;
-    ii.format = format_;
-    ii.extent = { extent_.width, extent_.height, 1 };
-    ii.mipLevels = 1; ii.arrayLayers = 1;
-    ii.samples = VK_SAMPLE_COUNT_1_BIT;
-    ii.tiling = VK_IMAGE_TILING_LINEAR;
-    ii.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(device_, &ii, nullptr, &shotImg_) != VK_SUCCESS) {
-        shotImg_ = VK_NULL_HANDLE;
-        UI_LOG_ERROR("screenshot: staging image create failed");
-        return;
-    }
-    VkMemoryRequirements req;
-    vkGetImageMemoryRequirements(device_, shotImg_, &req);
-    VkPhysicalDeviceMemoryProperties mp;
-    vkGetPhysicalDeviceMemoryProperties(physical_, &mp);
-    // HOST_VISIBLE | HOST_CACHED 优先（读回性能），回落任何 HOST_VISIBLE
-    uint32_t typeIdx = UINT32_MAX;
-    for (uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
-        if (!(req.memoryTypeBits & (1u << i))) continue;
-        if ((mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
-            (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
-            typeIdx = i; break;
-        }
-    }
-    if (typeIdx == UINT32_MAX) {
-        for (uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
-            if ((req.memoryTypeBits & (1u << i)) &&
-                (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
-                typeIdx = i; break;
-            }
-        }
-    }
-    if (typeIdx == UINT32_MAX) {
-        vkDestroyImage(device_, shotImg_, nullptr);
-        shotImg_ = VK_NULL_HANDLE;
-        UI_LOG_ERROR("screenshot: no host-visible memory type");
-        return;
-    }
-    VkMemoryAllocateInfo mai{}; mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = req.size;
-    mai.memoryTypeIndex = typeIdx;
-    if (vkAllocateMemory(device_, &mai, nullptr, &shotMem_) != VK_SUCCESS ||
-        vkBindImageMemory(device_, shotImg_, shotMem_, 0) != VK_SUCCESS) {
-        if (shotMem_ != VK_NULL_HANDLE) vkFreeMemory(device_, shotMem_, nullptr);
-        vkDestroyImage(device_, shotImg_, nullptr);
-        shotImg_ = VK_NULL_HANDLE; shotMem_ = VK_NULL_HANDLE;
-        UI_LOG_ERROR("screenshot: staging alloc/bind failed");
-        return;
-    }
-    shotExtent_ = extent_;
-}
-
 #else // no Vulkan SDK
 
 bool VKDevice::init(void*, int, int) {
@@ -1369,10 +725,12 @@ void VKDevice::popScissorRect() {}
 void VKDevice::setAAEnabled(bool) {}
 void VKDevice::setSDFParams(int, float, float, float, float, float, float, float, float, float) {}
 void VKDevice::setTargetSize(int, int) {}   // 渲染目标尺寸（stub：无 VK 资源）
+void VKDevice::setPixelSize(int, int)  {}   // 光栅像素尺寸（stub：无 VK 资源）
 void VKDevice::setRecording(FramePacket* pkt) { (void)pkt; }
 void VKDevice::replay(const FramePacket& pkt) { (void)pkt; }
 void VKDevice::requestScreenshot(const char* tag) { (void)tag; }
 uint32_t VKDevice::createTexture(int, int, const uint8_t*) { return 0; }
+uint32_t VKDevice::createSdfTexture(int, int, const uint8_t*, int) { return 0; }   // stub：无 VK 资源
 void VKDevice::destroyTexture(uint32_t) {}
 void VKDevice::drawTrianglesRaw(const Vertex*, int, const uint32_t*, int, uint32_t, bool) {
     if (!drawWarned_) { UI_LOG_WARN("Vulkan stub drawTriangles"); drawWarned_ = true; }

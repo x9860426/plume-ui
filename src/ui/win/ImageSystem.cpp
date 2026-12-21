@@ -5,17 +5,16 @@
 // 像素上（area average），全程在预乘 alpha 空间累加，最后除权重还原。
 // 这样 256px 图标缩到 32px 时边缘是连续灰度过渡（等价于 8×8 超采样），
 // 而不是「最近邻抖动」或「双线性漏采样」造成的锯齿/白边。
-//
-// 纹理与设备的绑定：缓存键含设备指针（见 load），设备重建后旧键自然
-// 不再命中；宿主另在 initDevice 时 releaseAll() 清空，双保险。
 // ============================================================
 #include "ImageSystem.h"
-#include "UiContext.h"          // g_uiCtx（图片抗锯齿全局开关 imgAA）
-#include "../../core/Assets.h"
-#include "../../core/Log.h"
-#include "stb_image.h"          // 实现宏在 Background.cpp（全工程唯一编译单元）
+#include "UiContext.h"          // g_uiCtx.pixelArt：方块贴图放大走最近邻（像素画）
+#include "core/Assets.h"
+#include "render/SdfGen.h"
+
+#include <algorithm>
+#include <cctype>
 #include <cmath>
-#include <cstdio>
+#include <unordered_map>
 #include <vector>
 
 namespace ui {
@@ -23,6 +22,41 @@ namespace ui {
 ImageSystem g_images;
 
 namespace {
+
+// 目录即配置：assets/images 现在是「标签/分类」两层，图标实际路径随文件夹名变化。
+// 调用点仍写老路径（assets/images/icons/white/xxx.png 之类），老路径读不到时按**文件名**在整棵树里找一次；
+// 表只建一次（首次失败时），之后 O(1)。文件名重复时取排序靠前的那份，保证稳定。
+inline std::string baseNameOf(const std::string& p) {
+    const size_t slash = p.find_last_of("/\\");
+    return (slash == std::string::npos) ? p : p.substr(slash + 1);
+}
+
+const std::unordered_map<std::string, std::string>& imageNameIndex() {
+    static const std::unordered_map<std::string, std::string> idx = [] {
+        std::unordered_map<std::string, std::string> m;
+        std::vector<std::string> all;
+        // 枚举走全项目唯一实现（core/Assets 的 listFilesRecursive → IFileSystem::listDir）：
+        // 不再用 std::filesystem 扫 CWD，中文目录不会扫空，也不再依赖「当前工作目录 = exe」。
+        listFilesRecursive(assetPath("assets/images"), nullptr, all);
+        auto isImage = [](const std::string& p) {
+            const size_t dot = p.find_last_of('.');
+            if (dot == std::string::npos) return false;
+            std::string e = p.substr(dot);
+            for (char& c : e) c = (char)std::tolower((unsigned char)c);
+            return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp";
+        };
+        all.erase(std::remove_if(all.begin(), all.end(),
+                                 [&](const std::string& p) { return !isImage(p); }),
+                  all.end());
+        std::sort(all.begin(), all.end());   // 重名取字典序靠前（排布稳定）
+        for (const std::string& p : all) {
+            const std::string key = baseNameOf(p);
+            if (m.find(key) == m.end()) m[key] = p;
+        }
+        return m;
+    }();
+    return idx;
+}
 
 // 面积平均重采样（预乘 alpha；srcRGBA / dstRGBA 均为 8bit 非预乘）
 void resampleArea(const unsigned char* src, int sw, int sh,
@@ -45,9 +79,7 @@ void resampleArea(const unsigned char* src, int sw, int sh,
             for (int sx = 0; sx < sw; sx++) {
                 const unsigned char* p = src + ((size_t)sy * sw + sx) * 4;
                 float a = p[3] / 255.0f;
-                // 预乘 alpha：透明像素的颜色权重为 0，但「覆盖面积」必须计入
-                // wsum——否则边缘归一化会丢掉透明区域，缩小后仍是硬遮罩（无抗锯齿）。
-                // 旧实现在此 continue 跳过透明像素，正是图标边缘发锯齿的根因。
+                if (p[3] == 0 && p[0] == 0 && p[1] == 0 && p[2] == 0) continue;
                 float r = p[0] * a, g = p[1] * a, b = p[2] * a;
                 float x0 = sx * fx, x1 = x0 + fx;
                 int dx0 = (int)std::floor(x0), dx1 = (int)std::ceil(x1);
@@ -80,80 +112,20 @@ void resampleArea(const unsigned char* src, int sw, int sh,
     }
 }
 
-// 1px 边缘羽化：对「预乘 alpha」的 RGBA 做 3×3 盒式模糊（水平+垂直两趟），
-// 把纯白硬遮罩 PNG（alpha 只有 0/255）的边缘变成连续灰度过渡。
-// 这是「面积平均只对缩小有效、原尺寸/放大仍硬边」的补充：
-//   · 缩小：area average 已产生部分透明边缘，羽化再补 1px，进一步压掉 GPU
-//     二次缩小采样的走样（无 mipmap 时 LINEAR 在 >2× 缩小时会重新锯齿）。
-//   · 原尺寸/放大：羽化直接把硬边变软边。
-// 颜色在预乘空间累加，不会出现透明像素的黑色渗边。
-void featherAlpha(unsigned char* rgba, int w, int h) {
-    if (w < 3 || h < 3) return;
-    std::vector<float> tmp((size_t)w * h * 4, 0.0f);
-
-    // 第一趟：水平 3-tap（预乘：color × alpha/255，alpha 用 0..255 原值）
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            float acc[4] = {0, 0, 0, 0};
-            for (int k = -1; k <= 1; k++) {
-                int xx = x + k;
-                if (xx < 0) xx = 0;
-                if (xx >= w) xx = w - 1;
-                const unsigned char* p = rgba + ((size_t)y * w + xx) * 4;
-                float a = p[3] / 255.0f;
-                acc[0] += p[0] * a; acc[1] += p[1] * a; acc[2] += p[2] * a;
-                acc[3] += p[3];
-            }
-            size_t o = ((size_t)y * w + x) * 4;
-            tmp[o + 0] = acc[0] / 3.0f;
-            tmp[o + 1] = acc[1] / 3.0f;
-            tmp[o + 2] = acc[2] / 3.0f;
-            tmp[o + 3] = acc[3] / 3.0f;
-        }
-    }
-    // 第二趟：垂直 3-tap + 预乘还原
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            float acc[4] = {0, 0, 0, 0};
-            for (int k = -1; k <= 1; k++) {
-                int yy = y + k;
-                if (yy < 0) yy = 0;
-                if (yy >= h) yy = h - 1;
-                size_t o = ((size_t)yy * w + x) * 4;
-                acc[0] += tmp[o + 0]; acc[1] += tmp[o + 1];
-                acc[2] += tmp[o + 2]; acc[3] += tmp[o + 3];
-            }
-            float a = acc[3] / 3.0f;                        // 0..255
-            float inv = (a > 0.5f) ? (255.0f / a) : 0.0f;   // 预乘还原
-            unsigned char* o = rgba + ((size_t)y * w + x) * 4;
-            o[3] = (unsigned char)std::lround(std::fmin(255.0f, std::fmax(0.0f, a)));
-            o[0] = (unsigned char)std::lround(std::fmin(255.0f, std::fmax(0.0f, acc[0] / 3.0f * inv)));
-            o[1] = (unsigned char)std::lround(std::fmin(255.0f, std::fmax(0.0f, acc[1] / 3.0f * inv)));
-            o[2] = (unsigned char)std::lround(std::fmin(255.0f, std::fmax(0.0f, acc[2] / 3.0f * inv)));
-        }
-    }
-}
-
 } // namespace
 
-const ImageTex& ImageSystem::load(RenderDevice* dev, const char* relPath, int maxPx, bool aa) {
+const ImageTex& ImageSystem::load(RenderDevice* dev, const char* relPath, int maxPx) {
     static const ImageTex kEmpty;
     if (!dev || !relPath || !relPath[0]) return kEmpty;
-
-    // 规范：全部图片走抗锯齿（全量默认）。单图可申请关闭（aa=false），
-    // 全局开关 g_uiCtx.imgAA 亦可整体关闭（像素风/二维码等硬边诉求）。
-    const bool useAA = aa && g_uiCtx.imgAA;
 
     // 烘焙尺寸量化到 16 的倍数：窗口连续缩放不会一格一格重新解码
     int px = maxPx > 0 ? ((maxPx + 15) / 16) * 16 : 0;
     // 缓存键必须带设备维度：纹理句柄属于设备上下文，多应用各自持一份
     // RenderDevice 时，旧设备的 tex id 在新设备上无效 → 画出来是乱码/方块。
     // 设备重建（切后端/分辨率重启）同理 → 旧键随设备指针变化自动失效。
-    // 另含 useAA 维度：同一图片开/关抗锯齿是两份烘焙结果，不能串缓存。
     char devKey[24];
     std::snprintf(devKey, sizeof(devKey), "%p", (void*)dev);
-    std::string key = std::string(devKey) + "|" + relPath + "#" + std::to_string(px)
-                    + (useAA ? "|aa" : "|raw");
+    std::string key = std::string(devKey) + "|" + relPath + "#" + std::to_string(px);
     auto it = cache_.find(key);
     if (it != cache_.end()) return it->second;
 
@@ -163,22 +135,22 @@ const ImageTex& ImageSystem::load(RenderDevice* dev, const char* relPath, int ma
     std::string path = assetPath(relPath);
     std::string bytes;
     if (!readFileUtf8(path.c_str(), bytes) || bytes.empty()) {
-        UI_LOG_WARN("image: cannot read %s", path.c_str());
-        return cache_[key];
+        // 老路径读不到 → 按文件名在 assets/images 整棵树里找（目录结构随时可改，调用点不用动）
+        const auto& idx = imageNameIndex();
+        auto hit = idx.find(baseNameOf(relPath));
+        if (hit != idx.end()) {
+            const std::string alt = assetPath(hit->second.c_str());
+            if (alt != path) { bytes.clear(); readFileUtf8(alt.c_str(), bytes); }
+        }
     }
+    if (bytes.empty()) return cache_[key];
 
-    int sw = 0, sh = 0, ch = 0;
-    unsigned char* src = stbi_load_from_memory((const unsigned char*)bytes.data(),
-                                               (int)bytes.size(), &sw, &sh, &ch, 4);
-    if (!src) {
-        UI_LOG_WARN("image: decode failed %s", path.c_str());
-        return cache_[key];
-    }
+    int sw = 0, sh = 0;
+    std::vector<unsigned char> decoded;
+    if (!decodeImageBytes(bytes.data(), (int)bytes.size(), sw, sh, decoded)) return cache_[key];
 
-    // 目标尺寸：只缩不放（放大交给 GPU 双线性，不会失真）。
-    // 申请关闭抗锯齿时保持原尺寸，交给调用方自行控制（像素风硬边）。
     int tw = sw, th = sh;
-    if (useAA && px > 0 && (sw > px || sh > px)) {
+    if (px > 0 && (sw > px || sh > px)) {
         if (sw >= sh) { tw = px; th = (int)std::lround((double)sh * px / sw); }
         else          { th = px; tw = (int)std::lround((double)sw * px / sh); }
         if (tw < 1) tw = 1;
@@ -186,36 +158,143 @@ const ImageTex& ImageSystem::load(RenderDevice* dev, const char* relPath, int ma
     }
 
     std::vector<unsigned char> scaled;
-    const unsigned char* rgba = src;
+    const unsigned char* rgba = decoded.data();
     if (tw != sw || th != sh) {
         scaled.resize((size_t)tw * th * 4);
-        resampleArea(src, sw, sh, scaled.data(), tw, th);
+        resampleArea(decoded.data(), sw, sh, scaled.data(), tw, th);
         rgba = scaled.data();
-    }
-
-    // 全量抗锯齿第二道：透明边缘羽化（预乘 3×3）。
-    // 面积平均只对缩小有效；原尺寸/放大仍会硬边，羽化补齐。
-    // 全不透明图（无 alpha 边）跳过，避免对照片类图片无谓柔化。
-    std::vector<unsigned char> feathered;
-    if (useAA) {
-        bool hasAlphaEdge = false;
-        const size_t n = (size_t)tw * th * 4;
-        for (size_t i = 3; i < n; i += 4) {
-            if (rgba[i] != 255) { hasAlphaEdge = true; break; }
-        }
-        if (hasAlphaEdge) {
-            feathered.assign(rgba, rgba + n);
-            featherAlpha(feathered.data(), tw, th);
-            rgba = feathered.data();
-        }
     }
 
     out.w = tw;
     out.h = th;
-    out.tex = dev->createTexture(tw, th, rgba);
-    stbi_image_free(src);
+    // PNG → SDF（仅支持 SDF 的后端）：alpha 通道转有符号距离场（EDT），
+    // 边缘按距离插值，与系统 SDF 矢量图同源。不支持的后端保持原样。
+    if (dev->supportsSdfTexture()) {
+        std::vector<unsigned char> sdfRgba((size_t)tw * th * 4);
+        sdfgen::alphaToSdf(rgba, tw, th, sdfRgba.data());
+        out.tex = dev->createSdfTexture(tw, th, sdfRgba.data(), 1);   // kind=1 图片
+    } else {
+        out.tex = dev->createTexture(tw, th, rgba);
+    }
     cache_[key] = out;
     return cache_[key];
+}
+
+const ImageTex& ImageSystem::uploadRgba(RenderDevice* dev, const std::string& key,
+                                        const uint8_t* rgba, int w, int h) {
+    static const ImageTex kEmpty;
+    if (!dev || !rgba || w <= 0 || h <= 0) return kEmpty;
+    char devKey[24];
+    std::snprintf(devKey, sizeof(devKey), "%p", (void*)dev);
+    const std::string k = std::string(devKey) + "|rgba|" + key;
+
+    // 像素指纹：内容没变就原样返回旧纹理。
+    // 以前这里无条件 destroy + create，3D 预览每帧 6 个面 = 每帧 6 次完整
+    // 图像上传；VK 下每次重建都要新分配一张描述符，一旦某次分配/上传失败，
+    // 录制侧拿到的逻辑 id 依然有效但回放侧没有这张纹理 → 该面永久画成白纹理
+    // （用户报的「顶面固定白色」）。指纹一致时零 VK 调用。
+    uint64_t hash = 1469598103934665603ull;
+    const size_t nbytes = (size_t)w * (size_t)h * 4u;
+    for (size_t i = 0; i < nbytes; i++) {
+        hash ^= (uint64_t)rgba[i];
+        hash *= 1099511628211ull;
+    }
+    auto it = cache_.find(k);
+    if (it != cache_.end() && it->second.tex && it->second.w == w && it->second.h == h &&
+        it->second.hash == hash) {
+        // 采样档位每帧对一次：F4 里切「像素画」当帧生效，不用把纹理全丢了重建
+        dev->setTextureFilter(it->second.tex, !g_uiCtx.pixelArt);
+        return it->second;
+    }
+    // 动态图内容变了：后端支持原地更新时只替换像素，不销毁/重建纹理。
+    if (it != cache_.end() && it->second.tex && it->second.w == w && it->second.h == h &&
+        dev->supportsTextureUpdate() && dev->updateTexture(it->second.tex, w, h, rgba)) {
+        it->second.hash = hash;
+        dev->setTextureFilter(it->second.tex, !g_uiCtx.pixelArt);
+        return it->second;
+    }
+    if (it != cache_.end() && it->second.tex) dev->destroyTexture(it->second.tex);
+    ImageTex out;
+    out.w = w;
+    out.h = h;
+    out.hash = hash;
+    out.tex = dev->createTexture(w, h, rgba);
+    // 方块贴图/伪3D 预览都从这里上传：默认最近邻（16px 放大是硬像素，不是糊一片）
+    dev->setTextureFilter(out.tex, !g_uiCtx.pixelArt);
+    cache_[k] = out;
+    return cache_[k];
+}
+
+void ImageSystem::release(RenderDevice* dev, const std::string& key) {
+    if (!dev || key.empty()) return;
+    char devKey[24];
+    std::snprintf(devKey, sizeof(devKey), "%p", (void*)dev);
+    const std::string k = std::string(devKey) + "|rgba|" + key;
+    auto it = cache_.find(k);
+    if (it == cache_.end()) return;
+    if (it->second.tex) dev->destroyTexture(it->second.tex);
+    cache_.erase(it);
+}
+
+bool ImageSystem::probeSize(const char* relPath, int& w, int& h) {
+    w = 0; h = 0;
+    if (!relPath || !relPath[0]) return false;
+    std::string bytes;
+    if (!readFileUtf8(assetPath(relPath).c_str(), bytes) || bytes.empty()) {
+        // 同 load()：老路径读不到就按文件名兜底（目录结构随时可改）
+        const auto& idx = imageNameIndex();
+        auto hit = idx.find(baseNameOf(relPath));
+        if (hit == idx.end()) return false;
+        bytes.clear();
+        if (!readFileUtf8(assetPath(hit->second.c_str()).c_str(), bytes) || bytes.empty()) return false;
+    }
+    if (!probeImageSize(bytes.data(), (int)bytes.size(), w, h)) {
+        w = 0; h = 0;
+        return false;
+    }
+    return w > 0 && h > 0;
+}
+
+bool ImageSystem::probeAlphaBox(const char* relPath, float& x0, float& y0, float& x1, float& y1) {
+    x0 = 0.0f; y0 = 0.0f; x1 = 1.0f; y1 = 1.0f;
+    if (!relPath || !relPath[0]) return false;
+    static std::unordered_map<std::string, float[4]> cache;
+    auto it = cache.find(relPath);
+    if (it != cache.end()) {
+        x0 = it->second[0]; y0 = it->second[1]; x1 = it->second[2]; y1 = it->second[3];
+        return (x1 - x0) > 0.0f && (y1 - y0) > 0.0f;
+    }
+    std::string bytes;
+    if (!readFileUtf8(assetPath(relPath).c_str(), bytes) || bytes.empty()) {
+        const auto& idx = imageNameIndex();          // 同 load()：老路径 → 文件名兜底
+        auto hit = idx.find(baseNameOf(relPath));
+        if (hit == idx.end()) return false;
+        bytes.clear();
+        if (!readFileUtf8(assetPath(hit->second.c_str()).c_str(), bytes) || bytes.empty()) return false;
+    }
+    int w = 0, h = 0;
+    std::vector<unsigned char> px;
+    if (!decodeImageBytes(bytes.data(), (int)bytes.size(), w, h, px)) return false;
+    int minX = w, minY = h, maxX = -1, maxY = -1;
+    for (int y = 0; y < h; y++) {
+        const unsigned char* row = px.data() + (size_t)y * (size_t)w * 4;
+        for (int x = 0; x < w; x++) {
+            if (row[x * 4 + 3] <= 10) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+    }
+    if (maxX < minX || maxY < minY) return false;          // 全透明图
+    const float fx0 = (float)minX / (float)w;
+    const float fy0 = (float)minY / (float)h;
+    const float fx1 = (float)(maxX + 1) / (float)w;
+    const float fy1 = (float)(maxY + 1) / (float)h;
+    cache[relPath][0] = fx0; cache[relPath][1] = fy0;
+    cache[relPath][2] = fx1; cache[relPath][3] = fy1;
+    x0 = fx0; y0 = fy0; x1 = fx1; y1 = fy1;
+    return true;
 }
 
 void ImageSystem::draw(RenderDevice* dev, const ImageTex& img, const Rect& dst,
@@ -237,3 +316,4 @@ void ImageSystem::releaseAll() {
 }
 
 } // namespace ui
+

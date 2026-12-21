@@ -1,0 +1,27 @@
+一句话：从 Vastbox 同步渲染核心模块化拆分 + 动态纹理更新 API 到引擎本体 Plume-UI+
+
+原因：Vastbox 2026-12-20 00:35 已做渲染核心模块化整理，并新增动态纹理更新接口；用户确认同步回引擎本体。只同步这两项，不引入 Vastbox 的 ShaderLibrary 外置着色器体系
+
+改动：
+- src/render/gl/GLDevice.cpp 拆 7 个文件 · 纯搬家（保持 Plus 原有 gl_ui_sdf.h / gl_ui_luma.h 着色器拼装）：
+  · GLDevice.cpp：生命周期 / 着色器编译 / 离屏目标 / 帧主流程 / 清屏·视口·裁剪栈
+  · GLDevice_Fsaa.cpp：kFsaaVS/kFsaaFS + ensureFsaaProgram / drawTextureFSAA / blitToScreen
+  · GLDevice_Screenshot.cpp：requestScreenshot / captureSnapshotGL / RenderDevice::writeScreenshotPNG（STB 实现宏移到此文件）
+  · GLDevice_Texture.cpp：createTexture / createSdfTexture / setTextureFilter / registerExternalTexture / destroyTexture / setSDFParams / setAAEnabled / setTargetSize / setPixelSize + 新增 updateTexture
+  · GLDevice_Batch.cpp：flushBatch / drawTrianglesRaw / releaseThreadContext / replay（replay 增 case Cmd::UpdateTex）
+  · GLDevice_World.cpp：ensureWorldTarget / beginWorldRender / endWorldRender
+  · GLDevice_util.h：glTrace* 追踪工具 + compile() 着色器编译小工具（inline 唯一一份）
+- src/render/vk/VKDevice.cpp 拆 6 个文件（VKDevice.h 加 private static findMemoryType 声明）：
+  · VKDevice.cpp：findMemoryType / dbg / 构造析构 / init / createBuffer / beginOneShot / endOneShot / transitionImageLayout / createPipeline / setSDFParams / setAAEnabled / setTargetSize / setPixelSize / 裁剪栈 / drawTrianglesRaw / ensureBuffers / recreate / shutdown / resize + 无 SDK stub
+  · VKDevice_Frame.cpp：beginFrame / endFrame / setRecording / present / presentImpl / replay / clear / setViewport
+  · VKDevice_Fsaa.cpp：buildFsaaStatics / buildFsaaTarget / buildFsaaSet / ensureFsaa / destroyFsaa / destroySwapchainDeps
+  · VKDevice_Screenshot.cpp：requestScreenshot / ensureShotStaging
+  · VKDevice_Texture.cpp：createTexture / createTextureInternal / createSdfTexture / destroyTexture / freeTexture / flushRetired
+  · VKDevice_World.cpp：ensureWorldTarget / ensureOffscreen
+- src/render/RenderDevice.h · 新增虚接口 supportsTextureUpdate()（默认 false）/ updateTexture()（默认 false）
+- src/render/FramePacket.h · Cmd::Kind 新增 UpdateTex（CreateTex 后）
+- src/render/gl/GLDevice.h · override supportsTextureUpdate()=true / updateTexture()
+- src/ui/win/ImageSystem.cpp · uploadRgba · 内容变化且后端支持时走 updateTexture 原地更新（失败才 destroy+create）
+
+验证：Release 全量编译零错误零警告（EXIT=0）；自测 ticker_test/texttag_test exit=0、lua_beat_test（cwd=0-Release）exit=0；4 秒冒烟 GL 与 VK 双后端 alive=True / responding=True / 0 条 [E]，日志 [engine] Plume UI 1.0.0 (2026-12-20)；未肉眼验收；未 commit、未 push。
+遗留：Plus 与 Vastbox 仍有其它差异（ShaderLibrary 外置着色器体系、Assets 动态读写等未同步）；本次只同步上述两项。

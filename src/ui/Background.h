@@ -21,7 +21,6 @@
 namespace ui {
 
 void drawBackground(RenderDevice* dev, int themeIndex, int w, int h);
-void drawBgTemplatePreview(RenderDevice* dev, int templateIdx, float x, float y, float w, float h, ThemeColors& c);
 
 // ====== 自定义背景配置（主题工作室「自定义」子模式编辑） ======
 struct BgCustomConfig {

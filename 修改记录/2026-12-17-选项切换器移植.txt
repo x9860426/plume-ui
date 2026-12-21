@@ -1,0 +1,24 @@
+# 2026-12-17 从不含体素的 Plume-UI 移植：从 Vastbox 复制「选项切换器」控件
+
+## 来源
+Vastbox 新增控件 CTL_OPTION_SWITCH（左 < | 当前选项文字 | 右 >，多格循环，option_switch）。
+
+## 同步的文件（均只含该控件相关改动）
+- src/ui/win/WinControls.h：新增 CTL_OPTION_SWITCH 枚举 + drawOptionSwitch 声明 + optionCycleIndex 声明
+- src/ui/win/WinControls_Misc.cpp：drawTripleChrome 三段底框抽取（计数器共用）+ drawOptionSwitch 唯一实现 + optionCycleIndex
+- src/ui/win/ControlDraw.cpp：BCtx::b24 绘制 + kBodies 表登记 CTL_OPTION_SWITCH
+- src/ui/win/ControlMeta_Lua.cpp：桥表新增 { "opt_switch", CTL_OPTION_SWITCH }
+- assets/ui/controls/controls.lua：order 列表/controls 元数据/params 行（选项、默认选中1起、文字大小/字体/颜色、圆润值/模式）
+- src/ui/win/ModPage_Tpl_WinTpl.cpp：交互模板面板里选项切换器预览（选项一/二/三）
+- src/ui/win/ModPage_Tpl_Edit.cpp（手工两处）：新建 CTL_OPTION_SWITCH 默认三格选项与下标 0；数值提交走 paramNumWrite
+- src/ui/win/ElemPropPanel.h / .cpp / _Body.cpp / _Click.cpp / _Drag.cpp：paramIsOptionIdx / paramNumValue / paramNumWrite（面板 1 起显示、存盘 0 基；值域收敛到 1..选项数）
+- src/ui/win/WinHandlers_UIPage.cpp：hitLayer 把 CTL_OPTION_SWITCH 计为可交互；hitOptionSwitchDir 分区；clickUIPage 左右按钮循环切换并写回 P_IDX / wIdx
+- src/ui/page/PageControls.h / .cpp：drawOptionSwitch 转发
+
+## 未同步（Vastbox 同期其它无关改动）
+- 特色方块(baseTab 3/4)、编辑页 SliderSystem 接管等，不属于选项切换器
+
+## 验证
+- Release 全量编译 0 error / 0 warning
+- 启动冒烟（--shot 3 秒）存活、截图正常
+- 未肉眼验收交互模板面板与运行时点击

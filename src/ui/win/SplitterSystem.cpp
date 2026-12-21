@@ -16,6 +16,19 @@ namespace ui {
 // 分割条统一样式常量（逻辑像素，使用处乘 scale）
 static constexpr float kBarThickness = 4.0f;    // 视觉条厚度
 static constexpr float kBarEndInset  = 2.0f;    // 视觉条端部内缩（避热区边缘）
+// 线型细节（都在 drawSplitterVisual 一处用）
+static constexpr float kThinW      = 1.5f;      // 细线：线宽
+static constexpr float kDoubleW    = 1.0f;      // 双线：每股线宽
+static constexpr float kDoubleGap  = 4.0f;      // 双线：两股间距
+static constexpr float kDotSeg     = 6.0f;      // 点状：实段长
+static constexpr float kDotGap     = 4.0f;      // 点状：段间隔
+static constexpr float kDotThick   = 2.0f;      // 点状：段粗
+// 三态与填充的透明度（0..255，使用处乘 alpha）
+static constexpr float kANorm      = 140.0f;    // 常态线色（inputBorder）
+static constexpr float kAHover     = 180.0f;    // 停留（accent）
+static constexpr float kADrag      = 220.0f;    // 拖拽中（accent）
+static constexpr float kADragBg    =  90.0f;    // 拖拽中的胶囊底（accent）
+static constexpr float kAPillBg    = 200.0f;    // 常态胶囊底（bg2）/ 渐变线色（accent→accent2）
 
 
 SplitterState* SplitterSystem::findOrCreate(WindowInstance& win, const char* id) {
@@ -39,6 +52,71 @@ static Rect splitterVisualRect(const Rect& bar, bool vertical, float s) {
     float y = bar.pos.y + (bar.size.y - kBarThickness * s) * 0.5f;
     return Rect(Vec2(bar.pos.x + kBarEndInset * s, y),
                 Vec2(bar.size.x - kBarEndInset * 2.0f * s, kBarThickness * s));
+}
+
+// 一条分割线的唯一视觉实现（系统侧）：可拖条与画板「分割线」控件共用，禁止第二套。
+// 样式编号 = 内核 splitterStyle（0 胶囊 / 1 细线 / 2 双线 / 3 点状 / 4 渐变），-1 = 跟随系统。
+void drawSplitterVisual(RenderDevice* dev, const Rect& barRect, bool vertical,
+                        int style, float pxScale, float alpha, int state) {
+    if (!dev) return;
+    if (barRect.size.x < 1.0f || barRect.size.y < 1.0f) return;
+    const float s = (pxScale > 1e-4f) ? pxScale : 1.0f;
+    ThemeColors& c = currentColors();
+    const Rect vr = splitterVisualRect(barRect, vertical, s);
+    const float thick = vertical ? vr.size.x : vr.size.y;
+    const float radius = thick * 0.5f;                 // 胶囊圆角 = 厚度一半
+    const int   sty = std::min(std::max((style < 0) ? g_uiCtx.splitterStyle : style, 0), 4);
+
+    // 三态主色：常态 inputBorder@140 / 停留 accent@180 / 拖拽 accent@220
+    const Color bc = (state >= 2) ?
+        Color(c.accent.r, c.accent.g, c.accent.b, kADrag / 255.0f * alpha) :
+        (state == 1 ?
+            Color(c.accent.r, c.accent.g, c.accent.b, kAHover / 255.0f * alpha) :
+            Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, kANorm / 255.0f * alpha));
+
+    if (sty == 0) {
+        // 胶囊：bg2 底 + 三态边框
+        const Color bg = (state >= 2) ?
+            Color(c.accent.r, c.accent.g, c.accent.b, kADragBg / 255.0f * alpha) :
+            Color(c.bg2.r, c.bg2.g, c.bg2.b, kAPillBg / 255.0f * alpha);
+        drawRoundedRect(dev, vr, bg, radius);
+        drawRoundedBorder(dev, vr, bc, 1.0f * s, radius);
+    } else if (sty == 1) {
+        // 细线
+        const float lw = kThinW * s;
+        const Rect lr = vertical ?
+            Rect(Vec2(vr.pos.x + (vr.size.x - lw) * 0.5f, vr.pos.y), Vec2(lw, vr.size.y)) :
+            Rect(Vec2(vr.pos.x, vr.pos.y + (vr.size.y - lw) * 0.5f), Vec2(vr.size.x, lw));
+        drawRect(dev, lr, bc);
+    } else if (sty == 2) {
+        // 双线：两条平行细线
+        const float lw = kDoubleW * s, gap = kDoubleGap * s;
+        for (int k = 0; k < 2; k++) {
+            const float off = (k - 0.5f) * gap;
+            const Rect lr = vertical ?
+                Rect(Vec2(vr.pos.x + vr.size.x * 0.5f + off - lw * 0.5f, vr.pos.y), Vec2(lw, vr.size.y)) :
+                Rect(Vec2(vr.pos.x, vr.pos.y + vr.size.y * 0.5f + off - lw * 0.5f), Vec2(vr.size.x, lw));
+            drawRect(dev, lr, bc);
+        }
+    } else if (sty == 3) {
+        // 点状：虚线段
+        const float seg = kDotSeg * s, gap = kDotGap * s, lw = kDotThick * s;
+        const float len = vertical ? vr.size.y : vr.size.x;
+        for (float p = 0; p < len; p += seg + gap) {
+            const float dl = (p + seg <= len) ? seg : (len - p);
+            const Rect lr = vertical ?
+                Rect(Vec2(vr.pos.x + (vr.size.x - lw) * 0.5f, vr.pos.y + p), Vec2(lw, dl)) :
+                Rect(Vec2(vr.pos.x + p, vr.pos.y + (vr.size.y - lw) * 0.5f), Vec2(dl, lw));
+            drawRect(dev, lr, bc);
+        }
+    } else {
+        // 渐变：名实相符 —— 沿线的长边走 accent → accent2（竖线上下、横线左右）
+        const Color c1(c.accent.r, c.accent.g, c.accent.b, kAPillBg / 255.0f * alpha);
+        const Color c2(c.accent2.r, c.accent2.g, c.accent2.b, kAPillBg / 255.0f * alpha);
+        if (vertical) drawRoundedGradientRect(dev, vr, c1, c2, radius);
+        else          drawRoundedGradientRectH(dev, vr, c1, c2, radius);
+        drawRoundedBorder(dev, vr, bc, 1.0f * s, radius);
+    }
 }
 
 bool SplitterSystem::draw(RenderDevice* dev, WindowInstance& win,
@@ -71,60 +149,9 @@ bool SplitterSystem::draw(RenderDevice* dev, WindowInstance& win,
         st->winPosInited = true;
     }
 
-    ThemeColors& c = currentColors();
-    float s = g_uiCtx.scale;
-    Rect vr = splitterVisualRect(req.barRect, req.vertical, s);
-    float thick = st->vertical ? vr.size.x : vr.size.y;
-    float radius = thick * 0.5f;   // 胶囊圆角 = 厚度一半
-
-    // 三态主色：拖拽中 accent@220 / hover accent@180 / 普通 inputBorder@140
-    Color bc = st->dragging ?
-        Color(c.accent.r, c.accent.g, c.accent.b, 220.0f / 255.0f * alpha) :
-        (st->hover ?
-            Color(c.accent.r, c.accent.g, c.accent.b, 180.0f / 255.0f * alpha) :
-            Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 140.0f / 255.0f * alpha));
-    int style = g_uiCtx.splitterStyle;
-    if (style == 0) {
-        // 默认胶囊：bg2 底 + 三态边框
-        Color bg = st->dragging ?
-            Color(c.accent.r, c.accent.g, c.accent.b, 90.0f / 255.0f * alpha) :
-            Color(c.bg2.r, c.bg2.g, c.bg2.b, 200.0f / 255.0f * alpha);
-        drawRoundedRect(dev, vr, bg, radius);
-        drawRoundedBorder(dev, vr, bc, 1.0f * s, radius);
-    } else if (style == 1) {
-        // 细线：1.5×scale 细线
-        float lw = 1.5f * s;
-        Rect lr = st->vertical ?
-            Rect(Vec2(vr.pos.x + (vr.size.x - lw) * 0.5f, vr.pos.y), Vec2(lw, vr.size.y)) :
-            Rect(Vec2(vr.pos.x, vr.pos.y + (vr.size.y - lw) * 0.5f), Vec2(vr.size.x, lw));
-        drawRect(dev, lr, bc);
-    } else if (style == 2) {
-        // 双线：两条平行细线，间距 4×scale
-        float lw = 1.0f * s, gap = 4.0f * s;
-        for (int k = 0; k < 2; k++) {
-            float off = (k - 0.5f) * gap;
-            Rect lr = st->vertical ?
-                Rect(Vec2(vr.pos.x + vr.size.x * 0.5f + off - lw * 0.5f, vr.pos.y), Vec2(lw, vr.size.y)) :
-                Rect(Vec2(vr.pos.x, vr.pos.y + vr.size.y * 0.5f + off - lw * 0.5f), Vec2(vr.size.x, lw));
-            drawRect(dev, lr, bc);
-        }
-    } else if (style == 3) {
-        // 点状：虚线段（段长 6×scale 间隔 4×scale）
-        float seg = 6.0f * s, gap = 4.0f * s, lw = 2.0f * s;
-        float len = st->vertical ? vr.size.y : vr.size.x;
-        for (float p = 0; p < len; p += seg + gap) {
-            float dl = (p + seg <= len) ? seg : (len - p);
-            Rect lr = st->vertical ?
-                Rect(Vec2(vr.pos.x + (vr.size.x - lw) * 0.5f, vr.pos.y + p), Vec2(lw, dl)) :
-                Rect(Vec2(vr.pos.x + p, vr.pos.y + (vr.size.y - lw) * 0.5f), Vec2(dl, lw));
-            drawRect(dev, lr, bc);
-        }
-    } else {
-        // 纯色：accent 胶囊 + 三态边框
-        Color fc = Color(c.accent.r, c.accent.g, c.accent.b, 200.0f / 255.0f * alpha);
-        drawRoundedRect(dev, vr, fc, radius);
-        drawRoundedBorder(dev, vr, bc, 1.0f * s, radius);
-    }
+    // 视觉只走 drawSplitterVisual（唯一实现；画板上的「分割线」控件也调它）
+    drawSplitterVisual(dev, req.barRect, req.vertical, -1, g_uiCtx.scale, alpha,
+                       st->dragging ? 2 : (st->hover ? 1 : 0));
 
     return st->dragging;
 }

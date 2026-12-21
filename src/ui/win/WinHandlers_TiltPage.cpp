@@ -22,8 +22,8 @@
 //   · 命中用同一个逆单应把屏幕点变回页面点，与绘制几何同源；
 //   · makeProj() 是唯一投影公式：映射/逆映射/顶点变换/片元 uniform 共用。
 //
-// 动画 steady_clock 真实 dt（钳 0~0.05s）；配色 currentColors()，
-// 圆角 × g_uiCtx.radiusScale()，线宽 g_uiCtx.borderWidth()。
+// 动画 dt 由宿主统一下发（updateTiltPage；WindowManager 已钳 0~0.1s）；
+// 配色 currentColors()，圆角 × g_uiCtx.radiusScale()，线宽 g_uiCtx.borderWidth()。
 // ============================================================
 #include "WinHandlers.h"
 #include "UiContext.h"
@@ -34,7 +34,6 @@
 #include "../Theme.h"
 #include "../Font.h"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -53,7 +52,6 @@ static constexpr float kSpringD     = 8.6f;    // 回弹阻尼
 static constexpr float kSpringKDrag = 46.0f;   // 拖拽期刚度（跟手）
 static constexpr float kSpringDDrag = 10.0f;   // 拖拽期阻尼
 static constexpr float kHoldSpeed   = 1.00f;   // 方向键角速度（rad/s）
-static constexpr float kDtClamp     = 0.05f;   // dt 上限（1/20 s）
 
 static constexpr float kPadH        = 34.0f;   // 方向键行高（逻辑）
 static constexpr float kPadGap      = 12.0f;   // 表单区与方向键行间距（逻辑）
@@ -158,8 +156,7 @@ struct State {
     int   hoverPad = -1;
     bool  hoverBright = false, hoverVol = false;
 
-    bool     clockInit = false;
-    uint64_t lastMs = 0;
+    bool  inited = false;                // 首帧角度定值（由 update 完成）
 };
 
 // ============================================================
@@ -285,42 +282,14 @@ static Rect windowRect(const WindowInstance& win) {
 
 // ============================================================
 // 页面绘制（内容复制自 sideset：侧栏 + 五页表单 + 底部按钮）
+// 侧栏项统一走 wctl::drawSideItem（方角变体 styleId=1，12px）
 // ============================================================
-static void drawSideItem(RenderDevice* dev, const Rect& r, const char* text,
-                         bool selected, bool hovered, float alpha) {
-    ThemeColors& c = currentColors();
-    float rad = 6.0f * g_uiCtx.scale * g_uiCtx.radiusScale();
-    if (selected) {
-        if (c.antialias) {
-            drawRoundedGradientRect(dev, r,
-                Color(c.accent.r, c.accent.g, c.accent.b, alpha),
-                Color(c.accent2.r, c.accent2.g, c.accent2.b, alpha), rad);
-        } else {
-            drawRoundedRect(dev, r,
-                Color(c.accent.r, c.accent.g, c.accent.b, alpha), rad);
-        }
-        wctl::drawTextScaled(dev, g_uiCtx.font, text, r,
-                             Color(c.btnText.r, c.btnText.g, c.btnText.b, alpha), 12.0f, 1);
-    } else if (hovered) {
-        drawRoundedRect(dev, r, Color(c.tabBg.r, c.tabBg.g, c.tabBg.b,
-                                      200.0f / 255.0f * alpha), rad);
-        wctl::drawTextScaled(dev, g_uiCtx.font, text, r,
-                             Color(c.text.r, c.text.g, c.text.b,
-                                   220.0f / 255.0f * alpha), 12.0f, 1);
-    } else {
-        wctl::drawTextScaled(dev, g_uiCtx.font, text, r,
-                             Color(c.text.r, c.text.g, c.text.b,
-                                   160.0f / 255.0f * alpha), 12.0f, 1);
-    }
-}
 
-static void drawLabel(RenderDevice* dev, float x, float y, float w,
+static void drawLabel(RenderDevice* dev, float x, float y, float /*w*/,
                       const char* text, float alpha) {
-    ThemeColors& c = currentColors();
-    wctl::drawTextScaled(dev, g_uiCtx.font, text,
-                         Rect(Vec2(x, y), Vec2(w, 16.0f * g_uiCtx.scale)),
-                         Color(c.text.r, c.text.g, c.text.b,
-                               170.0f / 255.0f * alpha), 11.0f, 0);
+    // 本引擎的 drawFormLabel 取「标签矩形」：给一行高 18×scale、宽度不限的矩形
+    float s = g_uiCtx.scale;
+    wctl::drawFormLabel(dev, Rect(Vec2(x, y), Vec2(240.0f * s, 18.0f * s)), text, alpha);
 }
 
 static void drawContentPage(RenderDevice* dev, const PageLayout& L, const State& st,
@@ -411,9 +380,11 @@ static void drawPage(RenderDevice* dev, const WindowInstance& win,
                                 80.0f / 255.0f * alpha),
                           g_uiCtx.borderWidth(), sideRadius);
 
-    for (int i = 0; i < ITEM_COUNT; i++)
-        drawSideItem(dev, L.items[i], ITEMS[i],
-                     win.tabSel == i, st.hoverItem == i, alpha);
+    for (int i = 0; i < ITEM_COUNT; i++) {
+        int stt = (win.tabSel == i) ? 2 : (st.hoverItem == i ? 1 : 0);
+        wctl::drawSideItem(dev, L.items[i], ITEMS[i], stt,
+                           g_uiCtx.font, alpha, 1, 12.0f);
+    }
 
     drawContentPage(dev, L, st, win.tabSel, alpha);
 
@@ -438,7 +409,7 @@ static void drawPage(RenderDevice* dev, const WindowInstance& win,
 
     // 关闭键：调用系统统一函数（样式与其它窗口完全一致），画在页面坐标里 →
     // 顶点投影 + 片元页面坐标 SDF 一起作用，所以它跟随 3D 倾斜
-    wbtn::drawCloseButton(dev, wbtn::closeBtnRect(win), st.hoverClose, alpha);
+    wctl::drawCloseBtn(dev, wbtn::closeBtnRect(win), st.hoverClose, alpha);
 
     // 方向键行（页面内部）
     Rect keys[5];
@@ -468,17 +439,10 @@ static Rect growRect(const Rect& r, float pad) {
 }
 
 // ============================================================
-// 动画推进（方向键 + 弹簧）
+// 动画推进（方向键 + 弹簧；dt 由宿主统一下发，模块不再自建时钟）
 // ============================================================
-static void advance(State& st) {
-    auto now = std::chrono::steady_clock::now();
-    uint64_t ms = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
-                      now.time_since_epoch()).count();
-    float dt = 0.f;
-    if (st.clockInit && ms > st.lastMs) dt = (float)(ms - st.lastMs) * 0.001f;
-    st.lastMs = ms;
-    st.clockInit = true;
-    dt = std::min(dt, kDtClamp);
+static void advance(State& st, float dt) {
+    if (dt <= 0.0f) return;
 
     if (st.heldDir >= 0) {
         float add = kHoldSpeed * dt;
@@ -500,20 +464,25 @@ static void advance(State& st) {
     st.flash = std::max(0.f, st.flash - dt * 4.0f);
 }
 
-// ============================================================
-// 生命周期
-// ============================================================
-void renderTiltPage(RenderDevice* dev, WindowInstance& win, float alpha) {
+// 宿主回调：初始化 + 每帧推进（LayerStack::updateAll 在 render 前调用）
+void updateTiltPage(WindowInstance& win, float dt) {
     State& st = win.getState<State>();
-    if (!st.clockInit) {                       // 首帧定值，避免读到未初始化角度
+    if (!st.inited) {
         st.pitch = st.viewPitch = kInitialPitch;
         st.yaw = st.viewYaw = kInitialYaw;
         st.velPitch = st.velYaw = 0.f;
         st.heldDir = -1;
         st.dragMode = 0;
+        st.inited = true;
     }
-    advance(st);
+    advance(st, dt);
+}
 
+// ============================================================
+// 生命周期
+// ============================================================
+void renderTiltPage(RenderDevice* dev, WindowInstance& win, float alpha) {
+    State& st = win.getState<State>();
     PageLayout L = pageLayout(win);
     Proj P = makeProj(st.viewPitch, st.viewYaw, L.page, windowRect(win));
 

@@ -1,0 +1,22 @@
+一句话：P1 批次 1——清零 no-if-id、收编 FileMenu static、拆 3 个超长文件（DynamicBg / Background / LayerStack），其余 static 进白名单写理由
+
+原因：设计-骨架爆改计划.md P1 拆雷；检查方案-骨架爆改.md P1 Gate；UI骨架规范.md §5/§8/§9
+
+改动：
+- src/ui/win/ModPage_Api.cpp · 文件树右键菜单分支：去掉 `wid == "file_menu"` 字符串比较，改为 FindWindowConfigIndex("file_menu"/"file_menu_dir") 得配置索引后比较 w->configIndex（违规 no-if-id 清零）
+- src/ui/win/WinHandlers_FileMenu.cpp · filemenu::entryEnabled / fileMenuSetTarget：删除文件级 static g_isRoot，改成入参按值传递
+- src/ui/DynamicBg.cpp 拆分（1471 行 → DynamicBg.cpp 609 + DynamicBg_Part2.cpp 828 + DynamicBg_Internal.h）：样式 13~28 移入 Part2，helper 收进内部头（inline），g_dynBgTime 改 extern 共享；drawDynamicBg 派发不变
+- src/ui/Background.cpp 拆分（1237 行 → Background.cpp 812 + Background_Themes.cpp 431 + Background_Internal.h）：主题 20~34 + drawBgGeneric 移入 Themes，drawBackground 的 20~34 case 改 drawBgThemeExtra() 派发，default 合并；PI/drawCornerDecor 收进内部头
+- src/ui/win/LayerStack.cpp 拆分（1034 行 → LayerStack.cpp 865 + LayerStack_Layout.cpp 185）：saveLayout/loadLayout/tileWindows/cascadeWindows 移入 LayerStack_Layout.cpp；kEdgeMargin/CASCADE_STEP 提到 LayerStack.h（kLayerEdgeMargin/kLayerCascadeStep）单源；CMakeLists.txt UI_ENGINE_WIN_SYSTEM_SOURCES 加 LayerStack_Layout.cpp
+- tools/check_rules_whitelist.txt：16 个文件 41 条 no-static-var 逐条写理由（进程级 once 标记 / Lua VM 单例 / 跨窗上下文 / 待收编模块状态）
+- 工作流补充：项目搬迁（F:\0-workspace\0-Plume-UI → F:\0-Plume-UI）后清 0-Release/CMakeCache.txt、CMakeFiles、cmake_install.cmake 重新 configure；检查方案-骨架爆改.md 的 verify.ps1 冒烟口径补「8 项沙盒陈旧检查已知基线 FAIL」（平台 + 根副本同步）
+
+验证：
+- 全量 Release 编译（重配后）：exit 0，本工程代码 0 error / 0 warning（32 条均为 deps/lua-5.4/luaconf.h 第三方 LUA_USE_WINDOWS 重定义）
+- 增量编译两批：exit 0，0 warning
+- tools/check_rules.ps1 -SelfTest：8 条规则自测全过 exit 0
+- 全量扫描：合计 10 条（全部 file-too-long；no-if-id 0、no-static-var 0、其余 0；白名单压掉 41 条）
+- 冒烟 verify.ps1：核心项 PASS（产物比源码新 / 进程存活 4s / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒时代陈旧检查 FAIL（engine 资源 5 项、VU 世界出图、.mod 业务通路、运行时页面窗——体素资源 12-17 已按设计删，与本次改动无关）
+- 未肉眼验收；未 commit 未 push
+
+遗留：file-too-long 剩 10 个文件待拆（ControlDraw 1895 / ElemPropPanel_Body 1845 / WinHandlers_ThemeStudio 1599 / WinHandlers_ModPage.h 1530 / ModPage_Render 1430 / ModPage_Tpl_Edit 1229 / ModPage_Tpl_Draw 1205 / WinHandlers_ColorPicker 1201 / LayerSetPanel 1127 / Pages_Directory 1088）；41 条 static 白名单后续收编；坐标类型化与输入调用点盘点待做

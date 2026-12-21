@@ -15,21 +15,29 @@
 // ============================================================
 #include "WinCommon.h"
 #include "WindowInstance.h"
-#include "../../app/AppFwd.h"
+#include "UiEngineContext.h"
 #include <string>
 #include <vector>
 
 namespace ui {
 
-// 区域申请请求（屏幕绝对坐标，与 win.x/y 同单位）
-// 注意：旧注释写「逻辑像素，系统乘 scale」，但实现（RegionSystem.cpp begin）
-// 直接把 win.x/y + req.x/y 当屏幕坐标用、不做 scale 换算 —— 以实现为准。
-// 传逻辑像素会在缩放 ≠1 时整体偏移，正确写法：win.x + 100.0f * scale。
+// 区域申请请求：x/y 是**相对窗口左上角的屏幕像素**（系统内部直接 win.x + req.x，不再乘 scale）。
+// 旧注释写「逻辑像素，系统乘 scale」与实现相反 —— 以实现为准（RegionSystem.cpp begin 的 view 计算）。
+// 正确写法：win 内 40 逻辑像素处 → x = 40.0f * g_uiCtx.scale；w/h 同样是屏幕像素（要自己 ×scale）。
 struct RegionRequest {
     float x = 0, y = 0;     // 相对窗口左上角的屏幕像素偏移
     float w = 0, h = 0;     // 申请的区域大小（屏幕像素）
     int tabId = 0;          // 所属标签（非当前标签时区域不激活）
     const char* id = "";    // 区域逻辑名（窗口内唯一，滚动状态按此续期复用）
+    int axis = 0;           // 主轴：0=纵向（默认，旧行为不变）/ 1=横向（横栏标签这种「一行排开」）
+    // ---- 双轴（axis=0 附加底部横向条；代码块/长行编辑器这类「横竖都能滚」的容器用）----
+    float contentW = 0.0f;      // 横向内容宽（屏幕像素；>0 且超出可用宽 → 生成底部细轨；0 = 不做横向）
+    bool reserveTrack = false;  // 本帧必留主轴轨道位（内容必然溢出）——避免首帧没留位、文字被条压住
+    float barThick = 0.0f;      // 轨道厚度覆盖（逻辑像素；0 = 跟随滚动条模板；编辑器这类可要更细）
+    // 不画滚动条：仍可滚（滚轮 / 内容拖动），但不留轨道位、不裁窄内容、不出条。
+    // 用于「手指/鼠标拖动直接拖内容」的容器（背包格子、细分列这类要干净边界的版面）；
+    // 留轨会把内容区裁窄，边缘格子（圆形按钮）就会被硬切一条。
+    bool hideBar = false;
 };
 
 // 系统返回的区域句柄（全部为屏幕绝对坐标）
@@ -42,6 +50,10 @@ struct RegionHandle {
     float scrollY = 0;              // 当前滚动偏移（系统维护，绘制内容时用 clipY - scrollY 起排）
     float contentW = 0;             // 可用内容宽度（系统预留滚动条宽度后自动扣除）
     bool hasScrollbar = false;      // 本帧是否生成滚动条（内容超出自适应）
+    int axis = 0;                   // 主轴（回填 req.axis）
+    float scrollX = 0;              // 横向主轴偏移（axis=1 主轴，或 axis=0 的附加横条）
+    bool hasXBar = false;           // 是否生成了底部横向条（axis=0 附加）
+    float contentH = 0;             // 可用内容高度（扣除底部横条后）
 };
 
 // 区域持久状态（滚动位置跨帧保留；标签切换只是失活不删除）
@@ -52,7 +64,7 @@ struct RegionState {
     int seq = 0;                    // 窗口内分配序号
     Rect view;                      // 本帧视口（屏幕绝对）
     float scrollY = 0;
-    float contentH = 0;
+    float contentH = 0;             // 纵向：内容总高；横向（axis=1）：内容总宽
     bool active = false;            // 本帧是否激活（begin 续期）
     bool hasScrollbar = false;
     Rect scrollbarTrack;            // 滚动条轨道（屏幕绝对；带按钮模板时为中间段）
@@ -66,6 +78,18 @@ struct RegionState {
     float scrollbarDragOffY = 0;
     float contentW = 0;             // 可用内容宽（= view.w − 轨道预留；样式感知，供内容让位）
     uint64_t frameStamp = 0;
+    // ---- 横向主轴（axis=1）：一行排开的容器（横栏标签、标签条…）----
+    int axis = 0;
+    float scrollX = 0;              // 横向偏移（clamp 到 0..contentH - view.w）
+    float scrollbarDragOffX = 0;
+    // ---- axis=0 的附加底部横条（长行不折行的编辑器用）----
+    bool hasXBar = false;
+    Rect trackX, sliderX;
+    bool draggingScrollbarX = false;
+    bool hoverScrollbarX = false;
+    float wantContentW = 0.0f;      // 调用方给的横向内容宽（end 判溢出用）
+    float barThick = 0.0f;          // 轨道厚度覆盖（逻辑像素；0 = 跟随滚动条模板单源）
+    bool hideBar = false;           // 不画条（仍可滚；见 RegionRequest::hideBar）
 };
 
 class RegionSystem {
@@ -75,8 +99,8 @@ public:
     // 渲染期：恢复裁剪并提交内容总高（end 语义；contentH > 视口高 → 自动滚动容器）
     void end(RenderDevice* dev, const RegionHandle& h, float contentH);
 
-    // 交互期：滚轮（返回 true = 已消费）
-    bool handleWheel(WindowInstance& win, const Vec2& m, float delta);
+    // 交互期：滚轮（返回 true = 已消费）；horizHint = Shift 按下，把竖向区域的滚轮转成横向
+    bool handleWheel(WindowInstance& win, const Vec2& m, float delta, bool horizHint = false);
     // 交互期：按下命中滚动条（返回 true = 已消费并进入拖拽）
     bool handlePress(WindowInstance& win, const Vec2& m);
     // 交互期：滚动条拖拽更新（拖拽中每帧调用）
@@ -84,13 +108,21 @@ public:
     // 交互期：更新滚动条 hover 态
     void updateHover(WindowInstance& win, const Vec2& m);
     // 拖拽结束（统一复位；箭头按钮长按连滚一并停止）
-    void endDrag() { for (auto& r : regions_) { r.draggingScrollbar = false; r.holdDir = 0; } }
+    void endDrag() { for (auto& r : regions_) { r.draggingScrollbar = false; r.draggingScrollbarX = false; r.holdDir = 0; } }
 
     // 查询：模块内容回调用（读取区域内滚动偏移做命中测试）
     const RegionState* findRegion(int winId, const char* id) const;
+    // 交互期：点落在哪个**激活**区域内（返回区域 id；不在任何区域返回 nullptr）。
+    // 系统派发用：单指拖动滚内容 / 双指平移，都靠它区分「容器内部」与「外围空白」，
+    // 业务代码不许自己维护一份「这块是不是容器」的矩形。
+    const char* regionIdAt(int winId, const Vec2& m) const;
     float getScroll(int winId, const char* id) const;
+    // 查询：横向容器（axis=1）的偏移；纵向区域返回 0
+    float getScrollX(int winId, const char* id) const;
     // 查询：该区域系统让位后的可用内容宽（滚动条模板感知；未找到=0）
     float getContentW(int winId, const char* id) const;
+    // 交互期：直接改滚动偏移（内容拖动/看图平移用；dx/dy 为内容位移，内部 clamp 到合法范围）
+    void scrollBy(int winId, const char* id, float dx, float dy);
 
     // 渲染期：绘制某窗口全部激活区域的滚动条（窗口内容渲染完由系统调用）
     void renderScrollbars(RenderDevice* dev, WindowInstance& win, float alpha);

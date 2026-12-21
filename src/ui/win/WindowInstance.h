@@ -14,6 +14,10 @@ namespace ui {
 
 // 悬浮球状态（每窗口一份）
 struct FloatBallState {
+    // 半径基准（逻辑像素）：全引擎唯一出处。
+    // 实际半径 = kBaseR × g_uiCtx.scale（跟着 UI 缩放走，与窗口同比例）。
+    // 禁止在业务模块里另写 24.0f / 自算半径——rescale 会统一重算。
+    static constexpr float kBaseR = 24.0f;
     bool active = false;       // 悬浮球是否激活（窗口收起为球）
     bool dragging = false;
     bool moved = false;
@@ -25,6 +29,9 @@ struct FloatBallState {
     bool hidden = false;       // 贴边半隐藏态（球心推出屏外只露一半）
     float alpha = 1.0f;        // 球独立透明度（半隐藏 0.5，正常 1.0）
     float idleTime = 0;        // 边缘区静止累计秒（≥3 触发半隐藏）
+    // 自定义绘制：true 时引擎不再用 accent 圆球，改由窗口所属模块自己画
+    // （走 handler 的 ball 声明位，见 HandlerRegistry.h 的 WinHandler::ball；引擎只负责层级与命中）
+    bool custom = false;
 };
 
 // ====== 九宫格锚点 → 窗口上的对齐点（窗口内偏移，单源换算） ======
@@ -51,6 +58,12 @@ struct WindowInstance {
     // 当前位置尺寸：屏幕像素（不是配置表的逻辑像素）。布局一律
     // win.x + 逻辑值 * g_uiCtx.scale，禁止直接把 win.w 当逻辑宽。
     float x = 0, y = 0, w = 0, h = 0;
+
+    // 逻辑尺寸（用户/配置期望的窗口大小；屏幕像素 = baseW/H × g_uiCtx.scale）。
+    // 屏幕钳制只改像素 w/h，不写这里：窗口被放大顶到屏幕边压过之后，回落缩放
+    // 仍按原逻辑尺寸重算，尺寸与宽高比不会漂（用户报 150% 变 1:2，回 100% 回不到 2:3）。
+    // 0 = 尚未建立，按配置默认值初始化（placeWindow）。
+    float baseW = 0, baseH = 0;
 
     // ---- 相对坐标系统（九宫格锚点，全引擎唯一悬浮窗定位方式）----
     // 视口 X/Y 归一化 0~1（0.5=正中）；relX/relY = 锚点对应窗口点在视口中的
@@ -113,15 +126,13 @@ struct WindowInstance {
 
     // 运行时可切换属性
     bool topmost = false;                // 置顶（绘制时最后画）
-    // 相对层级（运行期 id 关系，不写配置表/布局档案）：
-    //   本窗必须显示在 aboveRefId 指向的窗口之上（只约束同层内顺序）；
-    //   -1 = 无关系。参考窗被物理回收时由 LayerStack 自动清除。
-    //   用途：调色板/数字键盘这类「从某个窗里打开的子工具」永远压住来源窗，
-    //   即使来源窗被图钉置顶也不会把子窗盖掉；仍低于更高 LayerId 的窗口。
-    int aboveRefId = -1;
     bool fixedSize = false;              // 固定大小（隐藏缩放手柄）
     bool collapsed = false;              // 折叠（只留标题栏）
     bool aaDisabled = false;             // 本窗禁用抗锯齿（实例级覆盖全局，服务玩家接入/三方引擎投屏保留原始画质）
+    // 实例级强制「透明窗」（用户 2026-12-10）：设置页的透明全屏模式要把窗口铺满整屏、
+    // 但又不能画系统底板/标题栏（否则整屏变成一块不透明面板，透不出底下的画面）。
+    // 只影响 LayerStack 的两处 chrome/裁剪判定，配置表不动。
+    bool transparentOverride = false;
 
     // 悬浮球
     FloatBallState ball;
@@ -157,6 +168,11 @@ struct WindowInstance {
     // 玩家级窗口专用：绑定的场景 context（setSceneContext 整组比对依据）
     int sceneContext = 0;
 
+    // 打开时所在的底页名（"start" / "base" / "sandbox" …）：
+    // 层级图拿它回答「这个窗是哪个底打开的」，是最低成本的归属事实。
+    // 单源写入点在 LayerStack::createWindowByIndex，别在业务里另记一份。
+    std::string openedIn;
+
     // ---- 便利方法 ----
     const WindowConfig* config() const { return FindWindowConfigByIndex(configIndex); }
     bool hasFlag(WindowFlags f) const {
@@ -167,7 +183,7 @@ struct WindowInstance {
     bool isResizable() const    { return hasFlag(WIN_RESIZABLE) && !fixedSize; }
     bool isFloating() const     { return hasFlag(WIN_FLOATING); }
     bool isFullscreen() const   { return hasFlag(WIN_FULLSCREEN); }
-    bool isTransparent() const  { return hasFlag(WIN_TRANSPARENT); }
+    bool isTransparent() const  { return transparentOverride || hasFlag(WIN_TRANSPARENT); }
     bool isPinned() const       { return hasFlag(WIN_PINNED) || topmost; }
     bool isModal() const        { return hasFlag(WIN_MODAL); }
     bool clickThrough() const   { return hasFlag(WIN_CLICK_THROUGH); }
@@ -178,6 +194,9 @@ struct WindowInstance {
     bool hasFloatBall() const   { return hasFlag(WIN_HAS_FLOAT_BALL); }
     bool hasCollapse() const    { return hasFlag(WIN_HAS_COLLAPSE); }
     bool hasOverlay() const     { return config() && config()->overlayAlpha > 0.5f; }
+    // 屏障：遮罩窗（画暗底）或声明 WIN_BLOCK_BELOW 的窗（不画暗底）——
+    // 它只要在屏上，下层窗与窗外空白都不吃点击（游戏菜单这类要"独占操作"的窗）
+    bool blocksBelow() const    { return isModal() || hasFlag(WIN_BLOCK_BELOW); }
 
     // 实例面板矩形（折叠时只留标题栏高度）
     Rect panelRect(float titleH) const {

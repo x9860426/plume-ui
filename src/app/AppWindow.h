@@ -27,7 +27,7 @@
 //     短路 → 该应用内所有悬浮窗/悬浮窗不显示、不交互（快照迁移时若
 //     栈内已有悬浮窗，仅本应用内不可见，不影响其他应用）
 //   - 父子关系跨重启保持：AppSnapshot 记录 content/allowSuspendWindows/
-//     parentIdx（快照数组内下标），F2 切后端 / renderRes 重启后按序重建重绑
+//     parentIdx（快照数组内下标），F2 切后端重启后按序重建重绑
 //
 // 分离语义（用户需求：每个应用窗口支持单独的悬浮窗架构）：
 //   - 应用 A 的悬浮窗栈与应用 B 完全隔离，互不可见互不影响
@@ -44,19 +44,18 @@
 //
 // 生命周期请求（帧末由宿主循环统一处理，遍历中不改容器）：
 //   shouldClose()          X 按钮/请求关闭 → 帧末销毁（级联子窗口）
-//   backendSwitchRequested()  F2 → 全部应用打快照重启切后端
-//   resRestartRequested()  renderRes 变更 → 本应用快照重启
+//   backendSwitchRequested()  快照重建切后端（当前无按键触发，保留外壳能力）
 //   newAppRequest()        F4/扩展按钮 → 帧末按请求参数新建应用窗口
 //
 // 快照迁移（AppSnapshot）：悬浮窗实例不含 GL 资源（纯绘制数据），
 // 跨上下文/跨后端整体 move 安全——重启不丢用户的悬浮窗布局。
 // ============================================================
 
-#include "../core/FrameBudget.h"
 #include "../core/Input.h"
 #include "../platform/Window.h"
 #include "../render/RenderDevice.h"
 #include "../ui/win/UiContext.h"
+#include "../ui/win/BusinessCtx.h"
 #include "../ui/win/LayerStack.h"
 #include "../ui/win/WindowManager.h"
 #include "../ui/win/RegionSystem.h"
@@ -86,7 +85,7 @@ struct NewAppRequest {
     std::string content = "main";      // 内容处理器名（"main"/"test"/...注册表按名分发）
 };
 
-// ====== 应用快照：F2 切后端 / renderRes 重启时整体迁移 ======
+// ====== 应用快照：F2 切后端重启时整体迁移 ======
 struct AppSnapshot {
     bool valid = false;
     LayerStack layerStack;    // 悬浮窗栈整体迁移（含待打开队列/悬浮球态）
@@ -114,6 +113,10 @@ public:
     const std::string& title() const { return title_; }
     bool shouldClose() const { return closeRequested_; }
 
+    double appElapsedSec() const {  // 游玩时长（秒，退出确认面板显示）
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - appStartTime_).count();
+    }
+
     // ---- 主子级属性 ----
     int  parentId() const { return parentId_; }              // -1 = 无父（独立窗口）
     void setParentId(int id) { parentId_ = id; }             // 宿主重建后重绑（父 id 会变）
@@ -121,6 +124,7 @@ public:
 
     // ---- 每应用独立的悬浮窗架构子系统（public：宿主/调试直查） ----
     UiContext      ctx;         // 尺寸/缩放/视觉参数（旧 g_uiCtx）
+    BusinessCtx    businessCtx; // 业务上下文（hideHud/autoOpenModPage/账号登录态）
     LayerStack     layerStack;  // 悬浮窗栈（旧 g_layerStack）
     WindowManager  winMgr;      // 输入路由 + 帧时序（旧 g_winMgr）
     RegionSystem   regions;     // 区域系统（旧 g_regions）
@@ -128,17 +132,15 @@ public:
     SplitterSystem splitters;   // 分割器系统（系统派发：全引擎分割条唯一实现）
     SandboxSystem sandboxes;    // 沙盘系统（系统派发：可平移可缩放无限画布）
     KeyRouter      keys;        // 键路由（系统派发：热键唯一实现，见 KeyRouter.h）
-    core::FrameGovernor frameGov;  // 帧预算登记表（申请制：底 UI/悬浮窗各自申请，主循环消费）
 
     // ---- 帧驱动（内部：设置 currentApp → 泵事件 → update → render） ----
     void frame();
+    // 本帧真实步长（秒）：宿主帧首 steady_clock 采样并钳制 0~0.1s，
+    // 悬浮窗帧时序（淡入淡出/弹出动画）用这一个值；与帧率解耦，禁止二次累计。
+    float frameDt() const { return frameDt_; }
 
     // ---- 生命周期请求（宿主帧末处理） ----
     bool backendSwitchRequested() const { return backendSwitch_; }
-    bool resRestartRequested() const    { return resRestart_; }
-    // 应用窗口边框模式（自绘/系统）切换：GLFW_DECORATED 只在建窗时生效，
-    // 运行期改不了 → 宿主快照重启全部应用（与 F2 同一套迁移链路）
-    bool frameRestartRequested() const  { return frameRestart_; }
     // 新建窗口请求（电平语义：帧内任意时刻置位 → 帧首复位 → 帧末宿主消费；
     // 默认参数 = 独立 main 窗口，即 F4 快捷键语义）
     const NewAppRequest& newAppRequest() const { return newAppReq_; }
@@ -146,7 +148,20 @@ public:
         r.valid = true;
         newAppReq_ = std::move(r);
     }
+    // 内容处理器切换（同窗口内换页）：帧内任意时刻请求，update 之后统一生效
+    // （先 shutdown 旧视图再 init 新视图，避免在旧视图回调内析构自身）
+    void requestContentSwitch(const std::string& name) {
+        pendingContent_ = name;
+        contentSwitchPending_ = true;
+    }
+    // 切渲染后端（F4 设置「渲染后端」下拉）：置「待生效」位 → 下一帧帧首转成
+    // backendSwitch_ 供宿主消费 → 宿主帧末 takeSnapshot、换 Backend 重建、applySnapshot。
+    // 为什么两级：frame() 帧首会复位 backendSwitch_（电平语义），直接置它会被同帧清掉。
+    // 只置位、不在这里碰设备：设备生命周期只能在宿主结构段里动。
+    void requestBackendSwitch() { backendSwitchPending_ = true; }
     void requestClose() { closeRequested_ = true; }
+    // X按钮关闭：1次打开退出确认窗，2次强制关闭（自绘标题栏X和GLFW X共用）
+    void requestExitOrClose();
 
     // ---- 快照迁移（重启不丢悬浮窗） ----
     AppSnapshot takeSnapshot();          // 移出（本应用随即销毁；含内容/限制/标题）
@@ -159,8 +174,14 @@ public:
     Font* font()      { return font_.get(); }
     Font* smallFont() { return smallFont_.get(); }
     Font* bigFont()   { return bigFont_.get(); }
-    // 逻辑渲染尺寸（renderRes 强制分辨率时查表，0=跟随窗口）
+    Font* fallbackFont() { return fallbackFont_.get(); }   // P3.5 回退字体（自测 --i18ntest 用）
+    // 布局逻辑尺寸 = 宿主窗口客户区物理尺寸（画质只改光栅像素，不改布局）
     void logicSize(int& lw, int& lh) const;
+
+    // 世界页多指：原始触点表（客户区像素 → 逻辑坐标，与 Input::mouse 同一口径）。
+    // 返回本帧按着的手指数；pos/ids 可为空（只数数量）。世界页靠它做
+    // 「一根手指推摇杆 + 另一根手指转视角」这类并发手势，UI 层仍走合成鼠标。
+    int touchContacts(Vec2* pos, unsigned long long* ids, int cap) const;
 
     // 内容处理器私有态（AppContent 处理器 init 创建 / shutdown 释放）
     const AppContentHandler* content() const { return content_; }
@@ -175,10 +196,15 @@ public:
     // 提交单次调用，微小档位差也须烘焙到位）
     void refreshFonts(bool force = false);
 
+    // 就地换全局字体文件（F4「默认字体」用）：三档字体对象地址不变，
+    // 只重读文件 + 按当前逻辑高/UI 缩放重新烘焙。字体已坏的档不拆旧的。
+    void reloadFontsFrom(const std::string& absPath);
+
     // 创建应用窗口（完整初始化：窗口→设备→快照恢复→字体→内容处理器）。
     // content 内容处理器名（默认 "main" 复用主绘制）；snap 非空时从快照恢复；
     // parentId 父应用 id（-1 = 独立）；allowSuspendWindows 是否允许悬浮窗；
-    // frameMode 应用窗口边框模式（0=系统边框 1=完全自绘，见 UiContext::windowFrame）。
+    // frameMode 建窗初始外壳形态（0=系统边框 1=无系统装饰；见 UiContext::frameMode）。
+    // 运行期切换不重建窗口：由 syncWindowFrame 在帧边界调 Window::setDecorated 生效。
     // 失败返回 nullptr。
     static AppWindow* createApp(int w, int h, const char* title, Backend backend,
                                 AppSnapshot* snap = nullptr,
@@ -202,6 +228,14 @@ private:
 
     void initDevice();      // VK 尝试 → GL 回退
     void initFonts();       // 三档字体（fontScale = 逻辑高/720）
+    // 外壳形态帧边界同步（唯一消费点）：ctx.frameMode() 变化 →
+    // Window::setDecorated 运行期改装饰 + 重算标题栏占位/圆角状态。
+    // 不销毁窗口、不重建 GL 上下文（嵌入式世界持有宿主窗口与 GL 资源）。
+    void syncWindowFrame();
+    // 画质帧边界同步（唯一消费点）：画质单源 → 离屏光栅像素尺寸。
+    // 运行期即时下发，不重启窗口、不改逻辑布局/字体/命中（嵌入式 3D
+    // 世界持有宿主窗口与 GL 资源，任何重建都属高危）。
+    void syncQuality();
     int  id_ = 0;
     Backend backend_;
 
@@ -222,7 +256,37 @@ private:
     // （1 个底或 N 个底）。想全局就登记全局档并写 reason；想换作用域，
     // 只改这一行数据，不改判定代码、不往各内容页抄表。
     std::vector<KeyBinding> keyBindings_;
-    void buildKeyBindings();                          // 建表一次（createApp 内调用）
+    void buildKeyBindings();                     // 建表一次（createApp 内调用）
+
+    // ---- 悬浮窗随窗口缩放（系统接缝，唯一实现）----
+    // 内容页不再各写一份：历史有 4 份重复（MainUI/GameHome/BasePage/StartPage），
+    // 3D 世界页漏写 → 「游戏页调窗口大小，已开的悬浮窗不跟随」。
+    // 基准取 contentLw_/contentLh_（上一次下发内容页的逻辑尺寸）——ctx.winW/winH
+    // 在帧首已被归一为当前值，不能当 rescale 旧尺寸用。
+    void relayoutOverlays(int lw, int lh);
+    int  contentLw_ = 0, contentLh_ = 0;
+
+    // ---- 一帧的九步（原 357 行单函数按阶段拆开，声明顺序即调用顺序）----
+    // frame() 只留「先干什么、后干什么」，每步的细节各自成函数。
+    void frameBegin();      // 帧步长 / 画布尺寸 / 字体指针 / 悬浮窗帧首 / 请求复位
+    void pumpEvents();      // 本窗口事件队列 + 输入状态机
+    void applyResize(int wpx, int hpx, std::chrono::steady_clock::time_point now);
+    void syncTouchContacts();   // 触点表入账（鼠标当伪触点）
+    bool pollLifecycle();       // 关闭请求/画质同步/标题栏占位；返回 false = 本帧中止
+    void applyRoundCorner();    // 自绘模式圆角下发
+    void routeKeys();           // 键路由 + 悬浮窗帧首输入
+    void syncImeFocus();        // P3.2：文本焦点/光标几何 → 平台 IME（上下文开关 + 候选窗定位）
+    void handleLifecycle();     // P3.7：Android 生命周期钩子（Pause/Resume/LowMemory/ConfigChanged/Back）
+    void applyContentSwitch();  // 同窗口换页
+    struct FramePacket* beginRecording();          // 多线程取包进录制（单线程返回空）
+    void bakeFontsIfNeeded();   // 字体重烘焙（去抖 / UI 缩放立即）
+    void prepareFrame();        // FSAA + beginFrame + 清屏 + 字体图集预热
+    void drawToastOverlay();    // 全局 toast（浮层提示-下 / -中）
+    void drawFloatTextOverlay(); // 悬浮式文本（多条并发，屏幕 25% 线起上移淡出）
+    void endRecording(struct FramePacket* pkt);    // 结束录制并提交渲染线程
+    void samplePerf(std::chrono::steady_clock::time_point frameStart);
+    std::string pendingContent_;                  // 待切换的内容处理器名
+    bool contentSwitchPending_ = false;           // 换页请求电平（update 后统一生效）
     std::string title_;
 
     // 主子级属性（-1 = 无父；false = 禁悬浮窗）
@@ -232,22 +296,34 @@ private:
     // 渲染缩放（逻辑分辨率 → 实际窗口）
     float devSx_ = 1.0f, devSy_ = 1.0f;
 
-    // 字体动态重烘焙（Resize 置 dirty + 记时戳；渲染前距末次 Resize ≥250ms
-    // 才重建——拖拽边缘每帧 Resize 不触发 pack+上传，松手后一次转清晰）
+    // 字体动态重烘焙（Resize 置 dirty + 记时戳；渲染前距末次 Resize ≥100ms
+    // 或本轮鼠标已松开才重建——拖拽边缘每帧 Resize 不触发 pack+上传，
+    // 停手/松手后一次转清晰；250ms 时能看出明显糊感）
     bool fontsDirty_ = false;
     std::chrono::steady_clock::time_point lastResizeT_;
 
-    // UI 缩放烘焙对齐（initFonts 末尾置初值；frame 内检测 ctx.uiScaleUser
+    // UI 缩放烘焙对齐（initFonts 末尾置初值；frame 内检测 ctx.uiScaleEff
     // 变化 → 立即 force 重烘焙：字号密度含 uiScale，密度不跟上则 UI 缩放
-    // 只能顶点拉伸旧位图 → 糊（"字体没有缩放"根因））
+    // 只能顶点拉伸旧位图 → 糊（"字体没有缩放"根因）。用生效倍率比较：
+    // 用户档位被屏幕兜底压低时也要重烘焙）
     float lastUiScaleApp_ = 1.0f;
+    // 上一次真正生效的页面缩放（relayoutOverlays 的新旧基准）。UI 缩放提交时
+    // 画布尺寸不变，必须靠它比较出「缩放变了」，否则悬浮窗永不重排（旧 bug）。
+    float lastPageScale_ = 0.0f;
 
     // 生命周期请求标记（帧首复位 + 帧末由宿主处理）
     bool closeRequested_ = false;
+    int  exitXCount_ = 0;       // X按钮关闭计数（0=未触发，1=已打开警告窗，≥2=强制关闭）
+    std::chrono::steady_clock::time_point appStartTime_;  // 应用启动时间（游玩时长）
     bool backendSwitch_  = false;
-    bool resRestart_     = false;
-    bool frameRestart_   = false;   // 边框模式切换（全部应用快照重启）
+    bool backendSwitchPending_ = false;   // 切后端请求（帧首转成 backendSwitch_，见 requestBackendSwitch）
     NewAppRequest newAppReq_;    // 新窗口请求（valid=true 才有待消费请求）
+
+    // 已下发到设备的光栅像素尺寸（帧边界比对，避免每帧重复下发）
+    int appliedPixelW_ = 0, appliedPixelH_ = 0;
+
+    // 已落地到平台窗口的外壳形态（帧边界比对用；-1 = 尚未落地）
+    int appliedFrameMode_ = -1;
 
     // ---- 自绘标题栏拖动态（frameMode=1；绝对屏坐标锚定，防每帧回弹闪烁） ----
     // 自绘标题栏拖动改由 Windows 系统原生接管（Window::setHitTest →
@@ -266,12 +342,26 @@ private:
     int   barResizeLastX_ = 0, barResizeLastY_ = 0, barResizeLastW_ = 0, barResizeLastH_ = 0;
     bool  barResizeValid_ = false;
 
-    // FPS 统计
-    int frameCount_ = 0;
+    // ---- 帧步长单源（宿主 frame 帧首采样；悬浮窗帧时序/动画共用） ----
+    float frameDt_ = 0.f;
+    std::chrono::steady_clock::time_point lastFrameT_;
+    bool hasLastFrameT_ = false;
+
+    // FPS 统计（帧率/帧时实测值归 src/core 帧率单源，这里只留分布日志的窗口）
     std::chrono::steady_clock::time_point lastFpsTime_;
     // 每秒帧耗时分布（性能观测：日志输出 avg/min/max，定位波动尖峰来源）
     float secMinMs_ = 1e9f, secMaxMs_ = 0.f, secSumMs_ = 0.f;
     int   secN_ = 0;
+
+    // ---- P3.5 末尾追加：字体回退字体（主字体缺字形时兜底；按主字体同档 pxNormal 烘）----
+    std::unique_ptr<Font> fallbackFont_;
+    // ---- P3.6 末尾追加：已落地 DPI 倍率（变化才打日志/重烘焙）----
+    float appliedDpiScale_ = 1.0f;
+    // ---- P3.7 末尾追加：本帧待处理的 Android 生命周期事件（LifecycleKind 值队列）----
+    std::vector<int> pendingLifecycle_;
+    // ---- P3.8 末尾追加：超预算告警节流（≥2s 一条）与计数 ----
+    std::chrono::steady_clock::time_point lastPerfWarnT_;
+    bool hasPerfWarnT_ = false;
 };
 
 // ====== 应用管理器（多应用容器 + 当前应用指针） =====
@@ -299,5 +389,10 @@ private:
     static std::vector<std::unique_ptr<AppWindow>> apps_;
     static AppWindow* current_;
 };
+
+// 全局换字体（F4 设置「默认字体」/ 文本快捷面板「设为系统字体」共用）：
+// rel = 相对资源根的字体路径（空 = 不做）。所有应用窗口的三档字体就地
+// 重载 —— 对象地址不变，页面里缓存的 Font* / g_uiCtx.font 不会悬垂。
+bool applyGlobalFont(const std::string& rel);
 
 } // namespace ui

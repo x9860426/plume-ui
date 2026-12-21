@@ -1,6 +1,10 @@
 // AI生成
+// GLDevice 生命周期 / 着色器编译 / 离屏目标 / 帧主流程 / 清屏视口裁剪
 #include "GLDevice.h"
-#include "../../core/Log.h"
+#include "GLDevice_util.h"
+#include "core/Diag.h"
+#include "core/Log.h"
+#include "config/FpsQualityApi.hpp"   // 帧率单源（垂直同步）
 #include <atomic>
 #include <cstdarg>
 #include <cstddef>
@@ -10,103 +14,17 @@
 #include <string>
 #include <vector>
 
-// PNG 编码（截图落盘用；实现宏只在此编译单元定义，全工程唯一）
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include <stb_image_write.h>
+// 共享 GLSL 函数体（生成物）：VK 侧 #include 同一份 .glsl，这里用相邻字面量拼进来，
+// 改数学只改 src\render\shaders\*.glsl，再跑 tools\gen_gl_shader_header.ps1。
+#include "gl_ui_sdf.h"
+// 着色器同源（桌面 GLSL 330 core / Android GLES 300 es 的差异只在这里收口）
+#include "../GlslCompat.h"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <glad/gl.h>
 
 namespace ui {
-
-// ============================================================
-// GL 调用序列追踪（UI_TRACE=1 时输出；直通/回放同格式，
-// 两条路径日志逐行 diff 即可定位多线程渲染差异根因）
-//   行首来源标记：D=直通（主线程立即执行）/ R=录制（主线程写包）/
-//                P=回放（渲染线程执行包）
-//   对比口径：single 的 D 流 vs mt 的 P 流（均为实际 GL 效果）；
-//             mt 的 R 流 vs P 流（回放忠实性）。DRAW 行带顶点/索引
-//             校验和（vcrc/icrc）——命令序列一致但像素有差异时，
-//             差异必在顶点/UV 数据（字体偏差=顶点错位的直接证据）
-//   UI_TRACE_FROM_FRAME=N : 跳过前 N 帧（等待动画稳定/窗口打开后再记录，
-//                           避免 fps 差异导致的两边采样时段错位）
-//   UI_TRACE_MAX=M        : 最多输出 M 行（默认 4000）
-// ============================================================
-static bool glTraceEnabled() {
-    static const bool on = [] {
-        const char* e = std::getenv("UI_TRACE");
-        return e && e[0] == '1';
-    }();
-    return on;
-}
-static void glTraceSrc(char src, const char* fmt, ...) {
-    static const bool on = [] {
-        const char* e = std::getenv("UI_TRACE");
-        return e && e[0] == '1';
-    }();
-    if (!on) return;
-    static const int fromFrame = [] {
-        const char* e = std::getenv("UI_TRACE_FROM_FRAME");
-        return e ? std::atoi(e) : 0;
-    }();
-    static const int maxLines = [] {
-        const char* e = std::getenv("UI_TRACE_MAX");
-        return e && std::atoi(e) > 0 ? std::atoi(e) : 4000;
-    }();
-    // 帧号计数：以 BEGIN 命令为帧边界（三种来源均经过此处；
-    // 同一帧录制(R)先于回放(P)计数，从帧数差异可分离两流）
-    // 注：检测格式化后的 buf（包装转发后 fmt 前缀不可靠）
-    static std::atomic<int> s_frame{ 0 };
-    // 行数配额按来源分桶（D/R/P 各自 maxLines）：R 与 P 并发输出时
-    // 共享配额会互相挤占截断（P 流缺帧 → 对比误报）
-    static std::atomic<int> s_lines[3]{ {0}, {0}, {0} };
-    char buf[256];
-    va_list ap; va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (buf[0] == 'B' && buf[1] == 'E' && buf[2] == 'G') {
-        s_frame.fetch_add(1, std::memory_order_relaxed);
-    }
-    if (s_frame.load(std::memory_order_relaxed) < fromFrame) return;
-    if (s_lines[src == 'D' ? 0 : (src == 'R' ? 1 : 2)]
-            .fetch_add(1, std::memory_order_relaxed) > maxLines) return;
-    UI_LOG_INFO("T %c %s", src, buf);
-}
-static void glTrace(const char* fmt, ...) {
-    if (!glTraceEnabled()) return;   // 热路径零开销（不格式化）
-    va_list ap; va_start(ap, fmt);
-    char buf[256];
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    glTraceSrc('D', "%s", buf);
-}
-static void glTraceR(const char* fmt, ...) {
-    if (!glTraceEnabled()) return;
-    va_list ap; va_start(ap, fmt);
-    char buf[256];
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    glTraceSrc('R', "%s", buf);
-}
-static void glTraceP(const char* fmt, ...) {
-    if (!glTraceEnabled()) return;
-    va_list ap; va_start(ap, fmt);
-    char buf[256];
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    glTraceSrc('P', "%s", buf);
-}
-
-// 像素校验和（trace 专用）：逐 4 字节按 uint32 累加——用于对比直通/
-// 回放两侧上传的纹理内容是否逐位一致（TEX+ 命令行带 crc=）
-static unsigned glTraceCrc(const uint8_t* p, size_t n) {
-    unsigned s = 0;
-    for (size_t i = 0; i + 4 <= n; i += 4)
-        s += (unsigned)p[i] | ((unsigned)p[i + 1] << 8) |
-             ((unsigned)p[i + 2] << 16) | ((unsigned)p[i + 3] << 24);
-    return s;
-}
 
 static const char* kVS = R"(
 #version 330 core
@@ -116,22 +34,31 @@ in vec2 aUV;
 in vec4 aColor;
 out vec2 vUV;
 out vec4 vColor;
+out vec2 vPos;   // 顶点逻辑坐标（与 uRectPos/uRectSize 同空间），供 SDF 片元算距离
 void main(){
     vec2 ndc = vec2(aPos.x / uResolution.x * 2.0 - 1.0,
                    1.0 - aPos.y / uResolution.y * 2.0);
     gl_Position = vec4(ndc, 0.0, 1.0);
     vUV = aUV;
     vColor = aColor;
+    vPos = aPos;
 }
 )";
 static const char* kFS = R"(
 #version 330 core
 in vec2 vUV;
 in vec4 vColor;
+in vec2 vPos;    // 顶点逻辑坐标插值（不随离屏光栅像素尺寸缩放）
 out vec4 frag;
 uniform sampler2D uTex;
 uniform vec2 uResolution;
 uniform int  uSDFMode = 0;
+uniform int  uSdfTex = 0;   // 1 = 当前纹理是覆盖率场（A 存原始抗锯齿覆盖度）
+uniform int  uSdfKind = 0;  // 1 = 图片 / 2 = 字体（决定受哪个开关控制）
+uniform int  uTexAA = 1;    // 图片抗锯齿开关
+uniform int  uFontAA = 1;   // 字体抗锯齿开关
+uniform float uTexAAStr = 1.0;   // 图片软边强度倍数
+uniform float uFontAAStr = 1.0;  // 字体软边强度倍数
 uniform vec2 uRectPos;
 uniform vec2 uRectSize;
 uniform float uRadiusTL;
@@ -140,35 +67,70 @@ uniform float uRadiusBR;
 uniform float uRadiusBL;
 uniform float uBorderThickness;
 uniform float uAAOn = 1.0;
-// 页面坐标系 SDF（倾斜页面）：屏幕像素 → 页面坐标 的逆单应（三行）
-uniform int  uPageOn = 0;
-uniform vec3 uPageInv0 = vec3(1.0, 0.0, 0.0);
-uniform vec3 uPageInv1 = vec3(0.0, 1.0, 0.0);
-uniform vec3 uPageInv2 = vec3(0.0, 0.0, 1.0);
+// SDF 图元整体旋转角（度）：只给「四角圆角矩形」这类自身不带旋转参数的模式用（1/3），
+// 其余模式恒为 0；画完必须归零（Element.cpp 的 fillCornerRect 负责）。
+uniform float uSDFRot = 0.0;
 
-float sdfRoundedBox4(vec2 p, vec2 halfSize, float rTL, float rTR, float rBR, float rBL) {
-    float r = (p.x < 0.0 && p.y < 0.0) ? rTL :
-              (p.x > 0.0 && p.y < 0.0) ? rTR :
-              (p.x > 0.0 && p.y > 0.0) ? rBR : rBL;
-    vec2 q = abs(p) - halfSize + r;
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-}
+// 页面坐标系 SDF（倾斜页面，Plume-UI 同步）：屏幕 → 页面 逆单应（行主序 3×3）
+uniform int  uPageOn = 0;
+uniform vec3 uPageInv0;
+uniform vec3 uPageInv1;
+uniform vec3 uPageInv2;
+
+)" GL_UI_SDF_TEXT R"(
 
 void main(){
     if (uSDFMode == 0) {
-        frag = vColor * texture(uTex, vUV);
+        vec4 tex = texture(uTex, vUV);
+        if (uSdfTex == 1) {
+            // 覆盖率场软边：屏幕空间定宽模糊（与矢量图 SDF 的 1~2px 软边同观感）。
+            // 偏移量 = UV 的一阶导数 × 强度 —— 即「一个屏幕像素对应多少 UV」，
+            // 所以放大/缩小时柔边宽度恒为约 str 个屏幕像素，不随纹理分辨率变化。
+            // 强度 0 → 五个采样点重合，结果与原位图逐像素一致（等效关闭）。
+            // 混合在预乘空间做：PNG 透明区 RGB 常为黑，直接模糊会带出黑边。
+            float str = (uSdfKind == 2) ? (uFontAA != 0 ? uFontAAStr : 0.0)
+                                        : (uTexAA != 0 ? uTexAAStr : 0.0);
+            if (str <= 0.001) {
+                frag = vColor * tex;
+            } else {
+                vec2 d = fwidth(vUV) * (1.2 * str);
+                vec4 p = vec4(tex.rgb * tex.a, tex.a) * 0.4;
+                vec4 s1 = texture(uTex, vUV + vec2(d.x, 0.0));
+                vec4 s2 = texture(uTex, vUV - vec2(d.x, 0.0));
+                vec4 s3 = texture(uTex, vUV + vec2(0.0, d.y));
+                vec4 s4 = texture(uTex, vUV - vec2(0.0, d.y));
+                p += (vec4(s1.rgb * s1.a, s1.a) + vec4(s2.rgb * s2.a, s2.a) +
+                      vec4(s3.rgb * s3.a, s3.a) + vec4(s4.rgb * s4.a, s4.a)) * 0.15;
+                vec3 rgb = p.rgb / max(p.a, 1e-4);
+                frag = vec4(rgb * vColor.rgb, vColor.a * p.a);
+            }
+        } else {
+            frag = vColor * tex;
+        }
     } else {
-        vec2 pixelPos = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y);
+        // 关键：SDF 距离必须在「逻辑坐标」空间计算（uRectPos/uRectSize 即逻辑坐标）。
+        // 不能用 gl_FragCoord——它是离屏 FBO 的真实像素坐标（0..光栅像素），只有在
+        // 「光栅像素 == 逻辑尺寸」(1:1) 时才与逻辑坐标重合；一旦选了 720p/1080p/2K/4K
+        // 等画质档，pw_≠tw_ 就会把圆角矩形/描边算到错误距离，导致卡片底色、复选框、
+        // 下拉框、滑条轨道整体消失（文字是纹理四边形、不走 SDF，故不受影响）。
+        // 改用顶点逻辑坐标插值 vPos：任何像素尺寸下都与 uRectPos/uRectSize 同空间。
+        vec2 pixelPos = vPos;
         if (uPageOn == 1) {
-            // 倾斜页面：把屏幕像素逆变换回页面坐标，SDF 全部按页面几何求值
-            vec3 sp = vec3(pixelPos, 1.0);
+            // 倾斜页面：vPos 是投影后的屏幕坐标，经逆单应变回页面坐标再求 SDF
+            vec3 sp = vec3(vPos, 1.0);
             vec3 pg = vec3(dot(uPageInv0, sp), dot(uPageInv1, sp), dot(uPageInv2, sp));
             if (abs(pg.z) > 1e-6) pixelPos = pg.xy / pg.z;
         }
         vec2 center = uRectPos + uRectSize * 0.5;
         vec2 p = pixelPos - center;
+        if (abs(uSDFRot) > 1e-4) {          // 图元整体旋转：先把点转回图元自身坐标
+            float srot = radians(uSDFRot);
+            float crot = cos(srot), srot2 = sin(srot);
+            p = vec2(p.x * crot + p.y * srot2, -p.x * srot2 + p.y * crot);
+        }
         vec2 halfSize = uRectSize * 0.5;
-        float aaWidth = mix(0.51, 2.0, clamp(uAAOn, 0.0, 1.0));
+        // uAAOn = 软边强度倍数（0 = 硬边，1 = 默认 ≈2px，>1 更柔）
+        float aaWidth = 0.51 + 1.49 * clamp(uAAOn, 0.0, 2.5);
 
         if (uSDFMode == 1) {
             float dist = sdfRoundedBox4(p, halfSize, uRadiusTL, uRadiusTR, uRadiusBR, uRadiusBL);
@@ -204,8 +166,7 @@ void main(){
             float aDeg = mod(degrees(atan(p.y, p.x)) - uRadiusTR + 720.0, 360.0);
             float alpha = clamp(0.5 - dist / aaWidth, 0.0, 1.0) * step(aDeg, uRadiusBR);
             frag = vec4(vColor.rgb, vColor.a * alpha);
-        } else if (uSDFMode == 8) {
-            // 三角形填充：p0=uRectPos p1=uRectSize p2=(uRadiusTL,uRadiusTR)
+        } else if (uSDFMode == 8) {            // 三角形填充：p0=uRectPos p1=uRectSize p2=(uRadiusTL,uRadiusTR)
             vec2 p2 = vec2(uRadiusTL, uRadiusTR);
             vec2 e0 = uRectSize - uRectPos, e1 = p2 - uRectSize, e2 = uRectPos - p2;
             vec2 v0 = pixelPos - uRectPos, v1 = pixelPos - uRectSize, v2 = pixelPos - p2;
@@ -219,18 +180,46 @@ void main(){
             float dist = -sqrt(d.x) * sign(d.y);
             float alpha = clamp(0.5 - dist / aaWidth, 0.0, 1.0);
             frag = vec4(vColor.rgb, vColor.a * alpha);
-        } else if (uSDFMode == 9) {
-            // 带偏心圆洞的圆盘（悬浮球甜甜圈盘）：uRectPos=盘心, uRectSize=(R,holeR),
-            // uRadiusTL/TR=洞心；单色（边缘色），软边 AA 由 uAAOn 统一控制，独立于 MSAA。
-            vec2  c  = uRectPos;
-            float R  = uRectSize.x;
-            float hr = uRectSize.y;
-            vec2  h  = vec2(uRadiusTL, uRadiusTR);
-            float dO = length(pixelPos - c) - R;   // 外盘 SDF：负=盘内
-            float dH = length(pixelPos - h) - hr;  // 洞 SDF：负=洞内
-            float dist = max(dO, -dH);             // 盘内 且 洞外（布尔交）
+        } else         if (uSDFMode == 9) {
+            // 圆角正 n 边形（白板矢量图）：uRadiusTL=边数 uRadiusTR=起始角(度)
+            // uRadiusBR=圆润半径(像素) uRadiusBL=元素旋转角(度)
+            float dist = sdfRoundPolygon(p, halfSize, uRadiusTL, uRadiusTR, uRadiusBR, uRadiusBL);
             float alpha = clamp(0.5 - dist / aaWidth, 0.0, 1.0);
             frag = vec4(vColor.rgb, vColor.a * alpha);
+        } else if (uSDFMode == 10) {
+            // 圆角正 n 边形阴影（白板矢量图专用）：参数同模式 9，uBorderThickness=blur。
+            // alpha = 内部0 / 边缘外 blur 像素渐变到0 —— 与模式3（圆角矩形阴影）同口径，
+            // 但距离场用 sdfRoundPolygon，阴影形状与矢量图实体一致（不再露出圆角矩形黑底）。
+            float dist = sdfRoundPolygon(p, halfSize, uRadiusTL, uRadiusTR, uRadiusBR, uRadiusBL);
+            float alpha = clamp(1.0 - max(dist, 0.0) / max(uBorderThickness, 0.001), 0.0, 1.0);
+            frag = vec4(vColor.rgb, vColor.a * alpha);
+        } else if (uSDFMode == 11) {
+            // 「星形 / 箭头」填充与阴影（白板新增矢量图形）：uRadiusTL=圆润半径(px)
+            //   uRadiusTR=元素旋转角(度) uRadiusBR=形状码(1 星形 / 2 箭头)
+            //   uBorderThickness > 0 → 阴影口径（同模式 10 的渐变），否则实体填充
+            float rot = radians(uRadiusTR);
+            float cr = cos(rot), sr = sin(rot);
+            vec2 pr = vec2(p.x * cr + p.y * sr, -p.x * sr + p.y * cr);   // 转回元素自身坐标
+            float code = clamp(uRadiusBR, 1.0, 2.0);
+            int  nv = (code < 1.5) ? 10 : 7;
+            float rp = max(uRadiusTL, 0.0);
+            vec2 rv = max(halfSize - vec2(rp), vec2(0.5));               // 内缩后的半轴（铺满用）
+            vec2 vs[10];
+            for (int i = 0; i < 10; i++) vs[i] = presetVert(int(code), i) * rv;
+            float dist = sdPolygonN(pr, vs, nv) - rp;
+            float alpha = (uBorderThickness > 0.0)
+                ? clamp(1.0 - max(dist, 0.0) / max(uBorderThickness, 0.001), 0.0, 1.0)
+                : clamp(0.5 - dist / aaWidth, 0.0, 1.0);
+            frag = vec4(vColor.rgb, vColor.a * alpha);
+        } else if (uSDFMode == 12) {
+            // SDF 纹理采样：纹理 A 通道存有符号距离（128 = 边界，0 = 最远外部，255 = 最深内部）。
+            //   RGB 保留原图颜色（字体图集 RGB=255，PNG 保留原色）。
+            //   与模式 1/4/8 等同一插值公式，边缘软边与 SDF 矢量图完全一致。
+            //   aaWidth 由 uAAOn 控制（同其他 SDF 模式）。
+            vec4 tex = texture(uTex, vUV);
+            float dist = tex.a * 255.0 - 128.0;   // 还原有符号距离（像素）
+            float alpha = clamp(0.5 - dist / aaWidth, 0.0, 1.0);
+            frag = vec4(tex.rgb * vColor.rgb, vColor.a * alpha);
         } else {
             float outerDist = sdfRoundedBox4(p, halfSize, uRadiusTL, uRadiusTR, uRadiusBR, uRadiusBL);
             vec2 innerHalf = halfSize - vec2(uBorderThickness);
@@ -247,21 +236,6 @@ void main(){
     }
 }
 )";
-
-static unsigned compile(unsigned type, const char* src) {
-    unsigned s = glCreateShader(type);
-    glShaderSource(s, 1, &src, nullptr);
-    glCompileShader(s);
-    int ok = 0; glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[1024]; glGetShaderInfoLog(s, 1024, nullptr, log);
-        UI_LOG_ERROR("shader compile failed: %s", log);
-        glDeleteShader(s);
-        return 0;
-    }
-    return s;
-}
-
 GLDevice::GLDevice() = default;
 GLDevice::~GLDevice() { shutdown(); }
 
@@ -269,10 +243,11 @@ bool GLDevice::init(void* nativeHandle, int w, int h) {
     native_ = nativeHandle;
     w_ = w; h_ = h;
     glfwMakeContextCurrent((GLFWwindow*)nativeHandle);
-    // ---- 垂直同步默认关闭（不锁帧），UI_VSYNC=1 恢复锁定刷新率 ----
-    // 旧默认 vsync=1 锁 60fps（vsync 即「锁帧代码」）。反转为默认 0：
-    // 性能观测/极限吞吐不再受刷新率上限；需要稳定帧率时设 UI_VSYNC=1。
-    { const char* e = std::getenv("UI_VSYNC"); glfwSwapInterval(e && e[0] == '1' ? 1 : 0); }
+    // ---- 垂直同步由帧率单源决定（默认 30 档 = 不锁刷新率）----
+    // 旧实现读进程环境变量：设置窗改不到、也不随运行时档位变化。
+    // 现统一读 src/core 单源，present 每帧比对并重下发，改滑条即时生效。
+    swapInterval_ = wx::shared::fps::isVSync(wx::shared::fps::state().uiCap) ? 1 : 0;
+    glfwSwapInterval(swapInterval_);
     int version = gladLoadGL(glfwGetProcAddress);
     if (!version) {
         UI_LOG_ERROR("gladLoadGL failed");
@@ -314,6 +289,7 @@ bool GLDevice::init(void* nativeHandle, int w, int h) {
     glGetIntegerv(GL_SAMPLES, &msaaSamplesGL_);
     if (msaaSamplesGL_ < 0) msaaSamplesGL_ = 0;
     tw_ = w; th_ = h;
+    pw_ = w; ph_ = h;      // 默认：光栅像素=逻辑像素（跟随窗口档）
     targetDirty_ = true;
     ensureOffscreenMSAA();
 
@@ -322,8 +298,11 @@ bool GLDevice::init(void* nativeHandle, int w, int h) {
 }
 
 bool GLDevice::compileShaders() {
-    unsigned vs = compile(GL_VERTEX_SHADER, kVS);
-    unsigned fs = compile(GL_FRAGMENT_SHADER, kFS);
+    // 桌面=原样 330 core；Android=换 300 es 头 + 去 uniform 初值（见 GlslCompat.h）
+    const std::string vsSrc = ui::prepareGlsl(kVS);
+    const std::string fsSrc = ui::prepareGlsl(kFS);
+    unsigned vs = compile(GL_VERTEX_SHADER, vsSrc.c_str());
+    unsigned fs = compile(GL_FRAGMENT_SHADER, fsSrc.c_str());
     if (!vs || !fs) return false;
     program_ = glCreateProgram();
     glAttachShader(program_, vs);
@@ -351,6 +330,15 @@ bool GLDevice::compileShaders() {
     locRadiusBL_   = glGetUniformLocation(program_, "uRadiusBL");
     locBorderThk_  = glGetUniformLocation(program_, "uBorderThickness");
     locAAOn_       = glGetUniformLocation(program_, "uAAOn");
+    locSDFRot_     = glGetUniformLocation(program_, "uSDFRot");
+    locSdfTex_     = glGetUniformLocation(program_, "uSdfTex");
+    locSdfKind_    = glGetUniformLocation(program_, "uSdfKind");
+    locTexAA_      = glGetUniformLocation(program_, "uTexAA");
+    locFontAA_     = glGetUniformLocation(program_, "uFontAA");
+    locTexAAStr_   = glGetUniformLocation(program_, "uTexAAStr");
+    locFontAAStr_  = glGetUniformLocation(program_, "uFontAAStr");
+
+    // 倾斜页面的页面坐标 SDF（缺失时由 -1 守卫跳过，不影响普通窗口）
     locPageOn_     = glGetUniformLocation(program_, "uPageOn");
     locPageInv0_   = glGetUniformLocation(program_, "uPageInv0");
     locPageInv1_   = glGetUniformLocation(program_, "uPageInv1");
@@ -375,17 +363,41 @@ void GLDevice::shutdown() {
     if (vbo_) glDeleteBuffers(1, &vbo_);
     if (ibo_) glDeleteBuffers(1, &ibo_);
     if (program_) glDeleteProgram(program_);
+    if (fsaaProg_) glDeleteProgram(fsaaProg_);
+    if (fsaaVao_) glDeleteVertexArrays(1, &fsaaVao_);
+    fsaaProg_ = fsaaVao_ = 0;
+    if (worldDepthRb_) glDeleteRenderbuffers(1, &worldDepthRb_);
+    if (worldColorTex_) glDeleteTextures(1, &worldColorTex_);
+    if (worldFbo_) glDeleteFramebuffers(1, &worldFbo_);
+    if (worldTexId_) { destroyTexture(worldTexId_); worldTexId_ = 0; }
+    worldFbo_ = worldColorTex_ = worldDepthRb_ = 0;
+    worldW_ = worldH_ = 0;
     ready_ = false;
 }
 
-// ---- 离屏 FBO 重建（tw_/th_ 或样本数变化时；调用方须持 GL 上下文）----
+// ---- 离屏 FBO 重建（pw_/ph_ 或样本数变化时；调用方须持 GL 上下文）----
+// 尺寸只认光栅像素尺寸 pw_ x ph_：画质档位改的就是这里分配的真实像素数。
 // MSAA renderbuffer 附件（样本数=窗口默认帧缓冲实际值，视觉一致）；
-// 单样本 resolve 纹理 FBO 供非 1:1 放大路径使用（MSAA read fb 的 blit
-// 规范要求 NEAREST，无法直接 LINEAR 放大——先 NEAREST resolve 再放大）。
+// 单样本 resolve 纹理 FBO 供非 1:1 缩放路径使用（MSAA read fb 的 blit
+// 规范要求 NEAREST，无法直接 LINEAR 缩放——先 NEAREST resolve 再缩放）。
 void GLDevice::ensureOffscreenMSAA() {
     if (!targetDirty_) return;
     targetDirty_ = false;
-    if (tw_ <= 0 || th_ <= 0) return;
+    if (pw_ <= 0 || ph_ <= 0) { pw_ = tw_; ph_ = th_; }
+    if (pw_ <= 0 || ph_ <= 0) return;
+    // 硬件上限保护：8K 档（7680x4320）在部分驱动上超过 renderbuffer 上限，
+    // 直接建会静默失败成黑屏 —— 按 GL_MAX_RENDERBUFFER_SIZE 夹住并留日志
+    int maxRB = 0;
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &maxRB);
+    if (maxRB > 0) {
+        const int capW = pw_ > maxRB ? maxRB : pw_;
+        const int capH = ph_ > maxRB ? maxRB : ph_;
+        if (capW != pw_ || capH != ph_) {
+            UI_LOG_WARN("offscreen %dx%d 超过硬件上限 %d，已夹到 %dx%d",
+                        pw_, ph_, maxRB, capW, capH);
+            pw_ = capW; ph_ = capH;
+        }
+    }
     // 先销毁旧资源再建新（尺寸/样本变化）
     if (resolveFbo_) glDeleteFramebuffers(1, &resolveFbo_);
     if (resolveTex_) glDeleteTextures(1, &resolveTex_);
@@ -396,9 +408,9 @@ void GLDevice::ensureOffscreenMSAA() {
     glBindRenderbuffer(GL_RENDERBUFFER, msaaColorRB_);
     if (msaaSamplesGL_ > 0)
         glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamplesGL_,
-                                         GL_RGBA8, tw_, th_);
+                                         GL_RGBA8, pw_, ph_);
     else
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, tw_, th_);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, pw_, ph_);
     glGenFramebuffers(1, &msaaFbo_);
     glBindFramebuffer(GL_FRAMEBUFFER, msaaFbo_);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
@@ -406,7 +418,7 @@ void GLDevice::ensureOffscreenMSAA() {
     // resolve 纹理（LINEAR 过滤，非 1:1 放大路径的中间站）
     glGenTextures(1, &resolveTex_);
     glBindTexture(GL_TEXTURE_2D, resolveTex_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tw_, th_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, pw_, ph_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -416,35 +428,8 @@ void GLDevice::ensureOffscreenMSAA() {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                            GL_TEXTURE_2D, resolveTex_, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, msaaFbo_);   // 恢复渲染目标
-    glTrace("OFFSCREEN %dx%d samples=%d", tw_, th_, msaaSamplesGL_);
+    glTrace("OFFSCREEN %dx%d samples=%d", pw_, ph_, msaaSamplesGL_);
 }
-
-// ---- 离屏画面 → 默认帧缓冲（present 前调用）----
-// 1:1（跟随窗口）：MSAA FBO → 默认 fb，NEAREST（含 resolve，逐位一致）；
-// 非 1:1（强制分辨率档）：先 NEAREST resolve 到单样本 FBO，再 LINEAR
-// 放大到窗口（两步均规范合法）。
-void GLDevice::blitToScreen() {
-    if (tw_ <= 0 || th_ <= 0 || w_ <= 0 || h_ <= 0) return;
-    const bool same = (tw_ == w_ && th_ == h_);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFbo_);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    if (same) {
-        glBlitFramebuffer(0, 0, tw_, th_, 0, 0, w_, h_,
-                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    } else {
-        // 第一步：MSAA resolve（规范要求 NEAREST）
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFbo_);
-        glBlitFramebuffer(0, 0, tw_, th_, 0, 0, tw_, th_,
-                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        // 第二步：单样本纹理 LINEAR 放大到窗口
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, resolveFbo_);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        glBlitFramebuffer(0, 0, tw_, th_, 0, 0, w_, h_,
-                          GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);   // 归位（截图读默认 fb）
-}
-
 void GLDevice::resize(int w, int h) { w_ = w; h_ = h; }
 
 void GLDevice::beginFrame() {
@@ -455,15 +440,19 @@ void GLDevice::beginFrame() {
     if (rec_) {                       // 录制模式：清屏/视口复位命令化（回放线程执行）
         scissorStack_.clear();        // 裁剪栈录制侧维护（帧级防御同直通）
         FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::BeginFrame;
-        c.w = tw_; c.h = th_;         // 视口=渲染目标逻辑尺寸（回放侧绑 FBO）
+        c.w = pw_; c.h = ph_;         // 视口=真实光栅像素尺寸（回放侧绑 FBO）
         rec_->cmds.push_back(c);
-        glTraceR("BEGIN %d %d", tw_, th_);
+        glTraceR("BEGIN %d %d", pw_, ph_);
         return;
     }
-    glViewport(0, 0, tw_, th_);
+    glViewport(0, 0, pw_, ph_);
     scissorStack_.clear();            // 帧级防御：裁剪栈失衡不跨帧累积
     glDisable(GL_SCISSOR_TEST);
-    glTrace("BEGIN %d %d", tw_, th_);
+    // 帧首收回 GL 混合状态所有权：嵌入式 3D 每帧会改全局 GL 状态，
+    // UI 文字/图片全靠 alpha 混合，不能只依赖 init() 里启用过一次。
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glTrace("BEGIN %d %d", pw_, ph_);
 }
 
 void GLDevice::endFrame() {
@@ -475,67 +464,24 @@ void GLDevice::endFrame() {
 }
 
 void GLDevice::present() {
+    // 每个 GL 上下文各自同步单源档位：多应用窗口、运行中改滑条都生效。
+    // 放在最前面（录制分支之前），直通 / 回放两条呈现路径都不漏。
+    const int want = wx::shared::fps::isVSync(wx::shared::fps::state().uiCap) ? 1 : 0;
+    if (want != swapInterval_) { glfwSwapInterval(want); swapInterval_ = want; }
     flushBatch();                     // 三重保险（endFrame 已 flush，异常路径兜底）
     if (rec_) {
         FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::Present;
+        c.fsaa = fsaaOn_ ? 1 : 0;           // 开关随 Present 命令快照（回放线程同一帧同值）
+        c.fstr = fsaaStrength_;             // 强度同样快照
         rec_->cmds.push_back(c);
         glTraceR("SWAP");
         return;
     }
-    blitToScreen();                   // 离屏画面 → 默认帧缓冲（resolve + 缩放）
+    blitToScreen(fsaaOn_, fsaaStrength_);   // 离屏画面 → 默认帧缓冲（resolve + FSAA + 缩放）
     captureSnapshotGL();              // swap 前读帧缓冲（blit 后=最终画面）
     if (native_) glfwSwapBuffers((GLFWwindow*)native_);
     glTrace("SWAP");
 }
-
-// ============================================================
-// 窗口截图（引擎内拍照，迁移自 999 引擎 AutoScreenshotModule）
-// 直读帧缓冲：无任务栏/光标/遮挡/DPI 噪声，最小化也能拍。
-// 请求-消费模式：requestScreenshot 任意线程置标记（tag 先写后
-// store-release），present（直通=主线程 / 回放=渲染线程 Present
-// 命令）swap 前 load-acquire 消费——同一帧数据同一时序，直通/
-// 回放两路径截图语义完全一致。
-// ============================================================
-void GLDevice::requestScreenshot(const char* tag) {
-    if (!tag || !tag[0]) tag = "default";
-    std::strncpy(shotTag_, tag, sizeof(shotTag_) - 1);   // 先写 tag
-    shotTag_[sizeof(shotTag_) - 1] = 0;
-    shotReq_.store(true, std::memory_order_release);     // 后置请求（release 保 tag 可见）
-}
-
-void GLDevice::captureSnapshotGL() {
-    // exchange 原子取走请求（无请求时零开销一次 atomic load）
-    if (!shotReq_.exchange(false, std::memory_order_acquire)) return;
-    if (!ready_ || w_ <= 0 || h_ <= 0) return;
-    // GL_RGB 3 字节/像素 + PACK_ALIGNMENT 1（行宽任意时也不补位）
-    std::vector<uint8_t> px((size_t)w_ * h_ * 3);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, w_, h_, GL_RGB, GL_UNSIGNED_BYTE, px.data());
-    // GL 原点在左下 → 逐行上下翻转成 PNG 顶部左上序
-    {
-        std::vector<uint8_t> row((size_t)w_ * 3);
-        for (int y = 0; y < h_ / 2; ++y) {
-            uint8_t* a = px.data() + (size_t)y * w_ * 3;
-            uint8_t* b = px.data() + (size_t)(h_ - 1 - y) * w_ * 3;
-            std::memcpy(row.data(), a, row.size());
-            std::memcpy(a, b, row.size());
-            std::memcpy(b, row.data(), row.size());
-        }
-    }
-    writeScreenshotPNG(shotTag_, px.data(), w_, h_);
-}
-
-// 截图落盘公共函数（GL/VK 共用；PNG 编码实现唯一在本编译单元）
-bool RenderDevice::writeScreenshotPNG(const char* tag, const uint8_t* rgb, int w, int h) {
-    std::string fn = std::string("shot-") + tag + ".png";
-    if (stbi_write_png(fn.c_str(), w, h, 3, rgb, w * 3)) {
-        UI_LOG_INFO("screenshot saved: %s (%dx%d)", fn.c_str(), w, h);
-        return true;
-    }
-    UI_LOG_ERROR("screenshot failed: %s", fn.c_str());
-    return false;
-}
-
 void GLDevice::clear(const Color& c) {
     flushBatch();                     // 清屏前必须画完已累积批（否则被清掉）
     if (rec_) {
@@ -552,33 +498,41 @@ void GLDevice::clear(const Color& c) {
 
 void GLDevice::setViewport(int x, int y, int w, int h) {
     flushBatch();                     // 视口变化拆批（批内视口必须恒定）
+    // 逻辑坐标 → 离屏光栅像素坐标（画质档比例换算；1:1 时逐位不变）
+    const float sx = pixelSx(), sy = pixelSy();
+    const int px = (int)(x * sx + 0.5f), py = (int)(y * sy + 0.5f);
+    const int vw = (int)(w * sx + 0.5f), vh = (int)(h * sy + 0.5f);
     if (rec_) {
         FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::Viewport;
-        c.x = x; c.y = y; c.w = w; c.h = h;
+        c.x = px; c.y = py; c.w = vw; c.h = vh;
         rec_->cmds.push_back(c);
-        glTraceR("VIEW %d %d %d %d", x, y, w, h);
+        glTraceR("VIEW %d %d %d %d", px, py, vw, vh);
         return;
     }
-    glViewport(x, y, w, h);
-    glTrace("VIEW %d %d %d %d", x, y, w, h);
+    glViewport(px, py, vw, vh);
+    glTrace("VIEW %d %d %d %d", px, py, vw, vh);
 }
 
 void GLDevice::setScissorRect(int x, int y, int w, int h) {
     flushBatch();                     // 裁剪状态变化拆批（GL 全局状态，批内必须恒定）
+    // 逻辑坐标 → 离屏光栅像素坐标 + GL 左下原点 Y 翻转（基准=光栅高 ph_）
+    const float sx = pixelSx(), sy = pixelSy();
+    const int px = (int)(x * sx + 0.5f);
+    const int pw = (int)(w * sx + 0.5f);
+    const int ph = (int)(h * sy + 0.5f);
+    const int py = (int)((float)ph_ - (y + h) * sy + 0.5f);
     if (rec_) {
-        // 变换在录制侧完成（GL 帧缓冲左下原点 Y 翻转；离屏 1:1 无缩放），
-        // 回放器直接 glScissor——两路径参数逐位一致
+        // 变换在录制侧完成，回放器直接 glScissor——两路径参数逐位一致
         FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::SetScissor;
-        c.x = x; c.y = th_ - y - h;
-        c.w = w; c.h = h;
+        c.x = px; c.y = py;
+        c.w = pw; c.h = ph;
         rec_->cmds.push_back(c);
-        glTraceR("SCIS %d %d %d %d", x, th_ - y - h, w, h);
+        glTraceR("SCIS %d %d %d %d", px, py, pw, ph);
         return;
     }
-    // GL 帧缓冲原点在左下，y 翻转（基准=渲染目标逻辑高 th_）
     glEnable(GL_SCISSOR_TEST);
-    glScissor(x, th_ - y - h, w, h);
-    glTrace("SCIS %d %d %d %d", x, th_ - y - h, w, h);
+    glScissor(px, py, pw, ph);
+    glTrace("SCIS %d %d %d %d", px, py, pw, ph);
 }
 
 void GLDevice::resetScissorRect() {
@@ -624,436 +578,5 @@ void GLDevice::popScissorRect() {
     }
 }
 
-uint32_t GLDevice::createTexture(int w, int h, const uint8_t* rgba) {
-    if (rec_) {
-        // 录制模式：像素拷入包池 + CreateTex 命令；逻辑 id 由计算线程
-        // 分配（nextId_ 仅计算线程写），GL 纹理对象回放时建立映射
-        uint32_t id = nextId_++;
-        size_t n = (size_t)w * h * 4;
-        FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::CreateTex;
-        c.texId = id; c.texW = w; c.texH = h;
-        c.pixOff = (uint32_t)rec_->pixels.size();
-        c.pixLen = (uint32_t)n;
-        rec_->pixels.insert(rec_->pixels.end(), rgba, rgba + n);
-        rec_->cmds.push_back(c);
-        if (glTraceEnabled())
-            glTraceR("TEX+ %u %d %d crc=%08x %02x%02x%02x%02x", id, w, h,
-                     glTraceCrc(rgba, n), rgba[0], rgba[1], rgba[2], rgba[3]);
-        return id;
-    }
-    unsigned t = 0;
-    glGenTextures(1, &t);
-    glBindTexture(GL_TEXTURE_2D, t);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    uint32_t id = nextId_++;
-    textures_[id] = t;
-    if (glTraceEnabled()) {
-        size_t n = (size_t)w * h * 4;
-        glTrace("TEX+ %u %d %d crc=%08x %02x%02x%02x%02x", id, w, h,
-                glTraceCrc(rgba, n), rgba[0], rgba[1], rgba[2], rgba[3]);
-    }
-    return id;
-}
-
-void GLDevice::destroyTexture(uint32_t id) {
-    flushBatch();                     // 批内可能仍引用该纹理（帧内重建图集），先画完再销毁
-    if (rec_) {
-        FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::DestroyTex;
-        c.texId = id;
-        rec_->cmds.push_back(c);
-        glTraceR("TEX- %u", id);
-        return;
-    }
-    auto it = textures_.find(id);
-    if (it == textures_.end()) {
-        glTrace("TEX-! %u", id);     // 映射缺失：销毁不存在的纹理（异常信号）
-        return;
-    }
-    glTrace("TEX- %u", id);
-    glDeleteTextures(1, &it->second);
-    textures_.erase(it);
-}
-
-void GLDevice::setSDFParams(int mode, float x, float y, float w, float h,
-                            float rTL, float rTR, float rBR, float rBL, float thickness) {
-    sdfMode_ = mode;
-    sdfX_ = x; sdfY_ = y; sdfW_ = w; sdfH_ = h;
-    sdfRadiusTL_ = rTL; sdfRadiusTR_ = rTR; sdfRadiusBR_ = rBR; sdfRadiusBL_ = rBL;
-    sdfThickness_ = thickness;
-}
-
-void GLDevice::setAAEnabled(bool on) { aaOn_ = on ? 1.0f : 0.0f; }
-
-// 渲染目标逻辑尺寸（纯数据写入：跨线程安全，FBO 重建延迟到帧路径）
-void GLDevice::setTargetSize(int w, int h) {
-    if (w <= 0 || h <= 0 || (w == tw_ && h == th_)) return;
-    tw_ = w; th_ = h;
-    targetDirty_ = true;              // 持上下文线程消费（beginFrame/replay）
-}
-
-// ============================================================
-// 帧内合批（性能优化，渲染效果逐位一致）
-//
-// 旧路径：每个 UI 元素一次 drawTriangles = 2×glBufferData（驱动重分配）
-// + 全套 uniform + draw call；数百元素/帧 → 数千次 GL 调用/帧。
-// 新路径：SDFMode=0（纯色/纹理，无 per-draw uniform）的连续同纹理
-// 绘制追加进批缓冲，状态变化（纹理切换/SDF 绘制/裁剪/视口/清屏）
-// 时 flush 一次上传 + 一次 draw call。文字（字体图集）是最大受益者。
-// 批缓冲 clear 保容量 → 跨帧复用零再分配。
-// ============================================================
-void GLDevice::flushBatch() {
-    if (batchI_.empty()) { batchValid_ = false; return; }
-    if (rec_) {
-        // 录制模式：批数据追加进帧包 + Draw 命令（合批语义完整保留——
-        // 一批=回放一次上传+一次 draw call，与直通路径调用序列一致）
-        FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::Draw;
-        c.vOff = (uint32_t)rec_->verts.size();
-        c.vCnt = (uint32_t)batchV_.size();
-        rec_->verts.insert(rec_->verts.end(), batchV_.begin(), batchV_.end());
-        c.iOff = (uint32_t)rec_->indices.size();
-        c.iCnt = (uint32_t)batchI_.size();
-        rec_->indices.insert(rec_->indices.end(), batchI_.begin(), batchI_.end());
-        c.tex = batchTex_; c.textured = (batchTex_ != 0) ? 1 : 0;
-        c.sdfMode = 0;
-        c.rw = (float)tw_; c.rh = (float)th_;   // NDC 基准=渲染目标逻辑尺寸
-        rec_->cmds.push_back(c);
-        glTraceR("DRAW tex=%u icnt=%zu vcrc=%08x icrc=%08x sdf=0",
-                 batchTex_, batchI_.size(),
-                 glTraceCrc((const uint8_t*)batchV_.data(),
-                            batchV_.size() * sizeof(Vertex)),
-                 glTraceCrc((const uint8_t*)batchI_.data(),
-                            batchI_.size() * sizeof(uint32_t)));
-        batchV_.clear();
-        batchI_.clear();
-        batchValid_ = false;
-        return;
-    }
-    glUseProgram(program_);
-    glUniform2f(locResolution_, float(tw_), float(th_));   // NDC 基准=离屏逻辑尺寸
-    glUniform1i(locSDFMode_, 0);      // 批内恒为非 SDF 模式
-    glBindVertexArray(vao_);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER, batchV_.size() * sizeof(Vertex),
-                 batchV_.data(), GL_STREAM_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, batchI_.size() * sizeof(uint32_t),
-                 batchI_.data(), GL_STREAM_DRAW);
-
-    unsigned tex = whiteTex_;
-    if (batchTex_) {
-        auto it = textures_.find(batchTex_);
-        if (it != textures_.end()) tex = it->second;
-    }
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glUniform1i(locTex_, 0);
-
-    glDrawElements(GL_TRIANGLES, (GLsizei)batchI_.size(), GL_UNSIGNED_INT, nullptr);
-    glBindVertexArray(0);
-    glTrace("DRAW tex=%u icnt=%zu vcrc=%08x icrc=%08x sdf=0",
-            batchTex_, batchI_.size(),
-            glTraceCrc((const uint8_t*)batchV_.data(),
-                       batchV_.size() * sizeof(Vertex)),
-            glTraceCrc((const uint8_t*)batchI_.data(),
-                       batchI_.size() * sizeof(uint32_t)));
-    batchV_.clear();
-    batchI_.clear();
-    batchValid_ = false;
-}
-
-void GLDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
-                                const uint32_t* indices, int icount,
-                                uint32_t textureId, bool textured) {
-    if (!ready_ || icount <= 0) return;
-
-    // ---- 快路径：非 SDF 绘制进批（文字/纯色/图片，占绝对 majority）----
-    if (sdfMode_ == 0) {
-
-        uint32_t tex = (textured && textureId) ? textureId : 0;
-        if (batchValid_ && batchTex_ != tex) flushBatch();   // 纹理切换拆批
-        uint32_t base = (uint32_t)batchV_.size();
-        // 离屏 1:1 光栅化：顶点=逻辑坐标，零缩放直拷
-        batchV_.insert(batchV_.end(), verts, verts + vcount);
-        batchI_.reserve(batchI_.size() + (size_t)icount);
-        for (int i = 0; i < icount; ++i) batchI_.push_back(indices[i] + base);
-        batchTex_ = tex;
-        batchValid_ = true;
-        // 批容量上限：防单批无限膨胀（驱动单次上传压力），超限先画
-        if (batchV_.size() >= 65536) flushBatch();
-        return;
-    }
-
-    // ---- SDF 慢路径：rect/radius 等为 per-draw uniform，无法合批 ----
-    flushBatch();                     // 保序：SDF 绘制前画完已累积批
-    // 离屏 1:1：SDF quad 顶点=逻辑坐标，零缩放直用
-    if (rec_) {
-        // 录制模式：SDF 参数随 Draw 命令走，回放线程发 uniform——
-        // 与直通路径相同的 uniform 序列与值（1:1 无缩放，原值快照）
-        FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::Draw;
-        c.vOff = (uint32_t)rec_->verts.size();
-        c.vCnt = (uint32_t)vcount;
-        rec_->verts.insert(rec_->verts.end(), verts, verts + vcount);
-        c.iOff = (uint32_t)rec_->indices.size();
-        c.iCnt = (uint32_t)icount;
-        rec_->indices.insert(rec_->indices.end(), indices, indices + icount);
-        uint32_t tid = (textured && textureId) ? textureId : 0;
-        c.tex = tid; c.textured = tid ? 1 : 0;
-        c.sdfMode = sdfMode_;
-        c.aa = aaOn_;
-        c.rw = (float)tw_; c.rh = (float)th_;
-        c.sx0 = sdfX_; c.sy0 = sdfY_;
-        c.sw0 = sdfW_; c.sh0 = sdfH_;
-        c.rtl = sdfRadiusTL_; c.rtr = sdfRadiusTR_;
-        c.rbr = sdfRadiusBR_; c.rbl = sdfRadiusBL_;
-        c.thk = sdfThickness_;
-        c.pageOn = pageTransformOn() ? 1 : 0;
-        const float* pr = pageInvRows();
-        for (int k = 0; k < 3; ++k) {
-            c.pr0[k] = pr[k];
-            c.pr1[k] = pr[3 + k];
-            c.pr2[k] = pr[6 + k];
-        }
-        rec_->cmds.push_back(c);
-        glTraceR("DRAW tex=%u icnt=%d vcrc=%08x icrc=%08x sdf=%d rect=%.1f,%.1f %.1fx%.1f r=%.1f",
-                 (textured && textureId) ? textureId : 0u, icount,
-                 glTraceCrc((const uint8_t*)verts, (size_t)vcount * sizeof(Vertex)),
-                 glTraceCrc((const uint8_t*)indices, (size_t)icount * sizeof(uint32_t)),
-                 sdfMode_, c.sx0, c.sy0, c.sw0, c.sh0, c.rtl);
-        return;
-    }
-    glUseProgram(program_);
-    glUniform2f(locResolution_, float(tw_), float(th_));
-    glUniform1i(locSDFMode_, sdfMode_);
-    if (locAAOn_ >= 0) glUniform1f(locAAOn_, aaOn_);
-    if (sdfMode_ != 0 && locRectPos_ >= 0) {
-        // SDF 参数原值下发（gl_FragCoord 是离屏目标像素，1:1 对齐逻辑坐标）
-        glUniform2f(locRectPos_, sdfX_, sdfY_);
-        glUniform2f(locRectSize_, sdfW_, sdfH_);
-        glUniform1f(locRadiusTL_, sdfRadiusTL_);
-        glUniform1f(locRadiusTR_, sdfRadiusTR_);
-        glUniform1f(locRadiusBR_, sdfRadiusBR_);
-        glUniform1f(locRadiusBL_, sdfRadiusBL_);
-        glUniform1f(locBorderThk_, sdfThickness_);
-    }
-    if (locPageOn_ >= 0) glUniform1i(locPageOn_, pageTransformOn() ? 1 : 0);
-    if (pageTransformOn()) {
-        const float* pr = pageInvRows();
-        if (locPageInv0_ >= 0) glUniform3f(locPageInv0_, pr[0], pr[1], pr[2]);
-        if (locPageInv1_ >= 0) glUniform3f(locPageInv1_, pr[3], pr[4], pr[5]);
-        if (locPageInv2_ >= 0) glUniform3f(locPageInv2_, pr[6], pr[7], pr[8]);
-    }
-
-    glBindVertexArray(vao_);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER, vcount * sizeof(Vertex), verts, GL_STREAM_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, icount * sizeof(uint32_t), indices, GL_STREAM_DRAW);
-
-    unsigned tex = whiteTex_;
-    if (textured && textureId) {
-        auto it = textures_.find(textureId);
-        if (it != textures_.end()) tex = it->second;
-    }
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glUniform1i(locTex_, 0);
-
-    glDrawElements(GL_TRIANGLES, icount, GL_UNSIGNED_INT, nullptr);
-    glBindVertexArray(0);
-    glTrace("DRAW tex=%u icnt=%d vcrc=%08x icrc=%08x sdf=%d rect=%.1f,%.1f %.1fx%.1f r=%.1f",
-            (textured && textureId) ? textureId : 0u, icount,
-            glTraceCrc((const uint8_t*)verts, (size_t)vcount * sizeof(Vertex)),
-            glTraceCrc((const uint8_t*)indices, (size_t)icount * sizeof(uint32_t)),
-            sdfMode_, sdfX_, sdfY_, sdfW_, sdfH_, sdfRadiusTL_);
-}
-
-// ============================================================
-// 帧包回放（渲染线程执行）
-//
-// 零状态纯解释器：命令流里所有参数在录制侧已变换完成（顶点缩放/
-// SDF 乘法/裁剪翻转），回放只做 GL 调用——与单线程直通路径产生
-// 完全相同的调用序列 → 渲染效果逐位一致。
-// 上下文归属：回放线程独占 GL 上下文（粘性绑定，见下方
-// g_glBound 注释），计算线程在录制模式下不触碰任何 GL 调用。
-// ============================================================
-namespace {
-// 渲染线程粘性上下文绑定（性能修复：多线程模式零收益的根因）
-// 旧实现：replay 每包 makeCurrent(win) → 回放 → makeCurrent(null)。
-// Windows/WGL 跨线程上下文迁移有可观测驱动开销（全局锁+状态同步），
-// 逐包迁移两次/帧恰好吃掉双线程并行的全部收益（稳态 acquire 反压
-// → 流水线退化为端到端串行）。
-// 新策略：thread_local 记录本线程已绑定窗口，同窗连续包零迁移；
-// 解绑只发生在 RenderThread 挂起/退出前的 releaseThreadContext()
-// （pause 协议握手保证主线程接管时无「上下文 current 在挂起线程」
-// 死角）。thread_local 与主线程隔离：直通路径每帧 makeCurrent 不受
-// 影响；多设备（多应用）连续包切换窗口时自动迁移（跨上下文本就无法省略）。
-thread_local GLFWwindow* g_glBound = nullptr;   // 本线程当前绑定窗口（粘性）
-}
-
-void GLDevice::releaseThreadContext() {
-    if (g_glBound) {
-        glfwMakeContextCurrent(nullptr);
-        g_glBound = nullptr;
-    }
-}
-
-void GLDevice::replay(const FramePacket& p) {
-    if (!ready_ || !native_) return;
-    GLFWwindow* win = (GLFWwindow*)native_;
-    if (g_glBound != win) {              // 粘性绑定：同窗连续包零迁移
-        glfwMakeContextCurrent(win);
-        g_glBound = win;
-    }
-    for (const auto& c : p.cmds) {
-        switch (c.kind) {
-        case FramePacket::Cmd::BeginFrame:
-            ensureOffscreenMSAA();          // 离屏目标按需重建（渲染线程持上下文）
-            if (msaaFbo_) glBindFramebuffer(GL_FRAMEBUFFER, msaaFbo_);
-            glViewport(0, 0, c.w, c.h);     // c.w/c.h=录制侧逻辑尺寸快照
-            glDisable(GL_SCISSOR_TEST);
-            glTraceP("BEGIN %d %d", c.w, c.h);
-            break;
-        case FramePacket::Cmd::EndFrame:
-            break;   // 合批在录制侧完成，无尾批残留
-        case FramePacket::Cmd::Present:
-            blitToScreen();                 // 离屏 → 默认帧缓冲（resolve + 缩放）
-            captureSnapshotGL();            // 渲染线程消费截图请求（blit 后=最终画面）
-            glfwSwapBuffers(win);
-            glTraceP("SWAP");
-            break;
-        case FramePacket::Cmd::Clear:
-            glClearColor(c.cr, c.cg, c.cb, c.ca);
-            glClear(GL_COLOR_BUFFER_BIT);
-            glTraceP("CLEAR %.3f %.3f %.3f %.3f", c.cr, c.cg, c.cb, c.ca);
-            break;
-        case FramePacket::Cmd::Viewport:
-            glViewport(c.x, c.y, c.w, c.h);
-            glTraceP("VIEW %d %d %d %d", c.x, c.y, c.w, c.h);
-            break;
-        case FramePacket::Cmd::SetScissor:
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(c.x, c.y, c.w, c.h);
-            glTraceP("SCIS %d %d %d %d", c.x, c.y, c.w, c.h);
-            break;
-        case FramePacket::Cmd::ResetScissor:
-            glDisable(GL_SCISSOR_TEST);
-            glTraceP("SCIS OFF");
-            break;
-        case FramePacket::Cmd::CreateTex: {
-            unsigned t = 0;
-            glGenTextures(1, &t);
-            glBindTexture(GL_TEXTURE_2D, t);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, c.texW, c.texH, 0,
-                         GL_RGBA, GL_UNSIGNED_BYTE, p.pixels.data() + c.pixOff);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            textures_[c.texId] = t;      // 逻辑 id → GL 对象映射（回放侧维护）
-            if (glTraceEnabled()) {
-                const uint8_t* px = p.pixels.data() + c.pixOff;
-                glTraceP("TEX+ %u %d %d crc=%08x %02x%02x%02x%02x", c.texId, c.texW, c.texH,
-                         glTraceCrc(px, c.pixLen), px[0], px[1], px[2], px[3]);
-            }
-            break;
-        }
-        case FramePacket::Cmd::DestroyTex: {
-            auto it = textures_.find(c.texId);
-            if (it != textures_.end()) {
-                glTraceP("TEX- %u", c.texId);
-                glDeleteTextures(1, &it->second);
-                textures_.erase(it);
-            } else {
-                glTraceP("TEX-! %u", c.texId);
-                // 诊断探针：销毁不存在的映射（trace 关闭时也可见）——
-                // 直通侧同场景打 TEX-! 时为对称噪声，仅 MT 侧出现则
-                // 说明包序错乱（与 draw unmapped 同源）
-                UI_LOG_WARN("replay: destroy unmapped tex %u", c.texId);
-            }
-            break;
-        }
-        case FramePacket::Cmd::Draw: {
-            glUseProgram(program_);
-            glUniform2f(locResolution_, c.rw, c.rh);
-            glUniform1i(locSDFMode_, c.sdfMode);
-            if (c.sdfMode != 0) {
-                // SDF per-draw uniform（录制侧已乘缩放，按模式语义原样下发）
-                if (locAAOn_ >= 0) glUniform1f(locAAOn_, c.aa);
-                if (locRectPos_ >= 0) {
-                    glUniform2f(locRectPos_, c.sx0, c.sy0);
-                    glUniform2f(locRectSize_, c.sw0, c.sh0);
-                    glUniform1f(locRadiusTL_, c.rtl);
-                    glUniform1f(locRadiusTR_, c.rtr);
-                    glUniform1f(locRadiusBR_, c.rbr);
-                    glUniform1f(locRadiusBL_, c.rbl);
-                    glUniform1f(locBorderThk_, c.thk);
-                }
-            }
-            // 页面坐标系 SDF（倾斜页面；随 Draw 命令快照，回放零状态）
-            if (c.pageOn == 1) {
-                if (locPageOn_ >= 0) glUniform1i(locPageOn_, 1);
-                if (locPageInv0_ >= 0) glUniform3f(locPageInv0_, c.pr0[0], c.pr0[1], c.pr0[2]);
-                if (locPageInv1_ >= 0) glUniform3f(locPageInv1_, c.pr1[0], c.pr1[1], c.pr1[2]);
-                if (locPageInv2_ >= 0) glUniform3f(locPageInv2_, c.pr2[0], c.pr2[1], c.pr2[2]);
-            } else if (locPageOn_ >= 0) {
-                glUniform1i(locPageOn_, 0);
-            }
-            glBindVertexArray(vao_);
-            glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(c.vCnt * sizeof(Vertex)),
-                         p.verts.data() + c.vOff, GL_STREAM_DRAW);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(c.iCnt * sizeof(uint32_t)),
-                         p.indices.data() + c.iOff, GL_STREAM_DRAW);
-            unsigned tex = whiteTex_;
-            if (c.textured) {
-                auto it = textures_.find(c.tex);
-                if (it != textures_.end()) {
-                    tex = it->second;
-                } else {
-                    // 诊断探针（字体偏差 bug 定位）：Draw 引用了映射中不存在
-                    // 的纹理 id → 静默回退白纹理（症状=文字消失/图案变白）。
-                    // 正常帧包顺序保证 CreateTex 先于引用它的 Draw 入包，命中
-                    // 此分支说明纹理命令与绘制命令跨包错序或包被丢弃
-                    UI_LOG_WARN("replay: draw unmapped tex %u (sdf=%d icnt=%u)",
-                                c.tex, c.sdfMode, c.iCnt);
-                }
-            }
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, tex);
-            glUniform1i(locTex_, 0);
-            glDrawElements(GL_TRIANGLES, (GLsizei)c.iCnt, GL_UNSIGNED_INT, nullptr);
-            glBindVertexArray(0);
-            // 格式与录制/直通对称：sdf=0（批绘制）无 rect 段——逐行
-            // diff 才不被格式伪差异干扰（vcrc/icrc 才是比较主体）
-            if (c.sdfMode != 0)
-                glTraceP("DRAW tex=%u icnt=%u vcrc=%08x icrc=%08x sdf=%d rect=%.1f,%.1f %.1fx%.1f r=%.1f",
-                         c.tex, c.iCnt,
-                         glTraceCrc((const uint8_t*)(p.verts.data() + c.vOff),
-                                    (size_t)c.vCnt * sizeof(Vertex)),
-                         glTraceCrc((const uint8_t*)(p.indices.data() + c.iOff),
-                                    (size_t)c.iCnt * sizeof(uint32_t)),
-                         c.sdfMode, c.sx0, c.sy0, c.sw0, c.sh0, c.rtl);
-            else
-                glTraceP("DRAW tex=%u icnt=%u vcrc=%08x icrc=%08x sdf=0",
-                         c.tex, c.iCnt,
-                         glTraceCrc((const uint8_t*)(p.verts.data() + c.vOff),
-                                    (size_t)c.vCnt * sizeof(Vertex)),
-                         glTraceCrc((const uint8_t*)(p.indices.data() + c.iOff),
-                                    (size_t)c.iCnt * sizeof(uint32_t)));
-            break;
-        }
-        }
-    }
-    // 上下文不在此归还：粘性绑定持续到 RenderThread 挂起/退出前的
-    // releaseThreadContext()（pause 协议负责）——逐包解绑的跨线程
-    // 迁移开销会使多线程模式零收益（见文件头粘性绑定注释）
-}
 
 } // namespace ui

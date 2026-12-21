@@ -1,0 +1,50 @@
+一句话：P2 骨架收尾——P2.2 共享边拓扑/拆分合并/虚线预览/最大化按钮/触屏长按，P2.3 悬浮窗 Screen + 共享模式开关 + 引用计数 + 统一多指 Pointer/悬停成对/焦点链 + 入口先判悬浮窗，P2.4 旧页 "test" 迁成 Space "text.test" 并删旧 handler + 迁移清单 + 项目根《引擎模块清单.md》；同步清 P1 旧账（同行 static 识别 + 白名单理由）与反散落裸值
+
+原因：独立检查 AI 的 P2 检查结论（E1/E3/E7/E9 PASS；E2/E4/E5/E6、N8 FAIL 及 P1 旧账）→ 整改要求补完 P2.2/P2.3/P2.4、补建《引擎模块清单.md》、清 P1 旧账、收口 screen 裸值
+
+改动：
+【P1 旧账 / 工具】
+- tools/check_rules.ps1：no-static-var 的 Test-StaticVarLine 增加「同行函数体内 static」扫描（Test-StaticDeclCandidate + 逐处 static 位置剥离注释）；-SelfTest no-static-var 扩为 Bad 6 例（含 Store& store() { static Store s; return s; }、int f(){ static int hits=0;…}）/ Good 7 例（含函数内 static const、注释里的 static）
+- tools/check_rules_whitelist.txt：新增 4 条同行 static 单例理由（WinHandlers_ModFile.cpp modfile::Store / WinHandlers_FileDoc.cpp filedoc::Store / WinHandlers_ColorPicker.cpp picker::PendingBind / WinHandlers_DevSetting.cpp optState）；新增 P2.2/P2.3 3 条（ScreenShare.cpp no-static-var 显式 service + no-bare-new 实例工厂；ScreenTestHost.cpp no-bare-new 宿主分配）
+【P2.2 共享边/顶点拓扑 + 拆分合并 + 预览最大化 + 触屏手势】
+- ScreenTypes.h：PointerPhase 末尾追加 PointerEnter=4 / PointerLeave=5；新增手势阈值单源 kLongPressSec=0.5 / kGestureSlopDp{8} / kDoubleClickSec=0.30 / kMergeCollapseRatio=0.04；尺寸字号常量收口 kSplitGrabWDp/kSplitGrabLDp/kStripPadDp/kAreaBtnDp/kAreaBtnGapDp/kAreaBtnMarginDp/kFocusRingDp/kPreviewDashDp/kPreviewGapDp/kPreviewLineDp/kStripTitlePx/kEmptyTextPx/kMergeHintPx/kFloatPadDp；PointerEvent 末尾追加 pointerType/fingerCount/local/host，pos 注释统一为「屏幕绝对 = 窗口客户区绝对坐标（逻辑像素，与 Input::mouse() 同源）」
+- Screen.h：末尾追加 SpaceInstance{id,type,state,refs,shared} / SharedVertex / SharedEdge{id,areaA,areaB,dir,v0,v1,ratio} / PointerTrack（每指针 id 独立：down/present/pos/downTime/pendingSplit/longPressed/captureArea/captureSplit/grab/lastSplit 双击判定）；Area 末尾追加 inst；Screen 末尾追加 timeSec/verts/edges/tracks/hoverArea/focusArea/previewSplit/previewRatio/previewMerge/previewMergeArea/myHostId；API 追加 mergeArea / screenRebuildTopology / screenStripRect / findSplitDef / focusStep / focusStepActive / screenPointerEvent / screenTick；screenUpdate 增 dt + 触摸触点表参数
+- Screen.cpp：screenRebuildTopology()（BSP 内部节点 → SharedEdge + 去重 SharedVertex；layoutScreen 末尾自动调用）；mergeArea(scr, id)（并入相邻 Area：外层分割改指向幸存 Area、删 split/area、releaseAreaInstance、rebuild+layout，根 Area 不参与）；focusStep（可见 Area 按 id 循环 + SpaceType.focus 通知）；addArea/splitArea/load 统一走 initAreaSpace；screenShutdown 走 releaseAreaInstance + screenForgetSharedHost + 清空新字段
+- ScreenSystem.cpp：鼠标按分割线 → 只画虚线预览（updateSplitPreview：previewSplit/previewRatio；拖到边 raw<4% 或 >96% → previewMerge + previewMergeArea）→ 松手 finishSplitDrag 才 setSplitRatio 或 mergeArea；双击分割线收拢（lastSplit 时间/位置判双击 → mergeArea(secondArea)）；Area 右上角按钮：拆分（splitArea 同类型 0.5）/ 最大化·还原（maximizeArea 切换、存 savedRects）；渲染：drawDashedLine / drawDashedRect（合并预览框住被吸收 Area + 「松开合并」提示 + 比例 % 提示）、拆分/最大化按钮图标、焦点环（accent）；触屏按分割线热区先挂起 pendingSplit，screenTick 长按 ≥ kLongPressSec 且位移 ≤ slop 才起拖（移动超容差取消）；多指：每 PointerTrack 独立捕获；hover Enter/Leave 成对（hoverPointer：hoverArea 变更发 Leave→Enter，内部 Move）；processCancel 只清捕获与预览不落比例
+【P2.3 共享窗口 + 统一输入路由 + 焦点链】
+- ScreenShare.cpp（新）：Excel 化 service：ScreenService{sharedMode, primary, hosts, nextInstId}（白名单登记）、SharedHost{scr,area,boundArea}；initAreaSpace / areaInstance / releaseAreaInstance（refs-1，>0 记「keep」，归零 shutdown+回收）/ bindShared（host 实例改为 target 实例 refs++，state 单份）/ unshareArea（拆独立实例）/ registerSharedHost / unregisterSharedHost / screenForgetSharedHost / setPrimaryScreen（sharedMode 开时重绑全部宿主）/ primaryScreen / setSharedMode（开→逐宿主 bindHost；关→逐宿主 unbindHost，日志 sharedMode -> 0/1）/ sharedMode / screenShareLog / focusStepActive；每个绑定/释放都打 [screen] 日志（宿主 id、实例 id、refs）
+- ScreenFloatWin.h/.cpp（新）：动态登记 WindowConfig "screen_float"（WIN_DRAGGABLE|WIN_RESIZABLE|WIN_FLOATING|WIN_HAS_CLOSE，460×360，titleBarH 32）+ handler_screen_float；FloatHost 存 win.getState<FloatHost>()，内容区 = Screen（1 Area "view.3d" + header 条带 26dp，myHostId = win.id）；render → layoutScreen + updateHeaderTitle（显示共享模式开/关）+ screenRender；click：点标题条带 = setSharedMode(!sharedMode())，否则 screenPointerEvent(Down) 返回 true 让 WindowManager 把 drag/release 转回（成对）；hover/drag/release/wheel/update 全部转 screenPointerEvent / screenTick；~FloatHost() → screenShutdown（释放本宿主引用，最后一个宿主才 shutdown）
+- WinHandlers_BusinessConfig.cpp：include ScreenFloatWin.h / Screen.h；RegisterBusinessHandlers() 首行调 screen::screenRegisterFloatingWindow()；buildBusinessKeyTable 增 Tab（258, KMOD_NONE）与 Shift+Tab（258, KMOD_SHIFT）两条 KeyBinding：KSCOPE_ONLY {"screen_demo"} → screen::focusStepActive(±1)（作用域限定档；文本焦点让位由 KeyRouter 既有判定）
+- ScreenSystem.cpp screenUpdate 入口先判悬浮窗：floatOnTop = g_winMgr.consumedThisFrame() || g_layerStack.hitTest(m) != nullptr → 底层 Screen 不接指针并补 hover Leave；wheelTaken = g_winMgr.wheelConsumed() 时不滚底层；触摸触点表（touchPos/touchIds/touchCount）：每触点 id+1 独立 track（present 首帧算 Down，消失补 Up）→ screenPointerEvent
+- UiMain.cpp：Cli 增 --screenshared（验证入口：启动后调用 ui::screen::setSharedMode(true) 并打日志）
+- SpaceRegistry.h：SpaceType 末尾追加 void (*focus)(Area&, void*, bool focused) = nullptr
+【P2.4 旧页迁移 + 文档】
+- SpaceTest.cpp（新）：SpaceType "text.test"（纯静态居中一行「测试win窗口」，字号 kTestTextPx=32 × content.h/720）
+- ScreenTestHost.h/.cpp（新）：AppContent "test" → Screen 单 Area 挂 "text.test"（init/resize/update/render/collectText/shutdown），日志 content 'test' migrated: Screen area0=text.test
+- app/AppContent.cpp：删除旧 testInit/testShutdown/testResize/testUpdate/testRender/testCollectText 六个函数；注册改为 screen::screenTest*（旧 handler 同批删净）
+- 平台+项目根 新增《旧页迁移清单.md》：已迁 "test"（旧 handler 已删）；未迁 main（MainUI + 5 PageHandler）、start（StartPage）、30+ 悬浮窗处理器（并存允许）
+- 项目根新增《引擎模块清单.md》（N8）：引擎模块总表 + P2 新增子系统登记（Screen 骨架 / screen_float / 内置 Space ×3 / 旧页迁移）
+- 文档同步：00-索引.md 挂迁移清单+引擎模块清单；检查方案-骨架爆改.md 增 P2.2~P2.4 完成基线；设计-骨架爆改计划.md 标 P2 全部完成（下一步 P3）；系统派发清单.md Screen 行扩到共享窗口/手势/焦点链；UI骨架规范.md §7.1 PointerEvent 字段与 pos 口径（屏幕绝对=窗口客户区绝对坐标）同步；平台↔项目根副本哈希一致
+【裸值收口（非红线建议项）】
+- SpaceView3d.cpp 增 kViewPadDp/kViewTitleHDp/kViewHintHDp/kViewInfoTopDp/kViewHintBottomDp/kViewTitlePx/kViewHintPx/kCubeHalf/kCubeLift/kGridHalf/kGridStep/kPerspDist/kPerspK/kDragYawPerPx/kDragPitchPerPx/kZoomPerScroll/kZoomMin/kZoomMax/kPitchMin/kPitchMax；SpaceProps.cpp 增 kPropsPadDp/kPropsRowHDp/kPropsTextPadDp/kPropsHintHDp/kPropsHintBottomDp/kPropsTextPx/kPropsHintPx/kPropsDividerPx；ScreenDemo.cpp kDemoHeaderStripDp；ScreenFloatWin.cpp kFloatTitleStripDp；ScreenSystem 全部改 ScreenTypes.h 常量
+
+系统文件改动单列理由（N7）：
+- ScreenShare.cpp / ScreenFloatWin.cpp / ScreenTestHost.cpp / SpaceTest.cpp 为 src/ui/screen 新增（CMake GLOB 自动纳入 ui_engine，未改 CMakeLists）
+- UiMain.cpp 仅加 --screenshared 验证入口（Cli 字段 + parse 一行 + 启动 setSharedMode(true) 一处，不涉业务帧序/快照/结构段）
+- WinHandlers_BusinessConfig.cpp 仅加 2 个 include + 1 行 screenRegisterFloatingWindow() 调用 + 2 条 Tab 键绑定表行（加表行，非改框架）
+- app/AppContent.cpp 仅删旧 test 处理器并改注册为 Screen 版（P2.4 迁移本身）
+- 未改 WindowManager / LayerStack / RegionSystem / WindowConfig 结构 / AppWindow
+
+验证：
+- 全量 clean 重编 build_p2_final.log：exit 0、errors 0、本工程 warnings 0（32 条全为 deps/lua-5.4/luaconf.h 第三方）
+- tools/check_rules.ps1 全量 exit 0（8 规则全 0；白名单压掉 70 条）；-SelfTest exit 0（no-static-var 6 坏例 + 7 好例）
+- 行数：src/ui/screen 最大 662 行（ScreenSystem.cpp）≤1000；全 src/ui/** 最大 967（WindowManager.cpp）
+- verify.ps1：核心 6 项 PASS（产物比源码新 / 进程存活 4s / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- Demo 日志实证（各跑 4~9 秒，未截图/未界面自动化）：
+  · --content screen_demo --contentafter 1.0 --open screen_float：demo layout loaded edges=1 verts=2；shared edge 0: area 0 | area 1 dir=V ratio=0.720 v0=(922,0) v1=(922,720)；float init: win=1 area=0 type=view.3d sharedMode=0（独立实例 instance=1 refs=1）
+  · 同上 + --screenshared：sharedMode -> 1；float init instance=1 refs=1 → primary screen -> demo (sharedMode=1) → space instance 1 refs=0 shutdown（独立实例被放下）→ shared host: host=1 area 0 (view.3d) -> primary area 0, instance 2 refs=2 → 主 Screen area0 instance=2 refs=2 shared=1、area1 props instance=3 refs=1
+  · 同上 + --backendswitchafter 2.8（重建）：float window host destroyed → space instance 2 (view.3d) release: refs=1 keep (hosts remain) → primary screen -> (null) → instance 2 refs=0 shutdown / instance 3 refs=0 shutdown；进程存活、crash.log=False、无 [E]
+  · --content test --contentafter 0.5：content: app 1 -> test；[screen] content 'test' migrated: Screen area0=text.test (1280x720)；进程存活无 [E]
+- 未肉眼验收（3D 视口/属性面板观感、拖分割线虚线预览手感、拖到边合并与双击收拢、拆分/最大化按钮点击、触屏长按拖线、悬浮窗共享同步观感、Tab 焦点环、属性开关点击）；未 commit 未 push
+
+遗留：P3 商业化补课（IME/焦点链完善/undo/多语言/高DPI/Android 等）待用户安排；旧页 main/start/悬浮窗 逐页迁 Space 见迁移清单 §2；白名单遗留 static 旧账待后续收编

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256">
+  <title>0-minixlu 图标（矢量）</title>
+  <defs>
+    <filter id="iconShadow" x="-15%" y="-15%" width="130%" height="135%"><feDropShadow dx="0" dy="3.2" stdDeviation="4.5" flood-color="#000000" flood-opacity="0.34"/></filter>
+    <filter id="glyphShadow" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="1.6" stdDeviation="1.8" flood-color="#000000" flood-opacity="0.30"/></filter>
+    <mask id="glyphMask" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256" style="mask-type:luminance">
+      <rect x="0" y="0" width="256" height="256" fill="#000000"/>
+      <path d="M 78 204 L 78 104 L 101.5 104 L 128 146 L 154.5 104 L 178 104 L 178 204 L 155 204 L 155 150 L 128 192 L 101 150 L 101 204 Z" fill="#ffffff"/>
+    </mask>
+    <linearGradient id="gBack" gradientUnits="userSpaceOnUse" x1="0" y1="28" x2="0" y2="232">
+      <stop offset="0" stop-color="#C26839"/><stop offset="1" stop-color="#B34208"/>
+    </linearGradient>
+    <linearGradient id="gFront" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="234">
+      <stop offset="0" stop-color="#FFB65E"/><stop offset="1" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="gGloss" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="110.8">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g filter="url(#iconShadow)">
+    <rect x="18" y="28" width="104" height="64" rx="18" fill="url(#gBack)"/>
+    <rect x="18" y="50" width="220" height="182" rx="24" fill="url(#gBack)"/>
+    <rect x="14" y="80" width="228" height="154" rx="26" fill="url(#gFront)"/>
+    <rect x="14" y="80" width="228" height="154" rx="26" fill="url(#gGloss)"/>
+    <g filter="url(#glyphShadow)"><g mask="url(#glyphMask)"><rect x="0" y="0" width="256" height="256" fill="#ffffff"/></g></g>
+  </g>
+</svg>

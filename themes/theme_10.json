@@ -3,296 +3,296 @@
   "colors": {
     "bg1": [
       10,
-      10,
-      10
+      7,
+      20
     ],
     "bg2": [
-      26,
-      15,
-      26
+      20,
+      10,
+      38
     ],
     "bg3": [
-      10,
-      10,
-      10
+      30,
+      15,
+      54
     ],
     "bg4": [
-      10,
-      10,
-      10
+      42,
+      20,
+      70
     ],
     "text": [
-      0,
-      255,
-      204
+      234,
+      246,
+      255
     ],
     "title": [
       255,
-      0,
-      255
+      79,
+      216
     ],
     "accent": [
       0,
-      255,
-      204
+      229,
+      255
     ],
     "accent2": [
       255,
-      0,
-      255
+      61,
+      242
     ],
     "btnBg1": [
-      26,
-      26,
-      46
+      0,
+      229,
+      255
     ],
     "btnBg2": [
-      13,
-      13,
-      26
+      0,
+      150,
+      199
     ],
     "btnHover1": [
-      42,
-      42,
-      74
+      89,
+      243,
+      255
     ],
     "btnHover2": [
-      26,
-      26,
-      46
+      0,
+      229,
+      255
     ],
     "btnPressed": [
-      13,
-      13,
-      26
+      0,
+      96,
+      128
     ],
     "btnText": [
-      0,
-      255,
-      204
+      8,
+      4,
+      16
     ],
     "btnBorder": [
-      0,
       255,
-      204
+      61,
+      242
     ],
     "btnHoverBorder": [
-      255,
       0,
+      229,
       255
     ],
     "inputBg": [
-      10,
-      10,
-      10
+      16,
+      9,
+      32
     ],
     "inputBorder": [
       0,
-      255,
-      204
+      229,
+      255
     ],
     "inputText": [
-      0,
-      255,
-      204
+      234,
+      246,
+      255
     ],
     "toggleOffBg": [
-      13,
-      13,
-      26
+      42,
+      20,
+      70
     ],
     "toggleOnBg": [
-      0,
       255,
-      204
+      61,
+      242
     ],
     "toggleOffBorder": [
       0,
-      255,
-      204
+      229,
+      255
     ],
     "toggleOnBorder": [
       255,
-      0,
-      255
+      138,
+      246
     ],
     "toggleOffSlider": [
-      0,
       255,
-      204
+      255,
+      255
     ],
     "toggleOnSlider": [
       255,
-      0,
+      255,
       255
     ],
     "sliderGroove": [
-      13,
-      13,
-      26
+      42,
+      20,
+      70
     ],
     "sliderHandle": [
       0,
-      255,
-      204
+      229,
+      255
     ],
     "sliderHandleBorder": [
       255,
-      0,
-      255
+      61,
+      242
     ],
     "checkBorder": [
       0,
-      255,
-      204
+      229,
+      255
     ],
     "checkBg": [
-      10,
-      10,
-      10
+      16,
+      9,
+      32
     ],
     "checkCheckedBg": [
-      0,
       255,
-      204
+      61,
+      242
     ],
     "checkCheckedBorder": [
       255,
-      0,
-      255
+      138,
+      246
     ],
     "tabBg": [
-      26,
-      26,
-      46
+      20,
+      10,
+      38
     ],
     "tabSelBg": [
       0,
-      255,
-      204
+      229,
+      255
     ],
     "tabText": [
-      0,
-      255,
-      204
+      210,
+      225,
+      255
     ],
     "tabSelText": [
-      10,
-      10,
-      10
+      8,
+      4,
+      16
     ],
     "menuBg": [
       10,
-      10,
-      10
+      7,
+      20
     ],
     "menuText": [
-      0,
-      255,
-      204
-    ],
-    "menuSelBg": [
-      26,
-      26,
-      46
-    ],
-    "menuSelText": [
-      255,
-      0,
+      210,
+      225,
       255
     ],
+    "menuSelBg": [
+      255,
+      61,
+      242
+    ],
+    "menuSelText": [
+      8,
+      4,
+      16
+    ],
     "toolbarBg": [
-      13,
-      13,
-      26
+      10,
+      7,
+      20
     ],
     "toolbarHoverBg": [
-      42,
-      42,
-      74
+      30,
+      15,
+      54
     ],
     "statusBg": [
       10,
-      10,
-      10
+      7,
+      20
     ],
     "statusText": [
       0,
-      255,
-      204
+      229,
+      255
     ],
     "groupBorder": [
-      0,
       255,
-      204
+      61,
+      242
     ],
     "groupTitleBg": [
+      20,
       10,
-      10,
-      10
+      38
     ],
     "groupTitle": [
-      255,
-      0,
+      234,
+      246,
       255
     ],
     "cardBg1": [
-      26,
-      26,
-      46
+      30,
+      15,
+      54
     ],
     "cardBg2": [
-      13,
-      13,
-      26
+      20,
+      10,
+      38
     ],
     "cardHoverBg1": [
       42,
-      42,
-      74
+      20,
+      70
     ],
     "cardHoverBg2": [
-      26,
-      26,
-      46
+      30,
+      15,
+      54
     ],
     "listBg": [
+      20,
       10,
-      10,
-      10
+      38
     ],
     "listBorder": [
       0,
-      255,
-      204
+      229,
+      255
     ],
     "listText": [
-      0,
-      255,
-      204
+      234,
+      246,
+      255
     ],
     "listSelBg": [
       255,
-      0,
-      255
+      61,
+      242
     ],
     "useGradient": true,
     "antialias": true,
-    "btnRadius": 8,
-    "inputRadius": 6,
-    "toggleW": 60,
-    "toggleH": 32,
-    "toggleRadius": 12,
-    "toggleStyle": 1,
-    "checkRadius": 2,
-    "tabRadius": 6,
-    "groupRadius": 8,
-    "cardRadius": 8
+    "btnRadius": 14,
+    "inputRadius": 12,
+    "toggleW": 56,
+    "toggleH": 30,
+    "toggleRadius": 14,
+    "toggleStyle": 3,
+    "checkRadius": 6,
+    "tabRadius": 14,
+    "groupRadius": 14,
+    "cardRadius": 14
   },
   "texts": {
     "windowTitle": "赛博朋克",
     "titleText": "赛博朋克 UI 模板",
-    "statusMsg": "系统已接入网络",
+    "statusMsg": "阳光明媚",
     "demoGroupTitle": "交互控件演示",
     "hSliderLabel": "水平滑动条：",
     "vSliderLabel": "垂直滑动条：",
@@ -302,9 +302,9 @@
     "comboLabel": "下拉选择：",
     "tab1Title": "概览",
     "tab2Title": "列表",
-    "tab1Content": "霓虹光影交织的未来界面",
+    "tab1Content": "清凉夏日风格，蓝天与阳光",
     "refreshBtnText": "刷新样式",
-    "fontName": "Courier New",
+    "fontName": "Segoe UI",
     "loginTitle": "登录",
     "loginIcon": "[USER]",
     "settingsTitle": "设置",

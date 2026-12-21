@@ -1,0 +1,24 @@
+一句话：接入 plume-ui 图标（tools/folder_icons/out/b）——exe 资源管理器图标 + GLFW 窗口/任务栏图标 + 顶栏左侧 app_icon.png，三处同一张（紫色圆角方块白鸽）
+
+原因：临时任务；out\b\plume-ui_256 为项目使用图标（对齐 Vastbox 既有 res/app.rc + 顶栏 app_icon.png 接法）
+
+改动：
+- 新增 res/app.ico（复制自 tools/folder_icons/out/b/plume-ui.ico，41770 字节，多尺寸 256/128/64/48/32/24/16）
+- 新增 res/app.rc：`1 ICON "app.ico"`（exe 首图标 → 资源管理器/桌面/文件属性）+ `GLFW_ICON ICON "app.ico"`（GLFW deps/glfw-src/src/win32_window.c:1442 按名 LoadImageW(L"GLFW_ICON") → 窗口类图标 → 窗口/任务栏/Alt-Tab）
+- 新增 assets/images/ui/app_icon.png（复制自 out\b\plume-ui_256.png，22605 字节；sync_runtime_assets 每次构建同步到 0-Release/assets）
+- CMakeLists.txt：set_target_properties(sandbox_workshop ...) 之后新增 if(WIN32) 块：target_sources(sandbox_workshop PRIVATE res/app.rc) + set_source_files_properties(app.rc COMPILE_FLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/res")（照 Vastbox 同款 4 行）
+- src/app/AppWindow.cpp 顶栏绘制：左侧图标改为 g_images.load(dev, "assets/images/ui/app_icon.png", (int)(isz*3.0f)) → ok 则 g_images.draw(dev, appIcon, g.iconR, 1.0f)；读不到才回退原主题色圆角方块（保留兜底）
+
+系统文件改动单列理由（N7）：
+- CMakeLists.txt：仅追加 WIN32 图标资源编译块（windres 编 res/app.rc），不动其它目标/源列表
+- AppWindow.cpp：仅顶栏「左侧图标」绘制一处（主题色方块 → app_icon.png + 回退）
+
+验证：
+- cmake --build 0-Release：exit 0、0 error、0 warning（Re-configure 后自动用 windres 编 res/app.rc → CMakeFiles/sandbox_workshop.dir/res/app.rc.obj 84666 字节；exe 1:14:43）
+- objdump -h sandbox_workshop.exe：存在 `.rsrc` 段（00014c78 @ 0x1407e4000）
+- [System.Drawing.Icon]::ExtractAssociatedIcon(sandbox_workshop.exe) 提取 32x32 预览 = 紫色圆角方块白鸽（即 out\b\plume-ui 图标）✓
+- 0-Release/assets/images/ui/app_icon.png 已同步（1:11:26，22605 字节）
+- 4 秒冒烟：alive=True、Responding=True、日志 [E]=0、crash.log=False
+- check_rules.ps1 全量扫描 exit 0
+- 未肉眼验收（资源管理器大图标/任务栏/Alt-Tab/顶栏 app_icon 显示效果；未截图）；未 commit 未 push
+（首次构建曾因残留 sandbox_workshop 进程占用 objects.a 报 CMake "File can't be removed and still exist"，结束该进程后重编成功）

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256">
+  <title>0-minixlu 图标（矢量）</title>
+  <defs>
+    <filter id="iconShadow" x="-15%" y="-15%" width="130%" height="135%"><feDropShadow dx="0" dy="3.2" stdDeviation="4.5" flood-color="#000000" flood-opacity="0.34"/></filter>
+    <filter id="glyphShadow" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="1.6" stdDeviation="1.8" flood-color="#000000" flood-opacity="0.30"/></filter>
+    <mask id="glyphMask" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256" style="mask-type:luminance">
+      <rect x="0" y="0" width="256" height="256" fill="#000000"/>
+      <path d="M 78 204 L 78 104 L 101.5 104 L 128 146 L 154.5 104 L 178 104 L 178 204 L 155 204 L 155 150 L 128 192 L 101 150 L 101 204 Z" fill="#ffffff"/>
+    </mask>
+    <linearGradient id="gTile" gradientUnits="userSpaceOnUse" x1="0" y1="22" x2="0" y2="234">
+      <stop offset="0" stop-color="#FFB65E"/><stop offset="1" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="gTileGloss" gradientUnits="userSpaceOnUse" x1="0" y1="22" x2="0" y2="111.04">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.26"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g filter="url(#iconShadow)">
+    <rect x="22" y="22" width="212" height="212" rx="50" fill="url(#gTile)"/>
+    <rect x="22" y="22" width="212" height="212" rx="50" fill="url(#gTileGloss)"/>
+    <rect x="26.5" y="26.5" width="203" height="203" rx="45.5" fill="none" stroke="#ffffff" stroke-opacity="0.30" stroke-width="2.2"/>
+    <g transform="translate(128 127) scale(1.22) translate(-128 -156)">
+      <g filter="url(#glyphShadow)"><g mask="url(#glyphMask)"><rect x="0" y="0" width="256" height="256" fill="#ffffff"/></g></g>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,12 @@
+一句话：把 F 盘 4 个项目文件夹图标的生成脚本（栅格 ico 版 + SVG 矢量版）及产物收存到 tools\folder_icons\，以后随时可重跑
+
+原因：用户要求把图标生成算法脚本移进 Plume-UI+ 项目，怕以后要用忘记（不是引擎功能改动，只是 tools 收存）
+
+改动：
+- 新增 tools\folder_icons\make_icons.py · Pillow 纯程序化绘制 4 个项目（0-AIStation 蓝·芯片 / 0-minixlu 橙·M / 0-Plume-UI 紫·鸟.png / 0-Vastbox 绿·方块）的文件夹图标：方案 A 彩色文件夹造型 + 方案 B 圆角方块造型；输出多尺寸 .ico（256/128/64/48/32/24/16）与 256px png、预览图；`--apply a|b` 可写入 F:\ 四个项目根目录（folder-icon.ico + desktop.ini + 文件夹只读属性 + 刷新图标缓存）
+- 新增 tools\folder_icons\make_icons_svg.py · 同一套设计的 SVG 矢量版（路径 / 渐变 / 蒙版 / 滤镜；「AI」字样由 fontTools 转路径；0-Plume-UI 徽记直接嵌 F:\0-Plume-UI\Plume-UI+\0-Release\assets\images\icons\white\鸟.png 的透明通道）；`--render` 用无头 Edge 渲染 512px 预览并拼对比图
+- 新增 tools\folder_icons\out\ · 两套方案 8 个 .ico + 8 个 256px png + out\svg\a|b 8 个 .svg
+- 新增 tools\folder_icons\预览\ · 方案 A/B 预览、矢量版预览、对比图（均由上述脚本生成）
+
+验证：在 tools\folder_icons\ 下从新位置重跑 `python make_icons.py` 和 `python make_icons_svg.py --render` 均成功（EXIT=0），产物重新生成；纯脚本收存、未改引擎源码、未编译
+遗留：F:\ 四个项目根目录还没应用图标（用户选定方案 A 或 B 后，在 tools\folder_icons\ 下跑 `python make_icons.py --apply a` 或 `--apply b`）

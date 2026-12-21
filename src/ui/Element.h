@@ -9,6 +9,7 @@
 namespace ui {
 
 void drawRect(RenderDevice* dev, const Rect& r, const Color& c);
+void fillRectAA(RenderDevice* dev, const Rect& r, const Color& c);   // 同上但软边 AA（SDF 半径 0）
 void drawBorder(RenderDevice* dev, const Rect& r, const Color& c, float thickness);
 void drawText(RenderDevice* dev, Font* font, const char* utf8,
               const Vec2& pos, const Color& c, float scale = 1.0f);
@@ -34,7 +35,7 @@ void drawBottomShadow(RenderDevice* dev, const Rect& r, float blur, float offset
 void drawGradientRect(RenderDevice* dev, const Rect& r, const Color& top, const Color& bottom);
 void drawRoundedGradientRect(RenderDevice* dev, const Rect& r, const Color& top, const Color& bottom, float radius);
 void drawRoundedGradientRectH(RenderDevice* dev, const Rect& r, const Color& left, const Color& right, float radius);
-// 四角独立圆角的水平渐变矩形（滑条/进度「只圆起点端」的填充单源）：
+// 四角独立圆角的水平渐变矩形（滑条/进度"只圆起点端"的填充单源）：
 // 进度填充应从轨道起点端继承圆角、终点端保持直角，四角同圆会把左端盖成方角。
 void drawCornerRadiiGradientRectH(RenderDevice* dev, const Rect& r, const Color& left, const Color& right,
                                   float tl, float tr, float br, float bl);
@@ -48,6 +49,51 @@ void fillTriangle(RenderDevice* dev, float x1, float y1, float x2, float y2, flo
 void fillEllipse(RenderDevice* dev, float cx, float cy, float rx, float ry, const Color& c);
 void drawEllipseOutline(RenderDevice* dev, float cx, float cy, float rx, float ry, float penWidth, const Color& c);
 void fillPolygon(RenderDevice* dev, const Vec2* pts, int count, const Color& c);
+// 圆角正 n 边形（SDF 模式 9 的系统原语，白板「矢量图」唯一入口）：
+//   c/half = 元素中心与半宽高（屏幕坐标，沿元素自身两轴）；angDeg = 元素世界旋转角；
+//   sides = 边数 3..64；startDeg = 首顶点角（-45 方 / -90 三角与多边形）；
+//   roundPx = 四角圆润半径（像素）；aa = 该元素专属抗锯齿（走系统 SDF AA 开关）。
+// 距离场、旋转、圆润、抗锯齿全部由渲染系统负责，业务禁止自搓顶点或羽化环。
+void fillRoundedPolygon(RenderDevice* dev, const Vec2& c, const Vec2& half,
+                        float angDeg, int sides, float startDeg, float roundPx,
+                        bool aa, const Color& col);
+// 圆角正 n 边形阴影（SDF 模式 10，白板矢量图专用）：参数同 fillRoundedPolygon，
+//   额外 blur=模糊宽度(像素)、offsetY=竖直偏移(像素)、col=阴影色(通常黑+alpha)。
+//   阴影形状与矢量图实体一致（多边形 SDF），不会像 drawShadow（圆角矩形 SDF）那样
+//   在实体边缘外露出不透明黑底。
+void drawShadowPolygon(RenderDevice* dev, const Vec2& c, const Vec2& half,
+                       float angDeg, int sides, float startDeg, float roundPx,
+                       float blur, float offsetY, const Color& col);
+
+// 白板「预置外轮廓图形」（SDF 模式 11 的唯一入口，2026-12-05 新增）：
+//   code = kPresetStar(五角星) / kPresetArrow(箭头)；形状顶点与距离场都在渲染系统里，
+//   业务只给形状码。圆润沿用同一套「像素半径 = 比例 × 短半轴」，四角同值、内凹角同值，
+//   旋转沿用元素世界旋转角；pr 上限由本函数夹到短半轴的 50%（再大就糊成一团）。
+constexpr int kPresetStar  = 1;
+constexpr int kPresetArrow = 2;
+void fillPresetShape(RenderDevice* dev, const Vec2& c, const Vec2& half,
+                     float angDeg, int code, float roundPx, bool aa, const Color& col);
+// 同形状阴影（SDF 模式 11，blur>0 走渐变口径），形状与实体一致，不露圆角矩形黑底。
+void drawShadowPresetShape(RenderDevice* dev, const Vec2& c, const Vec2& half,
+                           float angDeg, int code, float roundPx,
+                           float blur, float offsetY, const Color& col);
+
+// 四角独立圆角矩形（可旋转，2026-12-05）：白板「方形」逐角圆润的唯一入口。
+//   复用系统现成的四角圆角矩形距离场（SDF 模式 1/3），只多传一个元素旋转角；
+//   tl/tr/br/bl 直接是像素半径，每个角互不影响（0 = 该角直角）。
+//   四角顺序与方形顶点顺序一致：右上 → 右下 → 左下 → 左上。
+void fillCornerRect(RenderDevice* dev, const Vec2& c, const Vec2& half, float angDeg,
+                    float tl, float tr, float br, float bl, bool aa, const Color& col);
+// 同形状阴影（SDF 模式 3 + 旋转），blur = 模糊宽度（像素）。
+void drawShadowCornerRect(RenderDevice* dev, const Vec2& c, const Vec2& half, float angDeg,
+                          float tl, float tr, float br, float bl,
+                          float blur, float offsetY, const Color& col);
+// 贴图四边形（元件）：图铺满元素框，可旋转、UV 含翻转，只走一次 drawTriangles。
+// 贴图自己的边缘平滑不再由元素做——整帧统一交给 FSAA 后处理（present 前一趟）。
+//   c/half = 元素框中心与半宽高（屏幕坐标，沿自身两轴）；angDeg = 元素世界旋转角；
+//   uv[4] = 四角 UV（含翻转，顺序同屏幕四角：左上→右上→右下→左下）。
+void drawSprite(RenderDevice* dev, uint32_t tex, const Vec2& c, const Vec2& half,
+                float angDeg, const Vec2 uv[4], const Color& col);
 void fillPolygonConcave(RenderDevice* dev, const Vec2* pts, int count, const Color& c);
 void drawPolygonOutline(RenderDevice* dev, const Vec2* pts, int count, float penWidth, const Color& c);
 void fillPie(RenderDevice* dev, float cx, float cy, float rx, float ry, float startAngleDeg, float sweepAngleDeg, const Color& c);
@@ -55,36 +101,6 @@ void drawArcEllipse(RenderDevice* dev, float cx, float cy, float rx, float ry, f
 void drawDiagonalGradientRect(RenderDevice* dev, const Rect& r, const Color& c1, const Color& c2);
 void drawHorizontalGradientRect(RenderDevice* dev, const Rect& r, const Color& left, const Color& right);
 void fillRadialGradientCircle(RenderDevice* dev, float cx, float cy, float maxR, const Color& centerColor, const Color& edgeColor);
-
-// ============================================================
-// 带偏心圆洞的径向渐变圆盘（甜甜圈菜单盘面唯一实现）
-//
-// 场景：圆盘上要「挖掉」一块圆形区域，透出下方背景（等价 CSS mask-image
-//   radial-gradient 挖洞）。引擎没有 alpha 擦除/mask 能力 → 真穿透只能靠
-//   「洞内不产生面片」，故按极角求边界后作扇三角化：
-//   对每个极角 θ，从盘心射一条射线，求它与洞圆的最近交点 t（射线-圆二次
-//   方程），边界半径取 min(R, t) —— 洞咬盘沿的那段自然退到洞的圆孤上，
-//   其余段仍是盘沿。整条边界对盘心星形（洞心在盘外），扇形三角化成立。
-// 顶点色：按「边界半径 / R」在 centerColor→edgeColor 间插值（径向渐变）。
-// 前提：洞圆必须与盘沿相交（|h| + hr > R > |h| - hr）。这正是环形菜单
-//   光钮的形态（光钮中心在盘沿外一点，洞比光钮大一圈 → 留出透明空隙）。
-//   洞整块内嵌盘内（环形）不属本原语能力，此时退化为实心整盘。
-// 参数均为屏幕像素；调用方负责乘 g_uiCtx.scale。
-// ============================================================
-void fillRadialDiscWithHole(RenderDevice* dev, float cx, float cy, float R,
-                            float holeCx, float holeCy, float holeR,
-                            const Color& color);
-
-// ============================================================
-// 垂直线性渐变实心圆（上亮下暗）
-//
-// 场景：光钮/球体这类「有体积感」的圆形按钮，需要 CSS linear-gradient(180deg)
-//   的效果；fillRadialGradientCircle 是同心径向渐变，做不到上下分色。
-// 实现：三角扇 96 段，顶点色按 y 在 top→bottom 间插值，单次 drawTriangles。
-// 参数均为屏幕像素；调用方负责乘 g_uiCtx.scale。
-// ============================================================
-void fillVerticalGradientCircle(RenderDevice* dev, float cx, float cy, float r,
-                                const Color& top, const Color& bottom);
 
 
 

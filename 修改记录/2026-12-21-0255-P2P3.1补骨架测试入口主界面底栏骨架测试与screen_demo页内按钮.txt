@@ -1,0 +1,42 @@
+一句话：补 P2/P3.1 界面测试入口——主界面底栏新增「骨架测试」按钮（→ AppContent "screen_demo"），screen_demo 主 Screen 的 3D 视口右上新增三按钮（← 返回主页 / 打开共享悬浮窗 / 共享模式 开·关），P2 骨架 + 共享窗口 + P3.1 焦点链不用命令行即可亲手测试
+
+原因：用户问「之前 P1、P2 怎么没有测试的」——P2/P3.1 之前只有 `--content screen_demo` / `--open screen_float` 命令行入口，没有界面按钮（与 IME 测试页同样缺口）；P1 属内部拆雷/收编，无界面功能可点，验收靠 check_rules + 编译 + 冒烟
+
+改动（写代码前读过的真实声明：文件:行 + 签名）：
+- ui/MainUI.h:52-58 `static const BottomBtnConfig BOTTOM_BTNS[]`（追加按钮行）
+- ui/MainUI.cpp:186 `void MainUI::runBottomAction(int btnIdx)`（既有 `content:` 分支已支持）
+- ui/screen/Screen.h:163-164 `void setSharedMode(bool on);` / `bool sharedMode();`、:162 `Screen* primaryScreen();`
+- ui/win/WindowManager.h:66 `int openWindow(const char* configId);`
+- app/AppWindow.h:153 `void requestContentSwitch(const std::string& name);`
+- ui/screen/Screen.h:179 `void screenRender(Screen& scr, RenderDevice* dev, float scale);`（Space 回调契约见 SpaceRegistry.h:23 `struct SpaceType`）
+
+改动明细：
+- src/ui/MainUI.h：BOTTOM_BTNS 追加 `{u8"骨架测试", "content:screen_demo", false}`（底栏第 5 枚按钮，主界面所有 tab 可见；第 4 枚为上一轮「IME测试」）。
+- src/ui/screen/SpaceView3d.cpp（P2/P3.1 手工测试入口，仅主 Screen 宿主显示，悬浮窗宿主不显示）：
+  · 常量 kViewBtnWDp{104}/kViewBtnHDp{26}/kViewBtnGapDp{6}/kViewBtnCount{3}；View3dState 末尾追加 `int hoverBtn = -1`。
+  · `inPrimaryScreen(const Area&)`：`primaryScreen()->areas` 指针命中判定（主页面 screen_demo=true，screen_float 等宿主=false）。
+  · `view3dBtnRect(const Area&, int i)`：右上角从右向左三按钮矩形（渲染/命中几何单源）：0「← 返回主页」、1「打开共享悬浮窗」、2「共享模式：开/关」。
+  · view3dRender：primary 时 `wctl::drawBtnSecondary` 画三按钮（hover 高亮）；底部提示行补「Tab/Shift+Tab 焦点环 · Enter/Space 激活 · 右上按钮…」。
+  · view3dClick：primary 时按钮优先于拖拽旋转——0 → `currentApp()->requestContentSwitch("main")`（日志 `[demo] click back -> content main`）；1 → `g_winMgr.openWindow("screen_float")`（日志 `[demo] click open screen_float`）；2 → `setSharedMode(!sharedMode())`（日志 `[demo] click shared mode -> on/off`，ScreenShare 内 `[screen] sharedMode -> 1/0`）。
+  · view3dHover：更新 hoverBtn；view3dCollect 补按钮文案预热。
+  · include +WindowManager.h +AppWindow.h。
+- 文档回填（平台+根同步）：检查方案-P3商业化补课.md §2 P3.1 待肉眼验收补界面入口；§2.5 新增 E8「P2/P3.1 界面测试入口」（按钮/日志/实证）、手工验收步骤追加第 9 条（底栏「骨架测试」→ screen_demo 全套手工操作与期望效果）、N6/N7 补 SpaceView3d 与 MainUI 改动、§3 命令补界面入口验证；引擎模块清单.md §2 新增「P2/P3.1 界面测试入口」行；系统派发清单.md 页面骨架行补测试入口按钮说明。
+
+系统文件改动单列理由（N7）：
+- MainUI.h：底栏按钮表 +1 行（配置表驱动新增入口）。
+- SpaceView3d.cpp：主 Screen 宿主右上 3 个测试按钮（inPrimaryScreen 判定 + view3dBtnRect 几何单源 + hover/click 分支）——demo 测试空间自身文件。
+- 未改 WindowManager / LayerStack / RegionSystem / WindowConfig / WindowInstance；AppWindow/ScreenSystem 等未动（AppWindow 改动为上轮）。
+
+验证：
+- 全量 clean 重编 build_p3_2_r3_final.log：exit 0、0 error、本工程 0 warning（32 条 lua baseline）；exe 02:54:12
+- tools/check_rules.ps1 全量 exit 0（违规 0，白名单压掉 74）；-SelfTest exit 0
+- 行数：SpaceView3d.cpp 283、MainUI.cpp 471；全 src/ui/** ≤1000
+- verify.ps1：核心 6 项 PASS（产物比源码新 / 进程存活 / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- 默认主界面（含底栏 5 个按钮）启动 5.5s：alive=True、无 [E]
+- `--content screen_demo --contentafter 0.5`（5.5s alive=True、无 [E]）：`content: app 1 -> screen_demo` + `[screen] demo layout loaded: id=demo areas=2 splits=1 ratio=0.720` + `demo primary ready`
+- `--content screen_demo --contentafter 1.0 --focustest 2.0`（5.5s alive=True、无 [E]）：`focustest before: items=3 current=(none)` → `focustest after: items=3 current=0:0:view3d`（入口改动未破坏 P3.1 焦点链）
+- 未肉眼验收（底栏「骨架测试」点击进入 screen_demo、3D 视口右上三按钮的外观/点击/打开共享悬浮窗/共享模式切换/返回主页、提示行文字截断情况；按钮 click 分支与 `--content screen_demo`/`--open screen_float`/`--screenshared` 同链路，未做界面自动化）；未 commit 未 push
+
+备份：F:\0-Plume-UI\备份\Plume-UI-engine-20261221-P3.2-r3（完整工程快照，不含 0-Release；src 哈希一致）
+
+遗留：P3.3~P3.8 待开工；P1 无界面测试项（拆雷/收编，靠 check_rules 全量 + SelfTest + clean 编译 + verify 冒烟验证，无新增界面功能可点）；真实肉眼验收待用户按 检查方案 §2.5 手工步骤 1~9 条执行

@@ -16,6 +16,7 @@
 // 分割位置存模块 State（splitX/splitY 屏幕坐标，系统拖动直写）。
 // ============================================================
 #include "WinHandlers.h"
+#include "core/Text.h"
 #include "UiContext.h"
 #include "SplitterSystem.h"
 #include "WindowButtons.h"

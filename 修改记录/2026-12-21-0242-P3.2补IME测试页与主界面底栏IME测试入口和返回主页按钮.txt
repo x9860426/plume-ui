@@ -1,0 +1,43 @@
+一句话：P3.2 补手工验收页——新增 AppContent "ime_test"（Screen 单 Area Space "ime.test"：3 个输入框 + 实时 preedit/光标状态区）+ 主界面底栏「IME测试」入口按钮 + 测试页「← 返回主页」按钮，用户不用命令行即可亲手测 IME 中文输入
+
+原因：用户反馈「预览页面没有按钮进入测试页，怎么亲手测试」（不能只靠 --imetest 脚本 / CLI）；检查方案 P3.2 Gate 要求手工验收，需 UI 内可点入口 + 列表化验收步骤（已写入 检查方案 §2.5）
+
+改动（写代码前读过的真实声明：文件:行 + 签名）：
+- app/AppContent.h:31 `struct AppContentHandler { const char* name; void (*init)(AppWindow* app); ... }`、:45 `void registerAppContent(const AppContentHandler& h);`
+- ui/win/WinControls.h:157 `void drawInput(RenderDevice* dev, const Rect& r, const char* value, ...)`、:107 `void drawBtnSecondary(RenderDevice* dev, const Rect& r, const char* utf8, bool hover, float alpha, float px = 0.0f, int id = 0);`
+- ui/win/TextInputSystem.h:93 `void requestFocus(int ownerKind, int ownerId, EditText& t);`、:136 `void placeCaret(EditText& t, const Rect& box, float mouseX);`
+- ui/win/TextInputSystem.h:152-159 preedit()/preeditCaret()/composing()/noteCaretPos()/caretPos()
+- ui/screen/SpaceRegistry.h:23 `struct SpaceType { const char* id; ... }`、:50 `REGISTER_SPACE`
+- app/AppWindow.h:153 `void requestContentSwitch(const std::string& name)`
+
+改动明细：
+- 新增 src/ui/screen/SpaceImeTest.cpp（259 行）+ src/ui/screen/ScreenImeTest.h（20 行）/ ScreenImeTest.cpp（91 行）：Space "ime.test" + AppContent "ime_test"（Screen 单 Area，同 ScreenTestHost 宿主驱动 screenUpdate/screenRender）。
+  · 页面：标题「IME 中文输入测试页（P3.2）」+ 右上「← 返回主页」按钮（imeBackRect） + 4 行操作说明 + 3 个输入框（① 通用 TEXT_ANY 64B / ② 数字 TEXT_INT 16B / ③ 长文本 TEXT_ANY 128B，全部 `wctl::drawInput` + `TextInputSystem::requestFocus/placeCaret/caretOn`，不自绘光标/不自管焦点）+ 每行 `buf/caret` + 底部实时状态区（焦点框 / `hasFocus composing preedit preeditCaret` / 光标几何 `x y h valid`）。
+  · imeTestClick（:198）：返回按钮 → `currentApp()->requestContentSwitch("main")`（日志 `[imetest-page] click back -> content main`）；输入框 → requestFocus(TEXT_OWNER_PAGE,0,edit)+placeCaret（日志 `[imetest-page] click input N -> focus=1 caret=K`）；点空白 → blurAll（日志 `click blank -> blurAll`）。
+  · imeTestShutdown：先 `g_winMgr.textInput().blurAll()` 再 delete（焦点指针不悬垂；切页同路）。imeTestHover 更新返回按钮 hover。
+- src/ui/screen/BuiltinSpaces.h：+extern kSpaceImeTest 1 行；SpaceRegistry.cpp：registerBuiltinSpaces +REGISTER_SPACE(kSpaceImeTest) 1 行。
+- src/app/AppContent.cpp：include ScreenImeTest.h；registerBuiltinAppContents 注册 `"ime_test"`（1 行，同 screen_demo 形态）。
+- src/ui/MainUI.h：BOTTOM_BTNS 追加 `{u8"IME测试", "content:ime_test", false}`（:58，底栏第 4 枚按钮，所有 tab 可见）。
+- src/ui/MainUI.cpp：include ../app/AppWindow.h；runBottomAction（:196-199）新增 `content:` 动作前缀 → `currentApp()->requestContentSwitch(action + 8)`（框架其它零改，动作表配置驱动）。
+- tools/check_rules_whitelist.txt：+2 条 no-bare-new（SpaceImeTest.cpp / ScreenImeTest.cpp，理由：screen 系统内部 Space/宿主视图 init/shutdown new/delete）。
+- 文档回填（平台+根同步）：检查方案-P3商业化补课.md §2.5 E7 补「主界面底栏「IME测试」按钮 / 返回主页」入口与实证、手工验收步骤第 1 步改为无需命令行（点底栏按钮进入）、N6/N7 补新文件与 MainUI 改动、§3 命令补按钮入口；引擎模块清单.md P3.2 行补测试页与入口；系统派发清单.md IME 行补入口。
+
+系统文件改动单列理由（N7）：
+- MainUI.h/.cpp：底栏按钮表 +1 行 + `content:` 动作分支 4 行 + 1 include（配置表驱动新增入口，不改框架其它逻辑）。
+- AppContent.cpp：+1 include + 注册 `"ime_test"` 1 行。
+- SpaceRegistry.cpp / BuiltinSpaces.h：+1 行 Space 注册 / extern。
+- check_rules_whitelist.txt：+2 条 no-bare-new（screen 系统内部新文件）。
+- 未改 WindowManager / LayerStack / RegionSystem / WindowConfig / WindowInstance（哈希与 P3.1-r2 备份一致）；SpaceImeTest/ScreenImeTest 为新增文件。
+
+验证：
+- 全量 clean 重编 build_p3_2_r2_final.log：exit 0、0 error、本工程 0 warning（32 条 lua baseline）；exe 02:40:36
+- tools/check_rules.ps1 全量 exit 0（违规 0，白名单压掉 74）；-SelfTest exit 0
+- 行数：SpaceImeTest.cpp 259、ScreenImeTest.cpp 91、MainUI.cpp 471；全 src/ui/** ≤1000
+- verify.ps1：核心 6 项 PASS（产物比源码新 / 进程存活 / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- 默认启动（主界面含新底栏按钮）：4.5s alive=True、无 [E]、启动 `ime: detached (no text focus)`（新按钮显示主界面渲染未崩）
+- `--content ime_test --contentafter 0.5`（4.5s alive=True、无 [E]）：`content: app 1 -> ime_test` → `[screen] content 'ime_test': Screen area0=ime.test (1280x720) —— 点输入框后用中文输入法测试`
+- 未肉眼验收（底栏「IME测试」按钮点击、测试页布局/输入框点击获焦/组合串/候选窗/上屏/取消/返回主页 的观感；点击按钮走 requestContentSwitch 与 --content 同一条链，未做界面自动化）；未 commit 未 push
+
+备份：F:\0-Plume-UI\备份\Plume-UI-engine-20261221-P3.2-r2（完整工程快照，不含 0-Release；src 哈希一致）
+
+遗留：P3.3~P3.8 待开工；真实中文输入法下的组合串/候选窗定位/上屏/取消观感待用户按 检查方案 §2.5「手工验收步骤」1~8 条亲手验收

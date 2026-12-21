@@ -42,7 +42,6 @@ static const char* DD_ITEMS[]   = { u8"海洋蓝", u8"翡翠绿", u8"落日橙",
 static constexpr int DD_COUNT   = 4;
 static const char* SEG_LABELS[] = { u8"列表", u8"网格", u8"卡片" };
 static constexpr int SEG_COUNT  = 3;
-static constexpr int SEG_LABEL_Y_OFF = 20;   // 标签行高（逻辑 px）
 
 // 本页滚动区域逻辑名（RegionSystem 内按 winId+id 续期，切页自动失活）
 static const char* REGION_ID = "overview_main";
@@ -278,6 +277,7 @@ void RegisterOverviewPage(PageHandlerRegistry& reg) {
     h.click   = clickOverview;
     h.hover   = hoverOverview;
     h.collect = collectOverview;
+    h.scrollRegionId = overview::REGION_ID;
     reg.registerHandler("page_overview", h);
 }
 

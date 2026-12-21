@@ -1,5 +1,6 @@
 // AI生成
 #include "LayerStack.h"
+#include "core/Text.h"
 #include "UiContext.h"
 #include "HandlerRegistry.h"
 #include "RegionSystem.h"
@@ -10,7 +11,8 @@
 #include "WinControls.h"
 #include "../Element.h"
 #include "../Theme.h"
-#include "../../core/Assets.h"
+#include "core/Assets.h"
+#include "UiEngineContext.h"
 #include <algorithm>
 #include <cmath>
 #include <nlohmann/json.hpp>
@@ -19,8 +21,6 @@ namespace ui {
 
 // 淡入淡出速度（每秒透明度变化量；对齐参考实现 0.08/帧@60fps ≈ 4.8/s）
 static constexpr float FADE_SPEED = 5.0f;
-// 新窗口级联偏移步长（像素，避免多窗完全重叠）
-static constexpr float CASCADE_STEP = 24.0f;
 
 // 旧全局单例 g_layerStack 已删除：多应用架构后每应用独立
 // （AppFwd.h 宏转发到 AppManager 当前应用的 layerStack 成员）
@@ -94,7 +94,7 @@ const Layer& LayerStack::layer(int layerId) const {
 // ============================================================
 // 初始位置尺寸（相对坐标系统，配置表 anchor 字段驱动）
 // 视口 X/Y 归一化 0~1（0.5=正中）+ 九宫格锚点，见 GridAnchor。
-//   ANCHOR_CENTER   模态族（设置/登录/关于/警告/侧边设置）：打开即正中
+//   ANCHOR_CENTER   模态族（设置/关于/警告/退出确认/文字卡片族）：打开即正中
 //   ANCHOR_TL(默认) 工具窗：相对级联（归一化偏移，分辨率无关）
 //   ANCHOR_FREE     申请制旧路径：绝对像素级联 + rescale 比例映射（旧行为）
 // fresh=true 新建（写入锚点默认相对位）；fresh=false 单例复显（保留用户
@@ -105,6 +105,27 @@ const Layer& LayerStack::layer(int layerId) const {
 static constexpr float REL_CASCADE_X = 0.08f;
 static constexpr float REL_CASCADE_Y = 0.06f;
 static constexpr float REL_CASCADE_STEP = 0.02f;
+// 边角/贴边锚点的默认留边（归一化）：窗口对应边线与视口边线之间留出的空隙。
+// 0.004 ≈ 720p 下 3px、1080p 下 4px —— 角标类窗口贴边显示，不抢画面。
+// 底部/顶部一对锚点直接对齐视口边线（relY = 1 / 0），保证「最下面」不留空。
+static constexpr float REL_EDGE = 0.004f;
+
+// 可见边距（逻辑像素）：窗口被强制拉回视口后至少留这么多在屏内。
+// 建窗 / 缩放 rescale / 每帧兜底共用这一个值（禁止各处再写 40.0f）。
+
+// 窗口矩形写入可见区（本文件唯一实现，建窗与帧兜底共用）：
+// 尺寸不超屏；位置保证至少 kEdgeMargin×scale 像素留在视口内。
+// 越界的方向一律拉回，不在这里改锚点/不碰业务数据。
+static void clampWindowToScreen(WindowInstance& w, float W, float H, float scale) {
+    if (W <= 1.0f || H <= 1.0f) return;
+    if (w.w > W) w.w = W;
+    if (w.h > H) w.h = H;
+    const float m = toPx(kLayerEdgeMargin, scale).v;   // Dp→Px 唯一换算
+    if (w.x > W - m)          w.x = W - m;         // 左边滑出右侧：留住左侧 m
+    if (w.x + w.w < m)        w.x = m - w.w;       // 右边滑出左侧：留住右侧 m
+    if (w.y > H - m)          w.y = H - m;         // 顶边滑出底部：留住顶部 m
+    if (w.y + w.h < m)        w.y = m - w.h;       // 底边滑出顶部：留住底部 m
+}
 
 static void placeWindow(WindowInstance& win, const WindowConfig* cfg,
                         size_t countInLayer, bool fresh) {
@@ -118,14 +139,21 @@ static void placeWindow(WindowInstance& win, const WindowConfig* cfg,
     }
     win.w = cfg->defaultW * scale;
     win.h = cfg->defaultH * scale;
+    // 逻辑尺寸单源：新建按配置默认；单例复显/读档带入的已有 base 保留
+    if (win.baseW <= 0.0f || win.baseH <= 0.0f) {
+        win.baseW = cfg->defaultW;
+        win.baseH = cfg->defaultH;
+    }
     if (fresh) {
         if (cfg->anchor == ANCHOR_FREE) {
             // 申请制旧路径：绝对像素级联（旧行为原样保留）
-            float off = (float)(countInLayer % 8) * CASCADE_STEP * scale;
+            float off = (float)(countInLayer % 8) * toPx(kLayerCascadeStep, scale).v;   // Dp→Px
             win.x = 120.0f * scale + off;
             win.y = 80.0f * scale + off;
             win.x = std::min(win.x, std::max(0.0f, (float)g_uiCtx.winW - win.w));
             win.y = std::min(win.y, std::max(0.0f, (float)g_uiCtx.winH - win.h));
+            // 尺寸兜底（旧路径只有位置 clamp）：超屏时压进屏幕，别让右/下沿出界
+            clampWindowToScreen(win, (float)g_uiCtx.winW, (float)g_uiCtx.winH, g_uiCtx.scale);
             return;
         }
         // 相对坐标默认位：锚点对应格位 + 归一化级联偏移（模态族居中 =
@@ -133,15 +161,29 @@ static void placeWindow(WindowInstance& win, const WindowConfig* cfg,
         float off = (float)(countInLayer % 8) * REL_CASCADE_STEP;
         win.relX = std::min(REL_CASCADE_X + off, 1.0f);
         win.relY = std::min(REL_CASCADE_Y + off, 1.0f);
-        if (cfg->anchor == ANCHOR_CENTER) { win.relX = 0.5f; win.relY = 0.5f; }
+        // 锚点格位默认相对位：配置表声明锚点即生效，调用方不必再算坐标。
+        // 四角/四边贴对应边并留 REL_EDGE；TL 保持级联观感（既有工具窗）。
+        switch (cfg->anchor) {
+        case ANCHOR_CENTER: win.relX = 0.5f;            win.relY = 0.5f;            break;
+        case ANCHOR_TOP:    win.relX = 0.5f;            win.relY = 0.0f;            break;
+        case ANCHOR_TR:     win.relX = 1.0f - REL_EDGE; win.relY = 0.0f;            break;
+        case ANCHOR_LEFT:   win.relX = REL_EDGE;        win.relY = 0.5f;            break;
+        case ANCHOR_RIGHT:  win.relX = 1.0f - REL_EDGE; win.relY = 0.5f;            break;
+        case ANCHOR_BL:     win.relX = REL_EDGE;        win.relY = 1.0f;            break;
+        case ANCHOR_BOTTOM: win.relX = 0.5f;            win.relY = 1.0f;            break;
+        case ANCHOR_BR:     win.relX = 1.0f - REL_EDGE; win.relY = 1.0f;            break;
+        default: break;   // TL = 级联；FREE 已在上方按绝对像素返回
+        }
     }
     win.applyAnchor((float)g_uiCtx.winW, (float)g_uiCtx.winH);
+    // 建窗兜底：默认尺寸 × scale 必须在屏内（缩放过档/极小屏时不让窗直接出屏）
+    clampWindowToScreen(win, (float)g_uiCtx.winW, (float)g_uiCtx.winH, g_uiCtx.scale);
 }
 
 // ============================================================
 // 窗口生命周期
 // ============================================================
-int LayerStack::createWindowByIndex(int configIndex, int layerId, int aboveWinId) {
+int LayerStack::createWindowByIndex(int configIndex, int layerId) {
     const WindowConfig* cfg = FindWindowConfigByIndex(configIndex);
     if (!cfg) return -1;
 
@@ -172,9 +214,8 @@ int LayerStack::createWindowByIndex(int configIndex, int layerId, int aboveWinId
             exist->animTarget = 1.0f;
             exist->tabSel = 0;
             exist->ball.active = false;   // 球态窗口复活为面板
-            // 相对层级：调用方显式给了来源窗才改写关系；-1 保持原关系
-            // （同一子工具被再次打开，不应因一次无来源调用就脱离原来的父窗）
-            if (aboveWinId >= 0) setAboveRef(exist->id, aboveWinId);
+            if (hasFlag(cfg->flags, WIN_PAGE_BOUND))
+                exist->openedIn = currentContentName();   // 只有声明挂底的窗才刷新「在哪个底打开」
             placeWindow(*exist, cfg, existCount, false);  // 复显保留 rel，仅重排像素
             bringToFront(exist->id);
             return exist->id;
@@ -191,6 +232,9 @@ int LayerStack::createWindowByIndex(int configIndex, int layerId, int aboveWinId
     win->alpha = 0.0f;                 // 从 0 淡入
     win->targetAlpha = 1.0f;
     win->animScale = 0.85f;            // 弹出动画起点（updateFade 推进到 1）
+    // 声明式绑定：只有带 WIN_PAGE_BOUND 的窗才记「在哪个底打开」（层级页「绑定」行 /
+    // followContent 换底隐藏 的唯一数据源）；设置/跳转这类工具窗留空 = 常驻，不跟着底走
+    win->openedIn = hasFlag(cfg->flags, WIN_PAGE_BOUND) ? currentContentName() : std::string();
 
     placeWindow(*win, cfg, L.windows.size(), true);
 
@@ -204,34 +248,52 @@ int LayerStack::createWindowByIndex(int configIndex, int layerId, int aboveWinId
 
     int id = win->id;
     L.windows.push_back(std::move(win));  // 入栈 = 层内栈顶
-
-    // 相对层级：新窗必须显示在来源窗之上（同层/防成环由 setAboveRef 兜底）
-    if (aboveWinId >= 0) setAboveRef(id, aboveWinId);
     return id;
 }
 
-int LayerStack::createWindow(const char* configId, int layerId, int aboveWinId) {
-    return createWindowByIndex(FindWindowConfigIndex(configId), layerId, aboveWinId);
+int LayerStack::createWindow(const char* configId, int layerId) {
+    return createWindowByIndex(FindWindowConfigIndex(configId), layerId);
 }
 
 void LayerStack::rescale(float oldScale, float newScale,
                          float oldW, float oldH, float newW, float newH) {
     if (oldScale <= 0.0f || newScale <= 0.0f) return;
-    float k  = newScale / oldScale;                      // 尺寸缩放比
     float kx = oldW > 0.5f ? newW / oldW : 1.0f;         // 旧路径位置映射比（FREE 专用）
     float ky = oldH > 0.5f ? newH / oldH : 1.0f;
     for (auto& L : layers_) {
         for (auto& w : L.windows) {
             if (w->disposed) continue;
             const WindowConfig* cfg = w->config();
+            // 悬浮球半径单源：基准 × 新 scale（球跟着 UI 缩放走，与窗口同比例）。
+            // 必须在全屏分支**之前**更新——mod_page 这类全屏工具页也有球，
+            // 以前 fullscreen 分支直接 continue，球半径与球位置都不跟缩放（2026-11-26 修）。
+            w->ball.r = FloatBallState::kBaseR * newScale;
+            // 半隐藏态（球心推到屏外只露一半）在缩放后无意义：位置会被重新拉回视口内，
+            // 状态不一起复位就会留下「屏内一颗半透明球」。
+            if (w->ball.hidden) {
+                w->ball.hidden = false;
+                w->ball.alpha = 1.0f;
+                w->ball.idleTime = 0.0f;
+            }
             if (cfg && hasFlag(cfg->flags, WIN_FULLSCREEN)) {
                 w->x = 0; w->y = 0;
                 w->w = newW; w->h = newH;
+                // 全屏窗没有位置记忆，但球有：按归一化坐标重排（含按新半径 clamp 进视口）
+                w->applyBallAnchor(newW, newH);
                 continue;
             }
-            // 尺寸：按 scale 比例缩放，clamp 到配置最小尺寸
-            w->w *= k;
-            w->h *= k;
+            // 尺寸：以「逻辑尺寸」为不变量乘新 scale（baseW/H 是单源）。
+            // 禁止直接 w *= k：窗口被屏幕压过（150% 顶到屏 / clampAllVisible）后，
+            // 压出来的像素会被当成用户尺寸，回落 100% 时大小与宽高比都回不去
+            //（用户报 150% 时比例变 1:2，回 100% 仍 1:2，而正常应是 2:3）。
+            {
+                const float lw = (w->baseW > 0.0f) ? w->baseW : (w->w / oldScale);
+                const float lh = (w->baseH > 0.0f) ? w->baseH : (w->h / oldScale);
+                if (w->baseW <= 0.0f) w->baseW = lw;
+                if (w->baseH <= 0.0f) w->baseH = lh;
+                w->w = lw * newScale;
+                w->h = lh * newScale;
+            }
             if (cfg) {
                 w->w = std::max(w->w, cfg->minW * newScale);
                 w->h = std::max(w->h, cfg->minH * newScale);
@@ -243,23 +305,17 @@ void LayerStack::rescale(float oldScale, float newScale,
                 // 申请制旧路径：位置按主窗口新旧尺寸比例映射（旧行为原样保留）
                 w->x *= kx;
                 w->y *= ky;
-                // clamp：窗口至少 40px 留在新窗口内（四方向）
-                float margin = 40.0f * newScale;
-                if (w->x > newW - margin) w->x = std::max(0.0f, newW - margin);
-                if (w->y > newH - margin) w->y = std::max(0.0f, newH - margin);
-                if (w->x + w->w < margin) w->x = 0.0f;
-                if (w->y + w->h < margin) w->y = 0.0f;
-                // 悬浮球：位置按比例映射，半径跟随新 scale
+                // 可见性钳制走唯一实现（建窗/帧兜底同一段），不在这里另写一份
+                clampWindowToScreen(*w, newW, newH, newScale);
+                // 悬浮球：位置按比例映射（半径已在上方统一更新）
                 w->ball.x *= kx;
                 w->ball.y *= ky;
-                w->ball.r = 24.0f * newScale;
                 w->ball.x = std::min(std::max(w->ball.x, w->ball.r), std::max(w->ball.r, newW - w->ball.r));
                 w->ball.y = std::min(std::max(w->ball.y, w->ball.r), std::max(w->ball.r, newH - w->ball.r));
             } else {
                 // 相对坐标：位置/球位按归一化坐标重排（分辨率无关，
                 // 单源换算见 WindowInstance::applyAnchor / applyBallAnchor）——
                 // 窗口大小/分辨率/最大化变化不再做像素比例映射
-                w->ball.r = 24.0f * newScale;
                 w->applyAnchor(newW, newH);
                 w->applyBallAnchor(newW, newH);
             }
@@ -267,26 +323,46 @@ void LayerStack::rescale(float oldScale, float newScale,
     }
 }
 
-int LayerStack::createPlayerWindow(const char* configId, int sceneCtx) {
-    // 玩家级入口（Lua 插件悬浮窗）：强制 LAYER_PLAYER，忽略配置表层级——
-    // 玩家代码的窗口永远压不过开发级/警告级（层级隔离是安全边界）
-    int idx = FindWindowConfigIndex(configId);
-    if (idx < 0) return -1;
-    int id = createWindowByIndex(idx, LAYER_PLAYER);
-    // 单例复显路径同样要刷新场景绑定（窗口可能来自旧场景）
-    if (WindowInstance* w = findWindow(id)) w->sceneContext = sceneCtx;
-    return id;
+void LayerStack::syncToPage(float newScale, int newW, int newH) {
+    // 旧尺寸来自快照 ctx（applySnapshot 在内容 init 前恢复）：winW/winH
+    // 仍是上一轮逻辑分辨率，正好作 rescale 基准；调用方随后才写新值
+    float prevW = (float)g_uiCtx.winW, prevH = (float)g_uiCtx.winH;
+    if (prevW <= 0.5f || prevH <= 0.5f) return;
+    if (std::abs(prevW - (float)newW) <= 0.5f &&
+        std::abs(prevH - (float)newH) <= 0.5f) return;
+    rescale(g_uiCtx.pageScale((int)prevH), newScale,
+            prevW, prevH, (float)newW, (float)newH);
 }
 
-void LayerStack::setSceneContext(int sceneCtx) {
-    // 场景切换（显示/隐藏语义，非销毁）：
-    //   旧场景玩家窗直接消失（visible=false；实例/位置/滚动状态全保留）
-    //   切回原场景整组重新显示（visible=true，无重开动画）
-    //   开发级/警告级常驻（开发工具不随场景消失）
-    sceneContext_ = sceneCtx;
-    for (auto& w : layer(LAYER_PLAYER).windows) {
-        if (w->disposed) continue;
-        w->visible = (w->sceneContext == sceneCtx);
+void LayerStack::clampAllVisible(float W, float H) {
+    if (W <= 1.0f || H <= 1.0f) return;
+    for (auto& L : layers_) {
+        for (auto& up : L.windows) {
+            WindowInstance& w = *up;
+            if (w.disposed) continue;
+            const WindowConfig* cfg = w.config();
+            if (cfg && hasFlag(cfg->flags, WIN_FULLSCREEN)) continue;   // 全屏窗本就铺满
+            clampWindowToScreen(w, W, H, g_uiCtx.scale);
+            // 位置写入相对坐标单源：下次 applyAnchor / 分辨率变化不会把窗又推出去
+            w.syncRel(W, H);
+            if (w.ball.active) w.applyBallAnchor(W, H);
+        }
+    }
+}
+
+void LayerStack::followContent(const char* contentName) {
+    // 底页绑定真正落地：绑定在「哪张底」的窗只在那张底上活着。
+    // 判定依据就是创建时记下的 openedIn（层级页「绑定=》」那一行同源），
+    // 不是只有个标签——换底它真的消失，切回真的重现。
+    if (!contentName || !contentName[0]) return;
+    for (int L = 0; L < (int)layers_.size(); ++L) {
+        if (L == LAYER_GLOBAL) continue;                   // 警告层常驻，永远压在最上
+        for (auto& up : layers_[L].windows) {
+            WindowInstance* w = up.get();
+            if (w->disposed || w->openedIn.empty()) continue;   // 没绑底的窗常驻
+            if (w->config() && hasFlag(w->config()->flags, WIN_MODAL)) continue;  // 模态不算底浮窗
+            w->visible = (w->openedIn == contentName);
+        }
     }
 }
 
@@ -316,136 +392,40 @@ void LayerStack::bringToFront(int windowId) {
 }
 
 // ============================================================
-// 相对层级（只高于来源窗，运行期 id 关系）
-//
-// 与「图钉置顶」的区别：
-//   图钉 = 带级（置顶层整体画在普通层之上，带内仍按栈序）
-//   相对层级 = 点对点约束（子窗只抬到来源窗正上方，不越过来源窗上方
-//   已有的窗口，也不跨 LayerId）——调色板永远压住打开它的主题工作室，
-//   但主题工作室上面若还有别的置顶窗，调色板仍在那扇窗之下。
-//
-// 关系只活在运行期：不写 WindowConfig（静态归属层）、不写 layout.json
-//（重启后窗口由用户重新打开时再建立）；参考窗物理回收时自动清除。
-// ============================================================
-int LayerStack::layerIdOfWindow(int windowId) const {
-    for (size_t li = 0; li < layers_.size(); ++li) {
-        for (auto& w : layers_[li].windows)
-            if (w->id == windowId) return (int)li;
-    }
-    return -1;
-}
-
-bool LayerStack::setAboveRef(int windowId, int refWinId) {
-    WindowInstance* w = findWindow(windowId);
-    if (!w) return false;
-    if (refWinId < 0) {          // -1 = 解除关系（无状态删除的入口）
-        w->aboveRefId = -1;
-        return true;
-    }
-    WindowInstance* ref = findWindow(refWinId);
-    if (!ref || ref == w) return false;               // 不存在 / 自引用
-    if (layerIdOfWindow(windowId) != layerIdOfWindow(refWinId))
-        return false;                                  // 跨层：层序优先，拒绝反向约束
-    // 成环校验：沿参考窗的 aboveRefId 链走，若回到本窗则拒绝
-    // （链长最多 = 窗口总数；断链/悬空 id 视为终点）
-    int cur = ref->id;
-    for (size_t guard = 0; guard <= allWindows().size(); ++guard) {
-        if (cur == windowId) return false;
-        WindowInstance* c = findWindow(cur);
-        if (!c) break;
-        cur = c->aboveRefId;
-    }
-    w->aboveRefId = refWinId;
-    return true;
-}
-
-void LayerStack::clearAboveRefsTo(int windowId) {
-    for (auto& L : layers_)
-        for (auto& w : L.windows)
-            if (w->aboveRefId == windowId) w->aboveRefId = -1;
-}
-
-// 层内展示序（视觉序=命中序唯一派生点）
-// 基础序：非置顶带（栈序）→ 置顶带（栈序）。
-// 约束：把每条 aboveRefId 的子窗插到参考窗正上方；一轮只处理一个位移，
-// 迭代到不动点（允许多级链 A>B>C，最多 n 轮）。窗口数很小（个数量级），
-// 每帧多算几次可忽略；收益是渲染/命中/栈顶不再各算一套。
-std::vector<WindowInstance*> LayerStack::presentationOrder(int layerId) const {
-    std::vector<WindowInstance*> order;
-    if (layerId < 0 || layerId >= (int)layers_.size()) return order;
-    const auto& wins = layers_[layerId].windows;
-    order.reserve(wins.size());
-
-    // 第一段：非置顶（带内保持栈序，尾部在上）
-    for (auto& w : wins)
-        if (!w->isPinned()) order.push_back(w.get());
-    // 第二段：置顶（图钉/配置 WIN_PINNED，永远压在普通带之上）
-    for (auto& w : wins)
-        if (w->isPinned()) order.push_back(w.get());
-
-    const int n = (int)order.size();
-    for (int pass = 0; pass < n; ++pass) {
-        bool moved = false;
-        for (int i = 0; i < (int)order.size(); ++i) {
-            int refId = order[i]->aboveRefId;
-            if (refId < 0) continue;
-            int r = -1;
-            for (int k = 0; k < (int)order.size(); ++k)
-                if (order[k]->id == refId) { r = k; break; }
-            // 参考窗不在本层（跨层关系已拒绝，此处兜底）/ 已被回收 → 忽略
-            if (r < 0 || order[r]->disposed) continue;
-            if (i > r) continue;                 // 已在参考窗上方，无需移动
-            WindowInstance* w = order[i];
-            order.erase(order.begin() + i);
-            // 移除后参考窗下标左移 1；插到 r = 参考窗原下标处 = 其正上方
-            order.insert(order.begin() + r, w);
-            moved = true;
-            break;                               // 下标已变，重新扫描本轮
-        }
-        if (!moved) break;                       // 不动点
-    }
-    return order;
-}
-
-void LayerStack::destroyContext(int contextId) {
-    for (auto& L : layers_)
-        for (auto& w : L.windows)
-            if (w->config() && w->config()->contextId == contextId && !w->disposed) {
-                w->fadingOut = true;
-                w->targetAlpha = 0.0f;
-                w->animTarget = 0.85f;
-                w->disposed = true;
-            }
-}
-
-void LayerStack::closeAll() {
-    for (auto& L : layers_)
-        for (auto& w : L.windows)
-            if (!w->disposed) {
-                w->fadingOut = true;
-                w->targetAlpha = 0.0f;
-                w->animTarget = 0.85f;
-                w->disposed = true;
-            }
-}
-
-void LayerStack::setLayerVisible(int layerId, bool visible) {
-    layer(layerId).visible = visible;
-}
-
-// ============================================================
 // 待打开队列（规范 §9.5：帧末统一创建，杜绝遍历中途失效）
 // ============================================================
-void LayerStack::pendingOpen(int configIndex, int layerId, int aboveWinId) {
+void LayerStack::pendingOpen(int configIndex, int layerId) {
     if (configIndex < 0) return;
-    pending_.push_back({configIndex, layerId, aboveWinId});
+    pending_.push_back({configIndex, layerId});
+}
+
+void LayerStack::pendingOpenAt(int configIndex, float x, float y, int layerId) {
+    if (configIndex < 0) return;
+    PendingOpen p;
+    p.configIndex = configIndex;
+    p.layerId = layerId;
+    p.hasPos = true;
+    p.px = x;
+    p.py = y;
+    pending_.push_back(p);
 }
 
 void LayerStack::openPending() {
     if (pending_.empty()) return;
     std::vector<PendingOpen> queue;
     queue.swap(pending_);
-    for (auto& p : queue) createWindowByIndex(p.configIndex, p.layerId, p.aboveWinId);
+    for (auto& p : queue) {
+        int id = createWindowByIndex(p.configIndex, p.layerId);
+        if (!p.hasPos || id < 0) continue;
+        // 落点在建窗之后立刻生效：单例复显也照样重新摆到鼠标处
+        WindowInstance* w = findWindow(id);
+        if (!w) continue;
+        w->x = p.px;
+        w->y = p.py;
+        w->x = std::min(std::max(w->x, 0.0f), std::max(0.0f, (float)g_uiCtx.winW - w->w));
+        w->y = std::min(std::max(w->y, 0.0f), std::max(0.0f, (float)g_uiCtx.winH - w->h));
+        w->syncRel((float)g_uiCtx.winW, (float)g_uiCtx.winH);  // 非 FREE 锚点回写（FREE 空操作）
+    }
 }
 
 // ============================================================
@@ -467,14 +447,11 @@ WindowInstance* LayerStack::findWindowByConfig(const char* configId) {
 }
 
 WindowInstance* LayerStack::topWindow() {
-    // 层序从高到低、层内展示序从顶到底（presentationOrder 反向）：
-    // 与渲染同源，避免「画在最上面的是 A，栈顶却判成 B」的分裂
+    // 层序从高到低（g_layerOrder 逆序）、层内栈顶(尾)→栈底(头)，第一个可交互窗口即全局栈顶
     for (int oi = (int)g_layerOrder.size() - 1; oi >= 0; oi--) {
-        const int li = g_layerOrder[oi];
-        if (!layers_[li].visible) continue;     // 整层隐藏 = 不参与栈顶判定
-        auto order = presentationOrder(li);
-        for (int wi = (int)order.size() - 1; wi >= 0; wi--) {
-            WindowInstance* w = order[wi];
+        auto& wins = layers_[g_layerOrder[oi]].windows;
+        for (int wi = (int)wins.size() - 1; wi >= 0; wi--) {
+            WindowInstance* w = wins[wi].get();
             if (w->disposed || !w->visible || w->alpha < 0.001f) continue;
             if (w->clickThrough()) continue;
             return w;
@@ -485,22 +462,43 @@ WindowInstance* LayerStack::topWindow() {
 
 WindowInstance* LayerStack::topOverlayBarrier() {
     // 遮罩屏障语义（规范 §2.7）：只看 overlayAlpha > 0，与 WIN_MODAL 标志无关；
-    // 隐藏窗口（场景切走的玩家窗）不构成屏障。展示序与渲染同源。
+    // 隐藏窗口（场景切走的玩家窗）不构成屏障
     for (int oi = (int)g_layerOrder.size() - 1; oi >= 0; oi--) {
-        const int li = g_layerOrder[oi];
-        if (!layers_[li].visible) continue;     // 整层隐藏 = 不构成屏障
-        auto order = presentationOrder(li);
-        for (int wi = (int)order.size() - 1; wi >= 0; wi--) {
-            WindowInstance* w = order[wi];
+        auto& wins = layers_[g_layerOrder[oi]].windows;
+        for (int wi = (int)wins.size() - 1; wi >= 0; wi--) {
+            WindowInstance* w = wins[wi].get();
             if (w->disposed || !w->visible || w->alpha < 0.001f) continue;
-            if (w->hasOverlay()) return w;
+            if (w->hasOverlay() || w->blocksBelow()) return w;
         }
     }
     return nullptr;
 }
 
-std::vector<WindowInstance*> LayerStack::allWindows() {
-    std::vector<WindowInstance*> out;
+bool LayerStack::isBelowBarrier(const WindowInstance* w) {
+    WindowInstance* b = topOverlayBarrier();
+    if (!b || !w || b == w) return false;
+    int rankB = -1, rankW = -1;
+    for (int i = 0; i < (int)g_layerOrder.size(); ++i) {
+        auto& ws = layers_[g_layerOrder[i]].windows;
+        for (auto& up : ws) {
+            if (up.get() == b) rankB = i;
+            if (up.get() == w) rankW = i;
+        }
+    }
+    if (rankB < 0 || rankW < 0) return false;
+    if (rankW != rankB) return rankW < rankB;      // 层更低 = 在下
+    // 同层：栈更靠下（数组更前）才算在下
+    const int L = g_layerOrder[rankB];
+    auto& ws = layers_[L].windows;
+    int idxB = -1, idxW = -1;
+    for (int k = 0; k < (int)ws.size(); ++k) {
+        if (ws[k].get() == b) idxB = k;
+        if (ws[k].get() == w) idxW = k;
+    }
+    return idxB >= 0 && idxW >= 0 && idxW < idxB;
+}
+
+std::vector<WindowInstance*> LayerStack::allWindows() {    std::vector<WindowInstance*> out;
     for (auto& L : layers_)
         for (auto& w : L.windows)
             if (!w->disposed) out.push_back(w.get());
@@ -510,41 +508,41 @@ std::vector<WindowInstance*> LayerStack::allWindows() {
 // ============================================================
 // 交互命中
 // ============================================================
-WindowInstance* LayerStack::hitTestBall(const Vec2& m) {
-    // 悬浮球最高优先：任何窗口的球命中都先于面板命中。
-    // 球与球之间跟随层序 + 展示序（与 renderBalls 同源，后画者先命中）
-    for (int oi = (int)g_layerOrder.size() - 1; oi >= 0; oi--) {
-        const int li = g_layerOrder[oi];
-        if (!layers_[li].visible) continue;
-        auto order = presentationOrder(li);
-        for (int wi = (int)order.size() - 1; wi >= 0; wi--) {
-            WindowInstance* w = order[wi];
+WindowInstance* LayerStack::hitTestBall(const Vec2& m) const {
+    // 悬浮球最高优先：任何窗口的球命中都先于面板命中
+    for (auto& L : layers_) {
+        if (!L.visible) continue;
+        for (auto& w : L.windows) {
             if (w->disposed || !w->visible || !w->ball.active || w->alpha < 0.001f) continue;
             float dx = m.x - w->ball.x, dy = m.y - w->ball.y;
-            if (dx * dx + dy * dy <= w->ball.r * w->ball.r) return w;
+            if (dx * dx + dy * dy <= w->ball.r * w->ball.r) return w.get();
             // 方形/特别绘制风格：外接圆未中时再按 2r×2r 方形判定（圆角区域已含在方形内）
             if (g_uiCtx.ballStyle >= 1) {
                 if (std::abs(dx) <= w->ball.r && std::abs(dy) <= w->ball.r)
-                    return w;
+                    return w.get();
             }
         }
     }
     return nullptr;
 }
 
-WindowInstance* LayerStack::hitTest(const Vec2& m) {
-    // 层序从高到低、层内展示序从顶→底：首个命中面板的可交互窗唯一消费点击。
-    // 展示序与 renderAll 共用同一份派生结果——「看到谁就点到谁」。
+WindowInstance* LayerStack::hitTest(const Vec2& m) const {
+    // 层序从高到低（g_layerOrder 逆序）、层内「置顶窗」先于普通窗、同档内栈顶→栈底：
+    // 与 renderAll 的两趟绘制顺序严格同源 —— 画在最上的必须先被点到，
+    // 否则 pinned（固定最上层）窗口会「看得见却点不到」，点击落到下层窗并把它置顶。
     for (int oi = (int)g_layerOrder.size() - 1; oi >= 0; oi--) {
         const int li = g_layerOrder[oi];
         if (!layers_[li].visible) continue;
-        auto order = presentationOrder(li);
-        for (int wi = (int)order.size() - 1; wi >= 0; wi--) {
-            WindowInstance* w = order[wi];
-            if (w->disposed || !w->visible || w->alpha < 0.001f) continue;
-            if (w->clickThrough()) continue;
-            if (w->ball.active) continue;  // 球态窗口：本体不参与命中，球单独命中
-            if (w->contains(m, wbtn::titleBarHeight(*w))) return w;
+        auto& wins = layers_[li].windows;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int wi = (int)wins.size() - 1; wi >= 0; wi--) {
+                WindowInstance* w = wins[wi].get();
+                if (w->disposed || !w->visible || w->alpha < 0.001f) continue;
+                if ((pass == 0) != w->isPinned()) continue;   // pass0 = 只认置顶窗
+                if (w->clickThrough()) continue;
+                if (w->ball.active) continue;  // 球态窗口：本体不参与命中，球单独命中
+                if (w->contains(m, wbtn::titleBarHeight(*w))) return w;
+            }
         }
     }
     return nullptr;
@@ -554,20 +552,50 @@ WindowInstance* LayerStack::hitTest(const Vec2& m) {
 // 渲染
 // ============================================================
 
-void LayerStack::renderAll(RenderDevice* dev) {
-    // 层序正序绘制（g_layerOrder 从底到顶）；层内按展示序从底到顶：
-    // 普通带 → 置顶带 → 相对层级约束，全部由 presentationOrder 一次派生。
-    // 绘制与命中读同一份序，不再出现「置顶窗画在上面、点击却先中下面」。
+void LayerStack::updateAll(float dt) {
+    // 与 renderAll 同一可见性口径：只推进真正可见的窗口，
+    // 隐藏/球态窗口不空转（切回时状态停在离开那一刻，不再"时间照走、复位跳变"）。
+    if (dt < 0.0f) dt = 0.0f;
     for (int li : g_layerOrder) {
         auto& L = layers_[li];
         if (!L.visible) continue;
-        for (WindowInstance* w : presentationOrder(li)) {
-            if (!w->visible || w->disposed || w->alpha < 0.001f) continue;
-            if (w->ball.active) continue;  // 球态：不画面板，球由 renderBalls 画
-            // 窗口级 AA：全局悬浮窗开关 && 实例未单独禁用
-            // （玩家接入/三方引擎投屏可按窗口保留原始画质硬边渲染）
-            dev->setAAEnabled(g_uiCtx.sdfAA && g_uiCtx.floatWinAA && !w->aaDisabled);
-            renderWindow(dev, *w, w->alpha * L.alpha);
+        for (int pass = 0; pass < 2; pass++) {
+            for (auto& w : L.windows) {
+                if (!w->visible || w->disposed || w->alpha < 0.001f) continue;
+                if (w->ball.active) continue;
+                if ((pass == 0) == w->isPinned()) continue;
+                const WindowConfig* cfg = w->config();
+                if (!cfg) continue;
+                const WinHandler* h = g_handlers.find(cfg->handlerName);
+                if (h && h->update) h->update(*w, dt);
+            }
+        }
+    }
+}
+
+void LayerStack::renderAll(RenderDevice* dev) {
+    // 层序正序绘制（g_layerOrder 从底到顶；默认序 = 原数组序，行为不变）
+    for (int li : g_layerOrder) {
+        auto& L = layers_[li];
+        if (!L.visible) continue;
+        // 第一趟：非置顶窗口；第二趟：置顶窗口（置顶 = 最后绘制）
+        for (int pass = 0; pass < 2; pass++) {
+            for (auto& w : L.windows) {
+                if (!w->visible || w->disposed || w->alpha < 0.001f) continue;
+                if (w->ball.active) continue;  // 球态：不画面板，球由 renderBalls 画
+                if ((pass == 0) == w->isPinned()) continue;
+                // 窗口级 AA：全局悬浮窗开关 && 实例未单独禁用
+                // （玩家接入/三方引擎投屏可按窗口保留原始画质硬边渲染）
+                dev->setAAEnabled(g_uiCtx.sdfAA && g_uiCtx.floatWinAA && !w->aaDisabled);
+                renderWindow(dev, *w, w->alpha * L.alpha);
+            }
+        }
+        // 本层的悬浮球跟本层一起画（球属于哪个层就压在该层之上）：
+        // 这样 LAYER_DEV 的球进不来警告层（LAYER_GLOBAL）之上，
+        // 警告窗永远压住所有软件级球。
+        for (auto& w : L.windows) {
+            if (w->disposed || !w->visible || !w->ball.active || w->alpha < 0.001f) continue;
+            renderBall(dev, *w);
         }
     }
     dev->setAAEnabled(g_uiCtx.sdfAA);   // 恢复全局（不泄漏到后续绘制）
@@ -621,8 +649,11 @@ void LayerStack::renderWindow(RenderDevice* dev, WindowInstance& win, float alph
 
         // 窗口底板：四角独立圆角（规范 §4，系统统一绘制，扩展代码不画）
         // 透明度配置驱动（参考：标准235 / 设置230 / 调试240）
+        // 底色 = 主题基础面派生（surfaceBase），不再用 groupTitleBg（多数主题纯白，
+        // 深色主题里会变成刺眼白板）；一处改动即全窗口系统同步。
+        const Color base = surfaceBase(c);
         drawCornerRadiiRect(dev, panel,
-                            Color(c.groupTitleBg.r, c.groupTitleBg.g, c.groupTitleBg.b,
+                            Color(base.r, base.g, base.b,
                                   cfg->panelAlpha / 255.0f * a),
                             tl, tr, bl, br);
 
@@ -666,7 +697,12 @@ void LayerStack::renderWindow(RenderDevice* dev, WindowInstance& win, float alph
         int ph = (int)std::ceil(panel.pos.y + panel.size.y) - py;
         dev->pushScissorRect(px, py, pw, ph);
     }
+    // 渲染期窗口 id 单源：控件（滑条/步进器）绘制时据此把「按下要拖」的矩形
+    // 登记进 wctl::grab，触摸仲裁据此区分「控件拖动」和「容器滚动」
+    const int prevRenderWin = g_uiCtx.renderWinId;
+    g_uiCtx.renderWinId = win.id;
     if (h && h->render) h->render(dev, win, a);
+    g_uiCtx.renderWinId = prevRenderWin;
 
     // ---- 4. 滚动条（区域系统统一派发，扩展代码不参与） ----
     g_regions.renderScrollbars(dev, win, a);
@@ -697,6 +733,15 @@ void LayerStack::renderBall(RenderDevice* dev, WindowInstance& win) {
     // 标签绘制矩形（圆/方通用：外接球体）
     Rect labelRect(Vec2(cx - r, cy - r), Vec2(r * 2, r * 2));
 
+    // 模块自画球：引擎只提供层级、命中、贴边半隐藏，画面交给窗口所属模块。
+    // 走 handler 的 ball 声明位（HandlerRegistry），引擎不认任何业务函数名。
+    if (win.ball.custom) {
+        const WindowConfig* cfg = win.config();
+        const WinHandler* bh = cfg ? g_handlers.find(cfg->handlerName) : nullptr;
+        if (bh && bh->ball) bh->ball(dev, win, a);
+        return;
+    }
+
     if (g_uiCtx.ballStyle > 1) {
         // ---- 「特别绘制」族（内部 2..11 = 游戏ID 3..12）：委托 wctl::drawBallStyled 统一绘制 ----
         wctl::drawBallStyled(dev, cx, cy, r, a, g_uiCtx.ballStyle);
@@ -720,16 +765,21 @@ void LayerStack::renderBall(RenderDevice* dev, WindowInstance& win) {
         drawRoundedBorder(dev, br, Color(c.accent.r, c.accent.g, c.accent.b, a),
                           1.5f, rad);
     } else {
-        // ---- 默认圆形 ----
-        // 阴影：黑色 50×a，椭圆偏移 (+2, +4)
+        // ---- 默认圆形：**本体改用本地 png**（assets/images/ui/ui_window/ball.png，accent 染色） ----
+        // 阴影仍按老公式；png 缺失才退回矢量圆环（同观感）
         fillEllipse(dev, cx + 2.0f, cy + 4.0f, r, r, Color(0, 0, 0, 50.0f / 255.0f * a));
-        // 球体：accent@255 实心圆
-        fillCircle(dev, cx, cy, r, Color(c.accent.r, c.accent.g, c.accent.b, a));
-        // 上半高光：accent2@200 椭圆（参考 FillEllipse(cx-r, cy-0.7r, 2r, 1.3r)）
-        fillEllipse(dev, cx, cy - 0.05f * r, r, 0.65f * r,
-                    Color(c.accent2.r, c.accent2.g, c.accent2.b, 200.0f / 255.0f * a));
-        // 边框：accent@255 1.5f 描边
-        drawCircle(dev, cx, cy, r, 1.5f, Color(c.accent.r, c.accent.g, c.accent.b, a));
+        const Rect br(Vec2(cx - r, cy - r), Vec2(r * 2.0f, r * 2.0f));
+        if (wctl::drawGlyphPng(dev, "ball", br, a,
+                               Color(c.accent.r, c.accent.g, c.accent.b, 1.0f), 1.0f)) {
+            // png 上再叠一层 accent2@200 的高光，保留原来的球形观感
+            fillEllipse(dev, cx, cy - 0.05f * r, r * 0.92f, 0.5f * r,
+                        Color(c.accent2.r, c.accent2.g, c.accent2.b, 120.0f / 255.0f * a));
+        } else {
+            fillCircle(dev, cx, cy, r, Color(c.accent.r, c.accent.g, c.accent.b, a));
+            fillEllipse(dev, cx, cy - 0.05f * r, r, 0.65f * r,
+                        Color(c.accent2.r, c.accent2.g, c.accent2.b, 200.0f / 255.0f * a));
+            drawCircle(dev, cx, cy, r, 1.5f, Color(c.accent.r, c.accent.g, c.accent.b, a));
+        }
     }
     // 标签：白 9px Bold 居中（标题单源 titleText()）
     if (g_uiCtx.font && g_uiCtx.font->isReady() && !win.ball.label.empty()) {
@@ -741,18 +791,9 @@ void LayerStack::renderBall(RenderDevice* dev, WindowInstance& win) {
 }
 
 void LayerStack::renderBalls(RenderDevice* dev) {
-    // 悬浮球位于一切之上（规范 §7.2）：renderAll 之后调用
-    // 悬浮球属于悬浮窗系统：跟随全局悬浮窗 AA 开关（球无实例覆盖语义，统一处理）
-    dev->setAAEnabled(g_uiCtx.sdfAA && g_uiCtx.floatWinAA);
-    // 球之间的叠放跟随各自窗口的展示序（同层内后画者在上面）
-    for (int li : g_layerOrder) {
-        if (!layers_[li].visible) continue;
-        for (WindowInstance* w : presentationOrder(li)) {
-            if (w->disposed || !w->visible || !w->ball.active || w->alpha < 0.001f) continue;
-            renderBall(dev, *w);
-        }
-    }
-    dev->setAAEnabled(g_uiCtx.sdfAA);   // 恢复全局
+    // 兼容入口：球已经在 renderAll 里跟着各自图层画完了（这样才不会被警告层反压）。
+    // 保留空实现只为不打断老调用点。
+    (void)dev;
 }
 
 // ============================================================
@@ -810,165 +851,11 @@ void LayerStack::flushDisposed() {
                 g_dropdowns.removeWindow(w->id); // 同步清理下拉系统展开/滚动状态
                 g_splitters.removeWindow(w->id); // 同步清理分割器系统拖拽状态
                 g_sandboxes.removeWindow(w->id); // 同步清理沙盘系统 zoom/pan 状态
-                // 相对层级无状态回收：参考窗物理消失后，指向它的关系一并清除
-                clearAboveRefsTo(w->id);
                 L.windows.erase(L.windows.begin() + i);
             } else {
                 i++;
             }
         }
-    }
-}
-
-// ============================================================
-// 布局记忆（layout.json：窗口位置/尺寸/置顶/固定/折叠/球态跨重启保留）
-// ============================================================
-bool LayerStack::saveLayout(const char* path) {
-    nlohmann::json wins = nlohmann::json::array();
-    for (WindowInstance* w : allWindows()) {
-        const WindowConfig* cfg = w->config();
-        if (!cfg) continue;
-        // 模态/警告窗不入档：重启弹回模态体验差，只记忆工具窗
-        if (w->isModal() || cfg->layer == LAYER_GLOBAL) continue;
-        nlohmann::json j;
-        // 落盘前 clamp 到屏幕内（防异常几何写入档案：恢复后窗口超出屏幕、
-        // 关闭按钮跑到屏外点不到——远程桌面分辨率切换可能产生超屏几何）
-        float W = (float)g_uiCtx.winW, H = (float)g_uiCtx.winH;
-        float sw = std::min(w->w, W), sh = std::min(w->h, H);
-        float sx = std::min(std::max(w->x, 0.0f), W - 40.0f);
-        float sy = std::min(std::max(w->y, 0.0f), H - 40.0f);
-        j["id"] = cfg->id;
-        j["x"] = sx;  j["y"] = sy;
-        j["w"] = sw;  j["h"] = sh;
-        // 相对坐标随档（相对窗口的定位单源；FREE 旧路径窗口仅用像素字段）
-        j["rx"] = w->relX;  j["ry"] = w->relY;
-        j["topmost"] = w->topmost;
-        j["fixedSize"] = w->fixedSize;
-        j["collapsed"] = w->collapsed;
-        j["ball"] = w->ball.active;
-        if (w->ball.active) {
-            j["bx"] = w->ball.x; j["by"] = w->ball.y;
-            j["brx"] = w->relBx; j["bry"] = w->relBy;
-        }
-        wins.push_back(j);
-    }
-    nlohmann::json root;
-    root["winW"] = g_uiCtx.winW;   // 保存时屏幕尺寸（恢复时映射到当前屏幕）
-    root["winH"] = g_uiCtx.winH;
-    root["windows"] = wins;
-    return writeFileUtf8(path, root.dump(2));   // UTF-8 IO 单源
-}
-
-int LayerStack::loadLayout(const char* path, float curW, float curH) {
-    std::string text;
-    if (!readFileUtf8(path, text)) return -1;   // UTF-8 IO 单源
-    nlohmann::json root;
-    try { root = nlohmann::json::parse(text); } catch (...) { return -1; }
-    if (!root.contains("windows") || !root["windows"].is_array()) return -1;
-    float savedW = root.value("winW", curW);
-    float savedH = root.value("winH", curH);
-    float scale = g_uiCtx.scale;
-    int restored = 0;
-    for (auto& j : root["windows"]) {
-        std::string id = j.value("id", "");
-        int idx = FindWindowConfigIndex(id.c_str());
-        const WindowConfig* cfg = FindWindowConfigByIndex(idx);
-        if (!cfg) continue;  // 配置表已改名/删除的条目跳过
-        int wid = createWindowByIndex(idx);
-        WindowInstance* w = findWindow(wid);
-        if (!w) continue;
-        // 直接写几何（跳过级联偏移），clamp 到配置最小尺寸；
-        // 上限 clamp 到当前屏幕（异常大几何落盘后恢复不至于关不掉）
-        w->w = std::max(j.value("w", cfg->defaultW * scale), cfg->minW * scale);
-        w->h = std::max(j.value("h", cfg->defaultH * scale), cfg->minH * scale);
-        w->w = std::min(w->w, curW);
-        w->h = std::min(w->h, curH);
-        // 位置：确保标题栏可见（至少 40px 在屏幕内，完全屏外拉回左上）
-        w->x = j.value("x", 120.0f * scale);
-        w->y = j.value("y", 80.0f * scale);
-        float margin = 40.0f * scale;
-        if (w->x > curW - margin) w->x = std::max(0.0f, curW - margin);
-        if (w->y > curH - margin) w->y = std::max(0.0f, curH - margin);
-        if (w->x + w->w < margin) w->x = 0.0f;
-        if (w->y + w->h < margin) w->y = 0.0f;
-        w->topmost = j.value("topmost", false);
-        w->fixedSize = j.value("fixedSize", false);
-        w->collapsed = j.value("collapsed", false);
-        if (j.value("ball", false)) {
-            w->ball.active = true;
-            w->ball.x = j.value("bx", w->x);
-            w->ball.y = j.value("by", w->y);
-            w->ball.r = 24.0f * scale;
-        }
-        // 相对坐标恢复（单源）：档案有 rx/ry 直接用；旧档案无则由像素派生。
-        // 相对窗口最终位置由末尾 rescale→applyAnchor 按当前屏幕重排（像素
-        // 字段仅 FREE 旧路径消费）
-        if (w->anchor != ANCHOR_FREE) {
-            w->relX = std::min(std::max(j.value("rx", w->x / curW), 0.0f), 1.0f);
-            w->relY = std::min(std::max(j.value("ry", w->y / curH), 0.0f), 1.0f);
-            if (j.value("ball", false)) {
-                w->relBx = std::min(std::max(j.value("brx", w->ball.x / curW), 0.0f), 1.0f);
-                w->relBy = std::min(std::max(j.value("bry", w->ball.y / curH), 0.0f), 1.0f);
-            }
-        }
-        restored++;
-    }
-    if (restored > 0) {
-        // 旧屏幕坐标 → 当前屏幕映射 + 屏幕内 clamp（复用 rescale：
-        // scale 不变只做位置映射，悬浮球同步 clamp）
-        rescale(scale, scale, savedW, savedH, curW, curH);
-    }
-    return restored;
-}
-
-void LayerStack::tileWindows(float screenW, float screenH) {
-    // 参与整理：可见非球态面板窗（球态保持原位不折腾）
-    std::vector<WindowInstance*> wins;
-    for (WindowInstance* w : allWindows())
-        if (w->visible && !w->ball.active) wins.push_back(w);
-    if (wins.empty()) return;
-    int n = (int)wins.size();
-    int cols = (int)std::ceil(std::sqrt((float)n));
-    int rows = (int)std::ceil((float)n / (float)cols);
-    float scale = g_uiCtx.scale;
-    float gap = 8.0f * scale;
-    float cw = (screenW - gap * (cols + 1)) / cols;
-    float ch = (screenH - gap * (rows + 1)) / rows;
-    for (int i = 0; i < n; i++) {
-        WindowInstance* w = wins[i];
-        if (w->isFullscreen()) continue;
-        const WindowConfig* cfg = w->config();
-        // 尺寸压入格子（clamp 配置最小尺寸，极小屏可能溢出格子属最佳努力）
-        w->w = cw;
-        w->h = ch;
-        if (cfg) {
-            w->w = std::max(w->w, cfg->minW * scale);
-            w->h = std::max(w->h, cfg->minH * scale);
-        }
-        w->x = gap + (float)(i % cols) * (cw + gap);
-        w->y = gap + (float)(i / cols) * (ch + gap);
-        w->syncRel(screenW, screenH);   // 平铺结果回写相对坐标（后续 resize 保持）
-    }
-}
-
-void LayerStack::cascadeWindows(float screenW, float screenH) {
-    std::vector<WindowInstance*> wins;
-    for (WindowInstance* w : allWindows())
-        if (w->visible && !w->ball.active) wins.push_back(w);
-    if (wins.empty()) return;
-    float scale = g_uiCtx.scale;
-    for (size_t i = 0; i < wins.size(); i++) {
-        WindowInstance* w = wins[i];
-        if (w->isFullscreen()) continue;
-        const WindowConfig* cfg = w->config();
-        // 层叠语义：恢复默认尺寸 + 从左上角阶梯偏移（同 placeWindow 偏移规则）
-        if (cfg) { w->w = cfg->defaultW * scale; w->h = cfg->defaultH * scale; }
-        float off = (float)(i % 8) * CASCADE_STEP * scale;
-        w->x = 40.0f * scale + off;
-        w->y = 40.0f * scale + off;
-        w->x = std::min(w->x, std::max(0.0f, screenW - w->w));
-        w->y = std::min(w->y, std::max(0.0f, screenH - w->h));
-        w->syncRel(screenW, screenH);   // 层叠结果回写相对坐标（后续 resize 保持）
     }
 }
 

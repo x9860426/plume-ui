@@ -1,0 +1,58 @@
+一句话：P3.2 IME 中文输入——自绘输入框接 Win32 IMM32（组合串 preedit 自绘显示 + 下划线 + 串内光标、候选窗/组合窗定位到光标、提交上屏走 chars 字符流、取消恢复），无文本焦点摘 IME 上下文，无 IME 平台退化为逐字符，新增 --imetest 自测入口
+
+原因：《检查方案-P3商业化补课.md》§1 P3.2 行 / §2.5 Gate：自绘输入框接系统 IME（组合串显示/光标、候选窗定位到光标、提交上屏、取消恢复；无 IME 平台退化为逐字符），Gate = 组合/提交/取消三路日志实证 + 编译零告警 + 规则扫描 0
+
+改动（写代码前读过的真实声明：文件:行 + 签名）：
+- ui/win/TextInputSystem.h:117 `void feedChars(Input& in);`、:93 `void requestFocus(int ownerKind, int ownerId, EditText& t);`、:124 `bool caretOn() const;`
+- ui/win/WinControls.h:157 `void drawInput(RenderDevice* dev, const Rect& r, const char* value, ...)`、:153 `float caretXFromByte(Font* f, const char* value, int caretByte, float px = 12.0f);`
+- core/Input.h:10 `void apply(const Event& e);`
+- platform/Window.h:72 `void setImeEnabled(bool enabled);`
+- app/AppWindow.h:276 `void routeKeys();`
+
+改动明细：
+- src/core/Event.h：`EventKind` 末尾追加 `ImePreedit` / `ImeCommit`（:27/:28）；`Event` 末尾追加 `std::string text`（:47）+ `int imeCaret`（:48，组合串内光标 UTF-8 字节偏移）。已有字段零改动。
+- src/core/Input.h / Input.cpp：末尾追加 imePreedit_/imePreeditCaret_/imePreeditVersion_/imeLastCommit_/imeCommitVersion_ + 查询接口（Input.h:48-54）；Input.cpp apply（:122 ImePreedit 更新组合串+版本并夹光标；:130 ImeCommit 用 appendUtf8AsCodepoints 解码进 chars_ 字符流，另记 lastCommit/版本）。beginFrame 不清组合串（跨帧保持）。
+- src/ui/win/TextInputSystem.h/.cpp：
+  · 追加公开 API：preedit()/preeditCaret()/composing()（:152-154）、noteCaretPos(x,y,h)/caretPos()（:158-159，实现 :599/:607）；私有字段末尾追加 preedit_/preeditCaret_/seenPreeditVer_/seenCommitVer_/caretGeom*。
+  · feedChars（:229）帧首先按 imePreeditVersion 同步组合串（有焦点存 preedit_+touchActivity_+打 `[ime] preedit "…" caret=N` / `[ime] preedit cleared`；无焦点清空不重贴），再走原 chars 字符流（IME 上屏与手打同路：过滤/选区/maxBytes），提交后打 `[ime] commit "…" -> buf "…" (caret=N)` / `ignored (no focus)`。
+  · clearFocus_（:126）加清 preedit_/preeditCaret_/caretGeomValid_（失焦/换框/取消恢复）；caretOn（:283）组合中恒 true。
+- src/platform/Window.h/.cpp（Win32 IMM32）：
+  · 公开：setImeFocus（:77，文本焦点）、setImeCaretPos（:80，客户区像素光标）、imeTestComposition/imeTestEndComposition（自测，与真实 IME 同事件通路）；_WIN32 下暴露 imeOnStartComposition/imeOnComposition/imeOnEndComposition/imeOnRequest（Window.h:88-91）。
+  · Window.cpp uiWindowProc（:44）拦截 WM_IME_STARTCOMPOSITION / WM_IME_COMPOSITION / WM_IME_ENDCOMPOSITION（return 0，不转 GLFW/DefWindowProc，系统不再画默认组合窗/不再写 WM_IME_CHAR）；WM_IME_REQUEST 调 imeOnRequest（:589，IMR_QUERYCHARPOSITION 回报光标屏幕位置+行高+客户区文档矩形，返回 TRUE）。
+  · imeSyncAttach_（:453）：ImmAssociateContext 唯一实现点——期望挂着 = !imeDisabled_ && imeUiFocus_（setImeEnabled 与 setImeFocus 只改条件位再走这里；无文本焦点摘上下文防 IME 吞空格/字母与弹系统组合窗；日志 ime: attached/detached）。
+  · imeOnStartComposition（:528）置 imeComposing_ + imeApplyPos；imeOnComposition（:534）ImmGetCompositionStringW 取 GCS_RESULTSTR（→ EventKind::ImeCommit）与 GCS_COMPSTR/GCS_CURSORPOS（imeWideToUtf8 UTF-16→UTF-8 + 光标换算成 UTF-8 字节偏移 → imeEmitPreedit :519 → EventKind::ImePreedit；结果上屏且无 COMPSTR 时推空串清组合）；imeOnEndComposition（:580）组合取消/结束推空 preedit 并打 `[ime] end composition -> preedit cleared`；imeApplyPos（:493）ImmSetCompositionWindow(CFS_POINT 光标底部) + ImmSetCandidateWindow(CFS_EXCLUDE 光标矩形)；setImeCaretPos（:480）值变打 `[ime] caret client=(x,y) h=N`，组合中即时 imeApplyPos。
+  · imeTestComposition（:615）/imeTestEndComposition（:636）自测入口（推 ImeCommit/ImePreedit + 日志）。
+  · 文件压到 997 行（≤1000）。
+- src/platform/android/WindowAndroid.cpp：4 个 no-op stub（setImeFocus/setImeCaretPos/imeTestComposition/imeTestEndComposition）——Android 无 IMM32 事件，引擎走逐字符退化路径。
+- src/ui/win/WinControls_Input.cpp：include WindowManager.h；drawInput（:78）focused && composing 时显示「buf[0:caret] + preedit + buf[caret:]」（组合串不写 buf），组合串画 accent 下划线（文字底，起止按合成串前缀测量），光标画在组合串内 preeditCaret（:131 imeComp）；每帧 focused 时 tin.noteCaretPos(tr.pos.x+textW, tr.pos.y, r.size.y)（:162）回报光标几何；组合中光标常亮；无 IME 平台 preedit 恒空 → 原逐字符路径不变。
+- src/app/AppWindow.h/.cpp：新增 syncImeFocus() 声明（AppWindow.h:277）/实现（AppWindow.cpp:1114）；routeKeys() 末尾 handleInput 之后调用（AppWindow.cpp:1108）：window_->setImeFocus(hasFocus()) + 焦点光标逻辑坐标 × devSx_/devSy_ → setImeCaretPos，无焦点/未画焦点框传 -1（不改帧序层级/顺序）。
+- src/UiMain.cpp：Cli 末尾加 `imeTestAfter`（:84）+ parse `--imetest S`（:112）；CliTimer 末尾加 `EditText imeEdit` / `imeStep` / `imeNextAt`；cliTimersTick 新增一段（:448）状态机：focus → 组合 "nihao" → 检查 buf 未变/preedit → 提交 "你好" → 检查 buf → 组合 "shi" → ENDCOMPOSITION 取消 → 检查 buf 未变/恢复 → releaseFocus。
+- 文档回填：平台+根 检查方案-P3商业化补课.md（版本行/P3.2 标 ✅ 已完成 + 新增 §2.5 P3.2 Gate + §3 P3.2 验证命令）、引擎模块清单.md（总表 P3.2 行 + 子系统登记行，根+平台同步）、系统派发清单.md（新增 IME 中文输入行）、00-索引.md（描述）、设计-骨架爆改计划.md（状态行 + P3 行，根副本 设计-UI骨架爆改计划.md 同步）、07-文本输入.md（补 P3.2 IME 说明与禁止项）。
+
+系统文件改动单列理由（N7）：
+- AppWindow.h/.cpp：+syncImeFocus() 声明/实现 + routeKeys 末尾 1 行调用（把文本焦点与光标几何交给平台 IME；不改帧序/层级/结构）。
+- WinControls_Input.cpp：drawInput 组合串显示 + noteCaretPos 回报 + 1 include（输入框统一绘制原语，IME 显示收在系统控件层，业务零改动）。
+- UiMain.cpp：+--imetest S 验证钩子（字段/parse/CliTimer 状态机/1 段 tick）。
+- TextInputSystem.h/.cpp：P3.2 组合状态 API 与 feedChars 同步（系统层，输入框唯一认知）。
+- Window.h/.cpp：Win32 IMM32 接入 + setImeFocus/setImeCaretPos/imeTest*（平台层，唯一 ImmAssociateContext 实现点）。
+- WindowAndroid.cpp：4 个 no-op stub（跨平台接口完整）。
+- Event.h/Input.h/Input.cpp：IME 事件（末尾追加）与 preedit 状态。
+- 未改 WindowManager / LayerStack / RegionSystem / WindowConfig / WindowInstance（哈希与 P3.1-r2 备份一致）。
+
+验证：
+- 全量 clean 重编 build_p3_2_final.log：exit 0、0 error、本工程 0 warning（32 条均为第三方 deps/lua-5.4/luaconf.h 基线）；exe 02:22:17
+- tools/check_rules.ps1 全量 exit 0（违规 0，白名单压掉 70）；-SelfTest exit 0
+- 行数：TextInputSystem.cpp 615、WinControls_Input.cpp 298、Window.cpp 997、UiMain.cpp 775；全 src/ui/** ≤1000
+- verify.ps1：核心 6 项 PASS（产物比源码新 exe=02:22:17 / 进程存活 4s / Responding=True / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩）；8 项沙盒陈旧 FAIL 为已知基线
+- --imetest 1.5（5.5s，alive=True、crash.log 无、无 [E]）三路日志实证：
+  · 启动无焦点：ime: detached (no text focus) → 聚焦：imetest: focus -> page edit (hasFocus=1) → ime: attached (text focus)
+  · ① 组合：`[ime] test preedit sent "nihao" caret=5` → `[ime] preedit "nihao" caret=5` → `imetest: after preedit buf="" preedit="nihao" caret=5 composing=1`（组合串不写 buf）
+  · ② 提交：`[ime] test commit sent (6 bytes)` → `[ime] test preedit sent "" caret=0` → `[ime] preedit cleared` → `[ime] commit "你好" -> buf "你好" (caret=6)` → `imetest: after commit buf="你好" caret=6 preedit="" composing=0`
+  · ③ 取消：`[ime] test preedit sent "shi" caret=3` → `[ime] preedit "shi" caret=3` → `[ime] test end composition sent` → `[ime] preedit cleared` → `imetest: after cancel buf="你好" preedit="" composing=0`（buf 保持上屏结果）
+  · 收尾释放焦点：ime: detached (no text focus)
+- P3.1 回归 --content screen_demo --contentafter 1.0 --focustest 2.0：focustest before items=3 → after items=3 current=0:0:view3d（alive=True）
+- 未肉眼验收（真实中文输入法在 drawInput 输入框内组合串显示/下划线/串内光标、候选窗跟随光标、选字上屏、Esc 取消恢复、无焦点时 IME 不吞空格/Tab/Enter 的观感）；未 commit 未 push
+
+备份：F:\0-Plume-UI\备份\Plume-UI-engine-20261221-P3.2（完整工程快照，不含 0-Release；src 哈希一致）
+
+遗留：P3.3~P3.8 待开工（tooltip 与光标形状、undo/redo 命令栈、多语言与字体回退、高 DPI 与安全区、Android 生命周期对齐、性能门限与超预算告警）；IME 组合串显示目前只覆盖走 wctl::drawInput 的单行输入框（多行 drawTextArea 属 Vastbox 分片，未接组合串显示；旧页里不经 drawInput 的自绘输入行也无组合串显示，但上屏提交仍经 chars 流可正常进字）；真实 IME 组合/候选窗定位链路（WM_IME_* 实收）待用户用中文输入法肉眼验收

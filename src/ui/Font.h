@@ -1,6 +1,5 @@
 #pragma once
 #include "../render/RenderDevice.h"
-#include <stb_truetype.h>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -29,6 +28,11 @@ public:
     Font& operator=(const Font&) = delete;
 
     bool loadFromFile(const char* path, float pixelHeight);
+
+    // 就地换字体文件（同名同址、对象指针不变）：数据/度量/图集全部重建。
+    // 全局换字体走这里 —— 页面/上下文里缓存的 Font* 地址不失效，
+    // 不像换 unique_ptr 那样把 g_uiCtx.font 变成悬垂指针。
+    bool reloadFile(const char* path, float pixelHeight);
 
 
     // Initial bake: ASCII 32..126 only. Call once after load.
@@ -59,11 +63,33 @@ public:
     float measureText(const char* utf8) const;
     bool hasAllGlyphs(const char* utf8Text) const;
 
+    // 单字兜底：绘制时发现某码点不在册 → 当场补烘一个（失败才记「?」）。
+    // 任何一次增量/批量漏掉的字，下一帧都会被补回来，不再长期显示问号。
+    bool   ensureOne(RenderDevice* dev, uint32_t codepoint);
+    bool   hasGlyph(uint32_t codepoint) const { return glyphs_.find(codepoint) != glyphs_.end(); }
+    size_t glyphCount() const { return glyphs_.size(); }
+
     void setRenderScale(float s) { renderScale_ = s; }
     float renderScale() const { return renderScale_; }
 
+    // ---- P3.5 字体回退链 ----
+    // 主字体缺字形 → 依次查回退字体（Font* 生命周期由宿主 AppWindow 保证长于主字体）。
+    void addFallback(Font* f);                     // 追加到链尾（去重、跳过自身）
+    void clearFallbacks() { fallbacks_.clear(); }
+    const std::vector<Font*>& fallbacks() const { return fallbacks_; }
+    // 直接查册：只查本字体的 glyphs_（不回落 '?'、不查回退链）——链解析由调用方逐级查
+    bool lookupGlyph(uint32_t codepoint, GlyphQuad& out) const;
+    // 在回退链里找该码点字形；命中返回归属字体并写 out（每个码点首次命中打一条 [font] fallback hit）
+    Font* fallbackForGlyph(uint32_t codepoint, GlyphQuad& out);
+
 private:
     bool rebuildAtlas(RenderDevice* dev);
+
+    // 字体自带的字库信息（stbtt）：用来在 pack 之前先判断某个码点
+    // **这只字体到底有没有**。没有的字形直接记 failedCps_（画 '?'），
+    // 绝不塞进 pack —— 一个缺字会让整批 pack 失败，进而整段文字全变 '?'。
+    bool  ensureInfo();
+    bool  fontHasCp(uint32_t cp);
 
     // 字体文件数据进程级共享（性能优化）：同一 OTF（约 16.5MB）被多档
     // 字体/多应用窗口重复加载时只读盘一次、内存只驻一份——旧实现每档
@@ -72,9 +98,15 @@ private:
     static std::shared_ptr<const std::vector<uint8_t>> loadFontFile(const char* path);
 
     std::shared_ptr<const std::vector<uint8_t>> ttf_;  // 共享字体数据（rebake 只读）
+    // ---- P0-A 换成熟生态：字体光栅 stb_truetype → FreeType 2.13.3 ----
+    // 实现细节全收进 Impl（FreeType face + 图集 skyline 分配器，定义在 Font.cpp）；
+    // 对外 API 与行为（em 归一度量 / 动态增量烘焙 / 图集扩容 / 回退链）不变。
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
     float pixelHeight_ = 24.f;
+    float packSize_ = 0.f;    // em 归一后的虚拟字号（pack/度量共用；rebuildAtlas 里算）
     float ascent_ = 0.f, descent_ = 0.f, lineGap_ = 0.f;
-    int   atlasW_ = 1024, atlasH_ = 1024;
+    int   atlasW_ = 2048, atlasH_ = 2048;
     uint32_t texId_ = 0;
     // 裸指针约定：设备必须活得比 Font 久（析构时 destroyTexture 依赖
     // 设备存活且 GL 上下文 current——由宿主 AppWindow 显式析构序保证：
@@ -87,16 +119,10 @@ private:
     std::unordered_set<uint32_t> bakedCps_;   // O(1) 查找（每帧 ensureGlyphs 热路径）
     float renderScale_ = 1.0f;
 
-    // ---- 图集增量烘焙（活态 pack 上下文）----
-    // 旧实现：ensureGlyphs 每遇新字符全量 repack（387+ 字形全部重新
-    // 光栅化 + pack + 纹理重建，实测单帧 1633ms 卡顿）。
-    // 新实现：pack 上下文跨调用存活（stbtt_pack_context 的 skyline
-    // 分配器持续记忆已占矩形），增量路径只光栅化新字形（毫秒级），
-    // 全量 repack 仅留给 init/rebake（换像素密度）/图集满扩容。
-    // 渲染效果与全量路径逐位一致：同一分配器、同一 oversample、
-    // 旧字形 UV 不变（不动已 pack 矩形）。
-    stbtt_pack_context pc_ = {};          // 活态 pack 上下文（pcAlive_ 才有效）
-    bool pcAlive_ = false;                // PackBegin 成功且未 PackEnd
+    // ---- 图集增量烘焙 ----
+    // 图集单声道像素在 Impl 的 skyline 分配器管理下增量摆放：
+    // 新字形只光栅化并放到已有空地（毫秒级）；全量 repack 仅留给
+    // init/rebake（换像素密度）/图集满扩容。旧字形 UV 不动。
     // ---- 图集满保护（防每帧全量重建）----
     // 症状：高 DPI / 大分辨率下字集扩到 4096² 后仍有字形放不下，旧逻辑每帧
     // 走一次全量 rebuildAtlas（16M 像素 pack + RGBA 转换）→ 每帧数百 ms 尖峰。
@@ -104,10 +130,11 @@ private:
     // 重建在最大尺寸失败后置 atlasFull_，后续新字形直接丢弃，不再尝试扩容。
     std::unordered_set<uint32_t> failedCps_;   // 图集满时被丢弃的码点
     bool atlasFull_ = false;                   // 4096² 仍放不下 → 停止扩容尝试
-    std::vector<uint8_t> mono_;           // 图集单声道像素（pc_.pixels 指向此处）
+    std::vector<uint8_t> mono_;           // 图集单声道像素（Impl 的 skyline 在此摆放）
     std::vector<uint8_t> rgba_;           // 上传缓冲（mono→RGBA，复用不重分配）
-    std::vector<stbtt_packedchar> packed_;  // 全部已 pack 字形（与 packedCps_ 同序）
-    std::vector<uint32_t> packedCps_;       // packed_ 对应码点表
+    // ---- P3.5 末尾追加：字体回退链 ----
+    std::vector<Font*> fallbacks_;          // 回退字体链（主字体缺字形时按序查）
+    std::unordered_set<uint32_t> fbLogged_; // [font] fallback hit 日志去重（每码点一条）
 };
 
 } // namespace ui

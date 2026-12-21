@@ -1,0 +1,66 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 16,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "win-release",
+            "displayName": "Windows Release (MinGW)",
+            "generator": "MinGW Makefiles",
+            "binaryDir": "${sourceDir}/0-Release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_C_COMPILER": "C:/Users/mn/mingw64/bin/gcc.exe",
+                "CMAKE_CXX_COMPILER": "C:/Users/mn/mingw64/bin/g++.exe",
+                "CMAKE_MAKE_PROGRAM": "C:/Users/mn/mingw64/bin/mingw32-make.exe"
+            },
+            "environment": {
+                "VULKAN_SDK": "C:/VulkanSDK/1.3.296.0"
+            }
+        },
+        {
+            "name": "win-debug",
+            "displayName": "Windows Debug (MinGW)",
+            "generator": "MinGW Makefiles",
+            "binaryDir": "${sourceDir}/0-Debug",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "CMAKE_C_COMPILER": "C:/Users/mn/mingw64/bin/gcc.exe",
+                "CMAKE_CXX_COMPILER": "C:/Users/mn/mingw64/bin/g++.exe",
+                "CMAKE_MAKE_PROGRAM": "C:/Users/mn/mingw64/bin/mingw32-make.exe"
+            },
+            "environment": {
+                "VULKAN_SDK": "C:/VulkanSDK/1.3.296.0"
+            }
+        },
+        {
+            "name": "linux-release",
+            "displayName": "Linux Release (Unix Makefiles)",
+            "generator": "Unix Makefiles",
+            "binaryDir": "${sourceDir}/0-Release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "win-release",
+            "configurePreset": "win-release",
+            "jobs": 8
+        },
+        {
+            "name": "win-debug",
+            "configurePreset": "win-debug",
+            "jobs": 8
+        },
+        {
+            "name": "linux-release",
+            "configurePreset": "linux-release",
+            "jobs": 8
+        }
+    ]
+}

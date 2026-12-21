@@ -65,6 +65,16 @@ struct SplitterState {
     bool active = false;          // 本帧是否 draw 续期
 };
 
+// 一条分割线的**唯一视觉实现**（系统侧）：可拖分割条与画板上的「分割线」控件共用这一份。
+//   barRect  = 声明矩形（屏幕/块内坐标，与调用方坐标系一致）；条在其中居中、端部内缩
+//   vertical = true 竖线 / false 横线（由调用方定：可拖条看分段方向，控件看专属参数「方向」）
+//   style    = 0 胶囊 / 1 细线 / 2 双线 / 3 点状 / 4 渐变；-1 = 跟随 g_uiCtx.splitterStyle
+//   pxScale  = 像素倍率（屏幕空间传 g_uiCtx.scale；块内设计单位同传，缩放由顶点投影再乘）
+//   state    = 0 常态 / 1 停留 / 2 拖拽（三态主色由系统给，调用方不得自配色）
+// 控件库/业务禁止自画第二条线（颜色、粗细、端内缩、渐变都只在这里定义）。
+void drawSplitterVisual(RenderDevice* dev, const Rect& barRect, bool vertical,
+                        int style, float pxScale, float alpha, int state = 0);
+
 class SplitterSystem {
 public:
     // 渲染期：声明分割条 + 画视觉条（胶囊底 + 三态边框 + grip 把手）。

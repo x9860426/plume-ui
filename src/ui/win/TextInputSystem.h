@@ -52,14 +52,30 @@ enum TextOwnerKind {
     TEXT_OWNER_PAGE,         // 主界面页面（ownerId = 页面索引，仅调试用）
 };
 
+// ====== UTF-8 文本几何单源（密码掩码 / 光标换算；页面与悬浮窗共用） ======
+// 收编原因：底页面与登入页面都要「掩码显示 + 光标按字符数换算」，
+// 同一段 UTF-8 逐字节走法出现第 2 次 → 归到文本系统一处实现。
+// 首字节 → 该字符字节长度（1..4；非法首字节返回 1，保证不越界）
+int utf8CharLenAt(unsigned char lead);
+// 字节偏移 caretByte 之前的字符数（光标按字符计）
+int utf8CharsBeforeByte(const std::string& s, int caretByte);
+// 密码掩码：一个字符 → 一个 '*'，同时回写光标字符偏移（caretOut）
+std::string maskTextPassword(const std::string& s, int caretByte, int& caretOut);
+
 // ====== 编辑状态（控件只声明，交互全归系统） ======
 struct EditText {
     std::string buf;          // 编辑缓冲（UTF-8；系统唯一写入点）
     std::string orig;         // 进入编辑时快照（Esc 放弃恢复）
     std::string placeholder;  // 空值占位提示（绘制层读取）
     int  caret = 0;           // 光标字节偏移（0..buf.size()；系统维护，绘制层只读）
+    // 选区锚点（字节偏移；-1 = 没有选区）。选区 = [min(anchor,caret), max(anchor,caret))
+    // 编辑器语义：按下记锚点、拖动只动 caret；输入/删除替换整段；方向键普通移动即取消。
+    int  selAnchor = -1;
     int  maxBytes = 0;        // 缓冲字节上限（0 = 不限）
     int  filter = TEXT_ANY;   // 字符过滤模式
+    bool multiline = false;   // 多行模式：回车插入换行不提交；上下键按行移动（文件页用）
+    bool inputIcon = false;   // 框内左侧留图标位（几何单源 inputTextRect(r,true)；
+                              //   必须与 drawInput 传 iconPng 同真同假，否则点击定位会偏一个图标宽）
     bool focused = false;     // 焦点态（系统维护，控件只读）
 
     // 提交回调（Enter/失焦时点，业务在此解析写值；Esc 不触发）
@@ -83,6 +99,18 @@ public:
     // ---- 查询 ----
     bool hasFocus() const { return focus_ != nullptr; }
     bool focused(const EditText& t) const { return focus_ == &t; }
+    EditText* focusedText() { return focus_; }   // 宿主层（Ctrl+A/C 这类宿主热键）要读写选区
+
+    // ---- 选区（编辑器语义，状态在 EditText::selAnchor，不另存全局）----
+    bool selActive(const EditText& t) const;                    // 有非空选区
+    void selRange(const EditText& t, int& a, int& b) const;     // 归一化 [a,b)
+    void selectAll(EditText& t);
+    void selectTo(EditText& t, int caretByte);                  // 拖选：锚点不动、只动 caret
+    std::string selectedText(const EditText& t) const;
+    bool eraseSelection(EditText& t);                           // 删掉选区（返回是否删了）
+    // 整段插入（Ctrl+V 粘贴用）：先删选区，再插到 caret；单行框把换行转空格，
+    // 带 filter 的框逐字符过过滤（与手打等效），maxBytes 内按 UTF-8 边界截断。
+    bool insertText(EditText& t, const std::string& text);
 
     // 字符流消费（WindowManager::handleInput 帧首转发；内部统一处理
     // 退格 8 / 回车 13 / 可打印过滤追加；无焦点时字符流静默丢弃）
@@ -98,6 +126,8 @@ public:
     // ---- 光标编辑（系统单源；方向键/Home/End/Delete 经 caretKeys 状态机） ----
     // 左右移动一个 UTF-8 字符（dir = -1 左 / +1 右，跳过全部续字节）
     void moveCaret(int dir);
+    // 上/下移一行（多行编辑：保列近似，列按字节计；到头不越界）
+    void moveCaretLine(int dir);
     void caretHome();                              // 光标 → 行首（字节 0）
     void caretEnd();                               // 光标 → 行尾（buf 末）
     void deleteForward();                          // Delete 键：删光标处字符
@@ -115,6 +145,18 @@ public:
     // 悬垂校验（每帧输入前）：焦点窗口已销毁 → 静默清焦点
     // （WindowInstance 物理删除后 State 同亡，onCommit 不可再安全触发）
     void validateOwners();
+
+    // ---- P3.2 IME 中文输入（自绘输入框：组合串显示 / 候选窗定位 / 提交上屏 / 取消恢复）----
+    // 组合串（preedit）：平台 IME 事件 → Input 镜像 → feedChars 内同步到本系统；
+    // 未上屏不写 EditText::buf（取消/组合结束自动恢复原显示）。上屏提交走 chars() 字符流。
+    const std::string& preedit() const { return preedit_; }
+    int  preeditCaret() const { return preeditCaret_; }   // 组合串内光标（UTF-8 字节偏移）
+    bool composing() const { return !preedit_.empty(); }
+    // 当前焦点光标几何（屏幕逻辑坐标：光标 x / 文本区顶 y / 输入框高 h）。
+    // drawInput 绘制焦点框时每帧回报（几何单源）；AppWindow 每帧换算成客户区像素
+    // 交给平台窗口（ImmSetCompositionWindow / ImmSetCandidateWindow 定位候选窗）。
+    void noteCaretPos(float x, float y, float h);
+    bool caretPos(float& x, float& y, float& h) const;
 
 private:
     void commitFocus_();   // 清焦点 → onCommit（先清再调，回调内可安全再申请）
@@ -139,6 +181,16 @@ private:
         double lastReleaseClock = -1e9;  // 上次释放时刻（秒）
     };
     CaretKeyState caretKey_;
+
+    // ---- P3.2 IME 组合串 + 焦点光标几何（都只在有焦点时有效，失焦清空）----
+    std::string preedit_;            // 当前组合串（UTF-8；空 = 未组合）
+    int  preeditCaret_ = 0;          // 组合串内光标（UTF-8 字节偏移）
+    int  seenPreeditVer_ = 0;        // 已消费的 Input::imePreeditVersion
+    int  seenCommitVer_ = 0;         // 已消费的 Input::imeCommitVersion（日志用）
+    float caretGeomX_ = 0.0f;        // 光标 x（屏幕逻辑坐标）
+    float caretGeomY_ = 0.0f;        // 文本区顶 y（屏幕逻辑坐标）
+    float caretGeomH_ = 0.0f;        // 输入框高（屏幕逻辑坐标）
+    bool  caretGeomValid_ = false;   // false = 本帧尚未绘制焦点框（平台用默认位置）
 };
 
 } // namespace ui

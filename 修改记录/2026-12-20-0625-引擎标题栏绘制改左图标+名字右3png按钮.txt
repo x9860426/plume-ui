@@ -1,0 +1,13 @@
+一句话：引擎标题栏（引擎边框）绘制按 minixlu 新样式移植：左 = 图标 + 引擎名字，右 = 3 个 png 图标按钮
+
+改动：
+- appbar 布局重写（对齐 minixlu）：barH 26 / btnH 18 / btnW 26 / btnGap 2 / rightPad 6 / leftPad 10 / iconSize 14；按钮组从左侧移到右侧（自右向左：关闭 → 窗口化 → -）
+- Geom：bar / iconR（左侧图标）/ minR / maxR / closeR / dragR
+- drawButton：空文案画 png 图标 wctl::drawGlyphPng(dev,"min"|"max"|"close", r, 1.0f, col, target 0.50/0.46)；png 缺失才退回矢量 glyph 兜底
+- drawAppTitleBar：底色不透明底板 + 1px 底边线 → 左侧主题色圆角方块图标 → 图标右侧 8*s 起画引擎名字（title_，wctl::drawTextLeftFit，主题 title 色）→ 右侧 3 个 png 按钮（hover 底色）
+- 忽略 minixlu 的双模式标记判断：名字始终显示
+- 新增 #include "../ui/win/WinControls.h"
+
+未移植：minixlu 的顶部空间百分比（appChromeScale / topBarPct）、去系统边框与自绘 8 向缩放/去 frameMode、系统原生 HTCAPTION 拖动切换等
+
+验证：Release 编译零错误零警告（EXIT=0）；4 秒冒烟 alive=True / Responding=True / 0 条 [E]；未肉眼验收（标题栏实际观感需进窗口看）；未 commit、未 push。
