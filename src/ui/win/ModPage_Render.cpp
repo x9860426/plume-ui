@@ -142,12 +142,7 @@ void drawModPageBand(RenderDevice* dev, float alpha) {
 void modPageEditClosed(WindowInstance& win) {
     using namespace modpage;
     State& st = win.getState<State>();
-    st.editOpen = false;
-    // 编辑页可能刚往模组包里写过条目（或改了 id）：磁盘扫描缓存全部作废，
-    // 回到本页立刻看到新条目 / 新条数，不显示上一帧的旧盘点。
-    st.modCacheWs = -1;
-    st.modCntWs = -1;
-    modEditResetPage();
+    (void)st;   // 编辑页已删除（保留入口给旧调用）
 }
 
 // 供其它模块查询收球状态：页面收成悬浮球后不算输入屏障，世界输入要放行
@@ -356,222 +351,14 @@ static void drawItemMode(RenderDevice* dev, WindowInstance& win, modpage::State&
     const Rect cont = itemContRect(area);
     if (cont.size.x > 40.0f * s && cont.size.y > 40.0f * s) {
         const float sepY = drawItemContentHead(dev, win, st, cont, asWrite, alpha);
-        if (!drawModInfoPage(dev, win, st, cont, asWrite, alpha)) {
-            drawItemGridChrome(dev, win, st, asWrite, alpha);
-            drawItemCardGrid(dev, win, st, cont, asWrite, sepY, alpha);
-        }
+        // drawModInfoPage（模组设置页）已删除：直接画网格
+        drawItemGridChrome(dev, win, st, asWrite, alpha);
+        drawItemCardGrid(dev, win, st, cont, asWrite, sepY, alpha);
     }
-    // 工作区下拉（右上角）：画在最后，盖住左栏标签与内容区（与模组设置页共用同一份）
-    drawItemWsDrop(dev, win, st, asWrite, alpha);
     // 道具模式到此为止：不画分列、分割、+、条目
 }
 
 // ============================================================
-// 【模组】页（itemMode==3）：与【道具】【页面】同构 —— 网格第一张卡是「新建」，其后才是模组
-// 一张卡 = 一块圆角底板包住全部元素：封面 16:9 → 名称 → 简介 → 卡底两枚按钮，都在底板里。
-// 右上「⋯」= 卡片菜单（走 page_menu）；单击选中；多选出勾选框 + 工具条
-// ============================================================
-static void drawModCard(RenderDevice* dev, const Rect& r, const modpage::ModRow& row,
-                        bool sel, bool hov, int hovPart, bool multi, bool isWs, float alpha,
-                        const Color& fg, const Color& accent) {
-    using namespace modpage;
-    const float s = g_uiCtx.scale;
-    const float pad = kModPad * s;
-    const float rad = 8.0f * s;
-
-    // ---- 底板：一块卡包住所有元素（选中 = 强调边，悬停 = 提亮）----
-    drawRoundedRect(dev, r, Color(fg.r, fg.g, fg.b,
-                                  (sel ? 0.16f : (hov ? 0.10f : 0.06f)) * alpha), rad);
-    if (sel)
-        drawRoundedBorder(dev, r, Color(accent.r, accent.g, accent.b, 0.65f * alpha), 1.5f * s, rad);
-    else
-        drawRoundedBorder(dev, r, Color(fg.r, fg.g, fg.b, (hov ? 0.24f : 0.13f) * alpha),
-                          1.0f * s, rad);
-
-    // ---- 封面 16:9（底板内，左右上让 pad）----
-    const Rect cv = modCardCoverRect(r);
-    drawRoundedRect(dev, cv, Color(0.0f, 0.0f, 0.0f, 0.18f * alpha), 4.0f * s);
-    bool drew = false;
-    if (!row.cover.empty()) {
-        const std::string p = modCoverAbs(row.dir, row.cover);
-        if (!p.empty()) {
-            const ImageTex& tx = g_images.load(dev, p.c_str(), (int)(cv.size.x * 2.0f));
-            if (tx.ok()) { g_images.draw(dev, tx, cv, 0.97f * alpha, Color(1, 1, 1, 1)); drew = true; }
-        }
-    }
-    if (!drew)
-        wctl::drawTextScaled(dev, g_uiCtx.font, u8"无预览图", cv,
-                             Color(fg.r, fg.g, fg.b, 0.32f * alpha), 10.5f * s, 1);
-    drawRoundedBorder(dev, cv, Color(fg.r, fg.g, fg.b, 0.10f * alpha), 1.0f * s, 4.0f * s);
-
-    // 多选勾选框：封面左上角（系统控件自带底，不另垫黑块）
-    if (multi) wctl::drawCheck(dev, itemCardChkRect(cv), sel, hov && hovPart == 1, alpha);
-
-    // 「⋯」：封面右上角，深色描边 + 前景色点（两层小圆，不是黑方块）
-    const Rect mr = modCardMoreRect(r);
-    const float dx = mr.pos.x + mr.size.x * 0.5f;
-    const float dy = mr.pos.y + mr.size.y * 0.5f;
-    const float dot = 2.8f * s;
-    for (int di = -1; di <= 1; di++) {
-        const Vec2 c0(dx + (float)di * 6.0f * s, dy);
-        drawRoundedRect(dev, Rect(Vec2(c0.x - dot * 0.5f - 0.8f * s, c0.y - dot * 0.5f - 0.8f * s),
-                                  Vec2(dot + 1.6f * s, dot + 1.6f * s)),
-                        Color(0, 0, 0, 0.34f * alpha), dot);
-        drawRoundedRect(dev, Rect(Vec2(c0.x - dot * 0.5f, c0.y - dot * 0.5f), Vec2(dot, dot)),
-                        Color(fg.r, fg.g, fg.b, (hov && hovPart == 2 ? 1.0f : 0.82f) * alpha), dot * 0.5f);
-    }
-
-    // ---- 名称行（底板内，左名称右版本）----
-    const float nx = r.pos.x + pad;
-    const float nw = std::max(1.0f, r.size.x - pad * 2.0f);
-    const float ny = cv.pos.y + cv.size.y + 6.0f * s;
-    const std::string ver = ui::fmt("v%s", row.version.empty() ? "0.1" : row.version.c_str());
-    const float verW = 38.0f * s;
-    wctl::drawTextScaled(dev, g_uiCtx.font, ver.c_str(),
-                         Rect(Vec2(nx + nw - verW, ny + 3.0f * s), Vec2(verW, 14.0f * s)),
-                         Color(fg.r, fg.g, fg.b, 0.46f * alpha), 10.0f * s, 2);
-    wctl::drawTextScaled(dev, g_uiCtx.font, row.name.c_str(),
-                         Rect(Vec2(nx, ny), Vec2(std::max(0.0f, nw - verW - 4.0f * s), 18.0f * s)),
-                         Color(fg.r, fg.g, fg.b, (sel ? 1.0f : 0.92f) * alpha), 13.0f * s, 0);
-
-    // ---- 简介行（底板内，单行裁切）----
-    const float descA = (row.desc.empty() ? 0.28f : 0.52f) * alpha;
-    wctl::drawTextScaled(dev, g_uiCtx.font,
-                         row.desc.empty() ? u8"（没有简介）" : row.desc.c_str(),
-                         Rect(Vec2(nx, ny + 18.0f * s), Vec2(nw, 14.0f * s)),
-                         Color(fg.r, fg.g, fg.b, descA), 10.5f * s, 0);
-
-    if (multi) return;   // 多选态：只做勾选，不画两枚按钮
-
-    // ---- 卡底两枚按钮（底板内，左右各半）----
-    const float txPx = wctl::textPxForCtrl(24.0f * s);
-    wctl::drawBtnSecondary(dev, modCardToggleRect(r), row.on ? u8"停用" : u8"启用",
-                           hov && hovPart == 3, alpha, txPx);
-    wctl::drawBtnSecondary(dev, modCardWsRect(r), isWs ? u8"当前工作区" : u8"设为工作区",
-                           hov && hovPart == 4, alpha, txPx);
-}
-
-// 网格第一张卡：新建 —— 同一块底板、同一副内部分区，只是封面框里画「＋」、不画两枚按钮
-static void drawModNewCard(RenderDevice* dev, const Rect& r, bool hov, float alpha,
-                           const Color& fg, const Color& accent) {
-    using namespace modpage;
-    const float s = g_uiCtx.scale;
-    const float pad = kModPad * s;
-    const float rad = 8.0f * s;
-
-    drawRoundedRect(dev, r, Color(fg.r, fg.g, fg.b, (hov ? 0.10f : 0.05f) * alpha), rad);
-    drawRoundedBorder(dev, r, Color(accent.r, accent.g, accent.b, (hov ? 0.60f : 0.30f) * alpha),
-                      1.0f * s, rad);
-
-    const Rect cv = modCardCoverRect(r);
-    drawRoundedRect(dev, cv, Color(fg.r, fg.g, fg.b, (hov ? 0.08f : 0.04f) * alpha), 4.0f * s);
-    drawRoundedBorder(dev, cv, Color(accent.r, accent.g, accent.b, (hov ? 0.50f : 0.24f) * alpha),
-                      1.0f * s, 4.0f * s);
-    const float cx = cv.pos.x + cv.size.x * 0.5f;
-    const float cy = cv.pos.y + cv.size.y * 0.5f;
-    const Color pc(accent.r, accent.g, accent.b, (hov ? 1.0f : 0.78f) * alpha);
-    drawRoundedRect(dev, Rect(Vec2(cx - 12.0f * s, cy - 1.5f * s), Vec2(24.0f * s, 3.0f * s)), pc, 1.5f * s);
-    drawRoundedRect(dev, Rect(Vec2(cx - 1.5f * s, cy - 12.0f * s), Vec2(3.0f * s, 24.0f * s)), pc, 1.5f * s);
-
-    const float nx = r.pos.x + pad;
-    const float nw = std::max(1.0f, r.size.x - pad * 2.0f);
-    const float ny = cv.pos.y + cv.size.y + 6.0f * s;
-    wctl::drawTextScaled(dev, g_uiCtx.font, u8"新建模组",
-                         Rect(Vec2(nx, ny), Vec2(nw, 18.0f * s)),
-                         Color(fg.r, fg.g, fg.b, 0.90f * alpha), 13.0f * s, 0);
-    wctl::drawTextScaled(dev, g_uiCtx.font, u8"建一个空模组",
-                         Rect(Vec2(nx, ny + 18.0f * s), Vec2(nw, 14.0f * s)),
-                         Color(fg.r, fg.g, fg.b, 0.42f * alpha), 10.5f * s, 0);
-}
-
-static void drawModMode(RenderDevice* dev, WindowInstance& win, modpage::State& st, float alpha) {
-    using namespace modpage;
-    const float s = g_uiCtx.scale;
-    const ThemeColors& c = currentColors();
-    const Color bg = modpage::g_boxColor;
-    const Color fg = modpage::g_fgColor;
-    const Rect area = itemArea(win);
-
-    drawRoundedRect(dev, area, Color(bg.r, bg.g, bg.b, g_boxFillA * alpha), kBoxRadius * s);
-    drawRoundedBorder(dev, area, Color(fg.r, fg.g, fg.b, kBoxEdgeA * alpha),
-                      1.0f * s, kBoxRadius * s);
-
-    char title[96];
-    std::snprintf(title, sizeof title, u8"模组  %d", (int)st.modRows.size());
-    wctl::drawTextScaled(dev, g_uiCtx.font, title,
-                         Rect(Vec2(area.pos.x + 14.0f * s, area.pos.y + 12.0f * s),
-                              Vec2(std::max(0.0f, area.size.x - 28.0f * s), 30.0f * s)),
-                         Color(fg.r, fg.g, fg.b, 0.92f * alpha), 15.0f * s, 0);
-
-    drawRect(dev, Rect(Vec2(area.pos.x + 14.0f * s, area.pos.y + 44.0f * s),
-                       Vec2(std::max(0.0f, area.size.x - 28.0f * s), 1.0f * s)),
-             Color(fg.r, fg.g, fg.b, 0.14f * alpha));
-
-    // 工具条（右对齐）：非多选只有「多选」；多选 = 全选 / 启用 / 停用 / 删除(N) / 完成
-    const int nb = modBarCount(st);
-    const float txPx = wctl::textPxForCtrl(28.0f * s);
-    for (int i = 0; i < nb; i++) {
-        const Rect b = modBarBtnRect(area, st, i);
-        const bool hv = (st.modBarHover == i);
-        if (!st.modMulti) {
-            wctl::drawBtnSecondary(dev, b, u8"多选", hv, alpha, txPx);   // 新建在网格第一张卡
-            continue;
-        }
-        if (i == 0)      wctl::drawBtnSecondary(dev, b, u8"全选", hv, alpha, txPx);
-        else if (i == 1) wctl::drawBtnSecondary(dev, b, u8"启用", hv, alpha, txPx);
-        else if (i == 2) wctl::drawBtnSecondary(dev, b, u8"停用", hv, alpha, txPx);
-        else if (i == 3) {
-            char lbl[64];
-            std::snprintf(lbl, sizeof lbl, u8"删除(%d)", modSelCount(st));
-            const Color dangerTx(c.danger.r, c.danger.g, c.danger.b, 0.95f * alpha);
-            wctl::drawBtn(dev, b, lbl, hv, alpha, txPx, 1.0f, 0, nullptr, false, &dangerTx);
-        } else {
-            wctl::drawBtnSecondary(dev, b, u8"完成", hv, alpha, txPx);
-        }
-    }
-
-    // 卡片网格：滚轮 / 滚动条 / 裁剪全交 RegionSystem，代码只给内容总高
-    const ModGrid g = modGrid(area);
-    RegionRequest req;
-    req.x = g.box.pos.x - win.x;      // 系统要的是窗口相对坐标
-    req.y = g.box.pos.y - win.y;
-    req.w = g.box.size.x;
-    req.h = g.box.size.y;
-    req.tabId = 200;                  // 模组页自己的区域号：滚动位置与别的页互不干扰
-    req.id = "mod_list";
-    win.tabSel = 200;
-    RegionHandle h = g_regions.begin(dev, win, req);
-    const float cy0 = h.valid ? (h.clipY - h.scrollY) : g.box.pos.y;
-
-    st.modCardRects.clear();
-    st.modCardDirs.clear();
-    const int nMod  = (int)st.modRows.size();
-    const int total = nMod + 1;       // 第 0 张 = 新建
-    // 当前工作区的目录名（baseWS 是 1 起的名次，0 = 内核框架）
-    const std::string wsDir = (st.baseWS > 0 && st.baseWS <= (int)st.wsMods.size())
-                            ? st.wsMods[(size_t)(st.baseWS - 1)] : std::string();
-    const float contentH = (float)((total + g.perRow - 1) / g.perRow) * g.stepY;
-    for (int i = 0; i < total; i++) {
-        Rect r = modCardRect(g, i);
-        r.pos.y = cy0 + (float)(i / g.perRow) * g.stepY;
-        const bool vis = !(r.pos.y > g.box.pos.y + g.box.size.y ||
-                           r.pos.y + r.size.y < g.box.pos.y);
-        if (i == 0) {
-            st.modCardDirs.push_back("");           // 新建卡：空目录名 = 不是模组
-            st.modCardRects.push_back(vis ? r : Rect{});
-            if (vis) drawModNewCard(dev, r, st.modHover == 0, alpha, fg, c.accent);
-            continue;
-        }
-        const int mi = i - 1;
-        st.modCardDirs.push_back(st.modRows[mi].dir);
-        if (!vis) { st.modCardRects.push_back(Rect{}); continue; }
-        st.modCardRects.push_back(r);
-        drawModCard(dev, r, st.modRows[mi], modSelHas(st, st.modRows[mi].dir),
-                    st.modHover == i, st.modHoverPart, st.modMulti,
-                    st.modRows[mi].dir == wsDir, alpha, fg, c.accent);
-    }
-    g_regions.end(dev, h, contentH);
-}
 
 // 前置声明（定义在文件末，clipAction 与诊断入口共用）
 
@@ -604,33 +391,14 @@ void renderModPage(RenderDevice* dev, WindowInstance& win, float alpha) {
     const Color fg = modpage::g_fgColor;       // 线 / 图标：可调（默认白）
     State& st = win.getState<State>();
 
-    resolveFileOp(st, win);    // 右键菜单选了哪一项
-    resolveFileDelete(st);     // 删除确认的结果
-    {   // 文件树（重命名/复制）留给本页的提示
-        std::string notice;
-        if (modFileTakeNotice(notice)) { st.tip = notice; }
-    }
-
-    // 详细编辑页（本窗内的一页）：editOpen 一开，整页归它画（它自己补画左侧控制条，
-    // 见 ModEdit_Render.cpp 的 drawModPageBand）。这里绝不能再往下画列表——
-    // 否则列表盖在编辑页上、点击又全部派给编辑页，整页就变成"点哪都没反应"。
-    if (st.editOpen) {
-        renderModEdit(dev, win, alpha);
-        return;
-    }
+    // 模组文件树面板 / 模组详细编辑页已删除
 
     // ---- ① 背景完全透明：整页不铺底，世界画面直接透出来 ----
     // 看得见的三块东西 = 左侧控制条的圆角容器 + 三列的圆角包裹（内部常驻 40% 黑）
 
         drawBand(dev, win, st, alpha);   // 左侧控制条（关闭/1/2/编写/模组/道具/页面）：整页与编辑页共用
 
-    // ---- ②'' 【模组】占位页：本轮到这儿为止 ----
-    // 只留左侧条，页面区整块留空（内容下一轮再填）。必须先于 ②' 早退，
-    // 否则下面的三列 / 道具页会照常画出来，看着像没切页。
-    if (st.itemMode == 3) {
-        drawModMode(dev, win, st, alpha);
-        return;
-    }
+    // 【模组】页（itemMode==3）随模组清单删除
 
 // ---- ②' 【道具】/【编写道具】：右边一整块，同一套「左按钮 + 右卡片」布局；
 //      编写道具页只是把右侧正方形卡片改成 16:9（其余逐像素相同）----
@@ -674,7 +442,6 @@ void renderModPage(RenderDevice* dev, WindowInstance& win, float alpha) {
                               std::max(0.0f, box.size.y - headH - in)));
         ModItem& mi = st.items[i][ai];
         if (mi.id == 0) renderDevSettingPanel(dev, win, inner, mi.page, mi.hover, alpha, ai);
-        else if (mi.id == 2) renderModFilePanel(dev, win, inner, mi, alpha, ai);
         else if (mi.id == 3) renderFileDocPanel(dev, win, inner, mi, alpha, ai);
     }
 
@@ -751,5 +518,4 @@ void renderModPage(RenderDevice* dev, WindowInstance& win, float alpha) {
 }
 
 } // namespace ui
-
 

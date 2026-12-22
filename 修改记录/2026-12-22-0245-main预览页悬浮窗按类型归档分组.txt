@@ -1,0 +1,16 @@
+一句话：悬浮窗列表去掉每卡类型徽标，改成按类型归档分组（组标题带类型色条+数量），组内仍是一行多个卡片网格
+
+改动（src/ui/MainPreview.cpp）：
+- 删除每张卡片上的类型徽标（kBadge* 常量、徽标绘制与 textOnAccent 不再需要）。
+- 新增归档：WinSection{cat, items}；collectWinSections(demoOnly) 按固定顺序
+  kWinCatOrder = 工具 / 模态 / 菜单 / 停靠 / 透明 / 全屏 / 警告 / 玩家 / 演示 分组，空组不出现；
+  renderWindowSections() 每组先画标题行（左侧类型色条 winCatColor + 「类型 · 数量」），下方接一组卡片网格；
+  卡片只留标题 + 「id · 尺寸 · 关闭方式」两行。
+- 命中同步：cellIndexAt 按同一套分组几何（组标题高 kGroupHDp、标题→网格间距 kGroupPadDp、组间距 kGroupGapDp）
+  反算卡片下标；新增 flatWinConfigs() 作为归档扁平序（hoverCell/openCell 下标与绘制同一顺序）。
+- 其余（3 个标签切换、一行多个网格列数、点卡开窗、触摸单指滑动、悬浮窗遮挡屏蔽、滚轮/滚动条）不变。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；日志 `[preview] main page ready: tabs=3 windows(all=33 demo=3) templates=24`。
+- 未肉眼验收；未 commit、未 push。

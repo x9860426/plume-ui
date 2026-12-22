@@ -1,0 +1,9 @@
+一句话：触屏取消圆圈补调用系统阴影（Element::drawShadow，圆角=半径 → 圆形 SDF 阴影），实心主题灰圆在白/灰底上有了轮廓。
+
+改动（ScreenSystem.cpp drawSplitPlace）：
+- 画圆前先 drawShadow(dev, cb, g_uiCtx.shadowBlur()*2*s, 2*s, uiShadowColor(g_uiCtx.shadowAlpha()*2), d*0.5f)：模糊/颜色全部取自 UiContext（shadowBlur/shadowAlpha 单源），形状半径=圆半径 → 圆形阴影。
+- 仍是实心 surfaceAlt(tc) 圆 + tc.title 圆心 ×，无线框、无蓝色；命中圆形判定不变。
+
+验证：
+- 编译前关闭 1 个运行中 Plume-UI 实例；Release 重编 EXIT=0；check_rules PASS；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True；exe 时间戳 19:21:24。
+- 未编译 Debug；未 commit、未 push。

@@ -1,0 +1,28 @@
+一句话：功能悬浮球（OrbMenu 环形菜单）整份重写，修好移植后的点击命中 / 接线 / 图元落点问题
+
+原因：用户反馈 Plume-UI+ 的「功能悬浮球」一堆 bug，要求重写不修修补补（语义对照旧仓库 其他\Plume-UI- 的 OrbMenuSystem）。
+
+改动：
+- src/ui/win/OrbMenuSystem.h / .cpp · OrbMenuSystem 整份重写（对外接口不变：handleInput / update / render / openNow / close / rescale / isOpen）：
+  · ORB_MENU_ITEMS[0].target "settings" → "game_settings"（当前 WINDOW_CONFIGS 设置窗叫 game_settings；旧 target 查 FindWindowConfigIndex 得 -1 → 点「设置」不弹窗还提示「已打开」）。
+  · hitItem：当前项的命中区由「空槽位圆（slotR）」改为「盘沿光钮圆（puckPos() / puckR）」；新增 hitMenuArea()（盘面圆 ∪ 光钮圆）。旧写法：光钮中心在盘沿外 1.5px、半径又大于盘沿 → 点光钮外半圈落不进 hitPlate，被当「菜单外」直接收起并透传；点光钮＝没反应/菜单关掉。
+  · renderPlate：挖洞位置不再乘 plateScale（与光钮同位），盘缩放出场时洞在盘外、长到位后自然在盘沿咬缺口。
+  · update 自检 winW / winH / scale 任一变化 → relayout()（尺寸比例映射 + 按新尺寸/新缩放重新贴边/让位；UI 缩放提交后球不再停在旧贴边位）；边界叠 g_uiCtx.safeT/B/L/R。
+  · 日志：[orb] expand / collapse / switch / execute / relayout；target 查不到时 toast「未找到窗口：x」+ warn 日志（不再假报已打开）。
+  · 删死字段 OrbMenuConfig::plateCenterAlpha（无人读）与 consumed()（无调用方）；StyleTpl orb 样式读取保持原样。
+- src/ui/win/WindowManager.cpp · handleInput：删散写 `if (orbMenu_.isOpen() && in.keyPressed(256)) orbMenu_.close();`（绕过 KeyRouter 的热键判定，且文本焦点时也抢 Esc）。
+- src/ui/win/UiHotkeys.cpp · buildUiKeyTable 的 Esc 绑定：先判 g_winMgr.orbMenu().isOpen() → close() + info 日志，否则 closeTopWindow()（= 旧版 AppWindow 同一口径）。
+- src/ui/win/UiMain.cpp · Cli + parseCli + applyStartupCli：补 --orbopen（启动即 winMgr.orbMenu().openNow()，首帧几何就绪后展开；验证入口）。
+- src/ui/Element_Shapes.cpp（新）/ src/ui/Element.cpp / src/ui/Element.h：fillRadialDiscWithHole 从 OrbMenuSystem.cpp 归位 Element 原语层（声明在 Element.h）；同组三角带网格原语 fillPolygon / fillPolygonConcave / drawPolygonOutline / fillPie 一起拆到 Element_Shapes.cpp（Element.cpp 加回实现后 1019 行超 1000 → check_rules file-too-long；拆后两文件均 < 1000）；fillRadialDiscWithHole 改 thread_local 缓冲复用 + 120 段。
+- 引擎模块清单.md / 平台 规范/按需/项目/Plume-UI/系统派发清单.md：补登「环形菜单悬浮球（功能悬浮球）」行（上一轮移植未回填）。
+
+验证：
+- Release 增量编译 EXIT=0，0 error 0 warning（0-Release\build_orb_rewrite.log）；check_rules.ps1 PASS：8 规则全 0（合计违规 0，白名单 48）。
+- ui_core_test：4 用例 / 36 断言全过（exit 0）。
+- 默认冒烟 4s：alive=True responding=True 无 [E]；--orbopen 4s：alive=True responding=True，日志出现 [orb] expand，无 [E]/VIOLATION；--orbopen --winsize 1200x700 5s 同样通过。
+- 未编译 Debug；未肉眼验收（展开态/盘面/光钮请用户开 0-Release\Plume-UI.exe 看）；未 commit、未 push。
+
+遗留：
+- 菜单项「商店/录制/截图/反馈/帮助」target 仍空 = 只弹 toast（与旧版一致）。
+- 没有做自动点击自测（--orbtest）；真点击验证留给用户肉眼。
+- Element 原语现在分 Element.cpp 与 Element_Shapes.cpp 两处，后续加原语注意落点。

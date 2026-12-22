@@ -28,19 +28,6 @@ const Entry kEntries[] = {
     { "ime_test.input0",   u8"① 通用输入（TEXT_ANY，64 字节）",          "① General input (TEXT_ANY, 64 bytes)" },
     { "ime_test.input1",   u8"② 数字输入（TEXT_INT，仅数字）",           "② Numeric input (TEXT_INT, digits only)" },
     { "ime_test.input2",   u8"③ 长文本（TEXT_ANY，128 字节）",           "③ Long text (TEXT_ANY, 128 bytes)" },
-    // 属性面板
-    { "props.grid",        u8"显示网格",                                "Show grid" },
-    { "props.snap",        u8"吸附对齐",                                "Snap align" },
-    { "props.hint",        u8"点击「显示网格 / 吸附对齐」可切换",         u8"Click Show grid / Snap align to toggle" },
-    // 3D 视口演示按钮
-    { "demo.back",         u8"← 返回主页",                             "← Back" },
-    { "demo.open_float",   u8"打开共享悬浮窗",                          "Open shared float" },
-    { "demo.shared_on",    u8"共享模式：开",                            "Shared: ON" },
-    { "demo.shared_off",   u8"共享模式：关",                            "Shared: OFF" },
-    // 3D 演示按钮 tooltip（P3.5 复检：提示文案随语言切换）
-    { "demo.tip.back",     u8"返回主页面（结束骨架测试）",              "Back to main page (end skeleton test)" },
-    { "demo.tip.open_float", u8"打开共享悬浮窗（演示共享视口同步）",     "Open shared float (shared viewport sync demo)" },
-    { "demo.tip.shared",   u8"切换共享模式 开/关",                      "Toggle shared mode ON/OFF" },
     // 仅中文存在的键：验证「目标语言缺项 → 回退 zh_CN」
     { "test.only_zh",      u8"仅中文存在（缺省回退验证）",              "" },
 };
@@ -84,8 +71,8 @@ const char* tr(const char* key) {
 }
 
 void logState(const char* tag) {
-    UI_LOG_INFO("[i18n] state %s: lang=%s title=\"%s\" props.grid=\"%s\" only_zh=\"%s\" missing_key=\"%s\"",
-                tag ? tag : "", lang(), tr("ime_test.title"), tr("props.grid"),
+    UI_LOG_INFO("[i18n] state %s: lang=%s title=\"%s\" sample=\"%s\" only_zh=\"%s\" missing_key=\"%s\"",
+                tag ? tag : "", lang(), tr("ime_test.title"), tr("ime_test.input0"),
                 tr("test.only_zh"), tr("no.such.key"));
 }
 

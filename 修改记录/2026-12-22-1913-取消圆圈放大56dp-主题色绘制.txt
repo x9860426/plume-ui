@@ -1,0 +1,10 @@
+一句话：触屏取消按钮放大并改用系统主题色——圆形底 + 圆圈描边 + 圆心 ×，去掉红色描边。
+
+改动：
+- ScreenTypes.h：kPlaceCloseDp 34→56dp；kPlaceCancelBottomDp 26→28dp；kPlaceCrossW 2.2→3.0（逻辑像素）。
+- ScreenSystem.cpp drawSplitPlace：取消按钮填充 surfaceAlt(tc)（主题灰），描边改主题 accent（kPlaceEdgeAlpha），× 用 tc.title（去掉 danger 红）；× 线段两端 0.30/0.70（随直径放大后比例不变）。
+- 命中仍为圆形判定（半径 = kPlaceCloseDp/2，自动跟随放大）；光标点圆圈×同样取消不变。
+
+验证：
+- 编译前关闭 1 个运行中 Plume-UI 实例；Release 重编 EXIT=0；check_rules PASS；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True；exe 时间戳 19:12:54。
+- 未编译 Debug；未 commit、未 push。

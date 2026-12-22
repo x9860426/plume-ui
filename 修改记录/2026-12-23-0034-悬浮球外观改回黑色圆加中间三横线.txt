@@ -1,0 +1,12 @@
+一句话：把悬浮球外观改回用户记忆口径——黑色圆形 + 中间三道横线：窗口内预览与收成球后的球（handler.ball 自绘）统一走这一份绘制。
+
+改动：
+- src/ui/win/WinHandlers_BallDemo.cpp 整文件重写（68 行）：新增 drawOrbBall(dev,cx,cy,r,a)：偏移 (+2,+4) 黑色 50/255 椭圆阴影 + 墨色圆 fillCircle(#24222f) + 中间三道白色横线（len=1.05r、thick=0.14r、上下偏移 0.33r、白 95%）；renderBallDemo 内预览球改用它并置 win.ball.custom=true；新增 ballDemoBall(dev,win,alpha) 供收起球自绘；文案改「悬浮球：黑色圆 · 中间三横线」。
+- WinHandlers.h：补 void ballDemoBall(RenderDevice*, WindowInstance&, float) 原型。
+- HandlerRegistry.cpp：handler_ball_demo 注册加 h.ball = ballDemoBall。
+
+说明：构建时 Plume-UI.exe 被正在运行的实例占用（Permission denied），已关闭该进程后重链成功；请重新打开 0-Release\Plume-UI.exe 查看。
+
+验证：
+- Release 重编 EXIT=0（check_rules 0 违规）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION。
+- 未编译 Debug；未 commit、未 push。

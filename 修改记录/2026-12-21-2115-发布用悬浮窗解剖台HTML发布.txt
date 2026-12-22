@@ -1,0 +1,19 @@
+一句话：新增单文件交互网站 `发布用/悬浮窗解剖台/index.html` 并发布（app_17me2pvbpuz），把“悬浮窗配置参数 + 绘制顺序 + 本地图片调用”做成可拖滑杆实时看画面的解剖台。
+
+原因：用户要求“绘制一个悬浮窗，申请的参数怎么画等等可视化，调用本地图片”，不会代码、要看懂参数如何变成画面。
+
+内容（仅新增网站与记录，未改引擎源码）：
+- 布局三栏：左侧参数控制（身份 / 12 个 flags / 尺寸圆角 / 透明度阴影 / 标题栏 / 九宫格锚点 relX relY / 层级 layer / 关闭策略 closePolicy）；中间 16:10 游戏画面模拟（本地背景图 + 本地图标 HUD + 固定参考窗 B 在 LAYER_DEV + 主悬浮窗 A + 层序梯 + 遮罩 + 编号图钉 1~9/球/层）；右侧 LayerStack::renderWindow() 10 步绘制顺序 + 当前步说明与 C++ 片段 + handler 写法示例。
+- 实时联动：滑杆/开关位/层级即时改画面；拖标题栏或拖右下角改尺寸会回写 relX/relY 与 defaultW/H；点空白按 closePolicy 关闭/提示；点关闭键关闭可重开；4 个预设（标准悬浮窗 / 警告·模态 / 调试·无标题栏 / 透明挂件 / 复原）；“▶ 一步步画”自动走 10 步并高亮对应部位；点图钉跳到对应步骤。
+- 动态生成 `WINDOW_CONFIGS[]` 一整行（字段顺序按 WindowConfig.h 真实顺序：id,title,flags,defaultW/H,minW/H=220/160,closePolicy,contextId,handlerName,overlayAlpha,cornerRadii,layer,clickThroughToFront=false,titleBarH,dynamicTitle=false,panelAlpha,borderAlpha,shadowBlurAdd,shadowAlphaAdd,titleBarAlpha,titleFontPx,titleBtnSize,anchor），带“复制给 AI”。
+- 本地图片（4 张全部来自项目 assets/，已用 lark-cli drive +html-image-upload 上传并在页面 <img src> 引用）：
+  - assets/images/ui/app_icon.png（标题栏图标 / 透明挂件 / 悬浮球）
+  - assets/images/icons/color/star_128.png（内容区图标）
+  - assets/images/icons/color/paw_128.png（游戏 HUD）
+  - assets/images/5底/背景/bg_skyblue_1080.png（场景背景）
+  页面下方给出 g_images.load / g_images.draw 的真实写法与路径相对 exe 工作目录的说明。
+- 事实依据：WindowConfig.h（WindowConfig 24 字段、LayerId/ClosePolicy/GridAnchor/WindowFlags）、LayerStack.cpp:604–722 renderWindow（遮罩→阴影→四角底板→标题栏+标题→描边→g_handlers.find→pushScissorRect→render→g_regions.renderScrollbars→drawTitleBarButtons→drawResizeGrip）、WinHandlers_ExitConfirm.cpp / Basic_Warning.cpp / AppWindow.cpp:335。
+
+验证：node --check 通过；Edge 无头截图核对标准/警告(第5步)/透明挂件(第6步)三态版面与高亮正常；lark-cli apps +deploy 发布 finished，online_url 已 present_files 交付。
+
+遗留：无。后续改文案/加参数直接改同一 index.html，带 --app-id app_17me2pvbpuz 复发即可。

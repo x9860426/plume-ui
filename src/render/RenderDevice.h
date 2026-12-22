@@ -68,6 +68,15 @@ public:
     // 两个值随 Present 命令快照进帧包（录制/回放两端一致）。默认空实现（后端不支持则无效果）。
     virtual void setFSAA(bool on, float strength) { (void)on; (void)strength; }
 
+    // 窗口外角 SDF 圆角遮罩（GL 后端消费；VK 后端默认 no-op → 走平台层窗圆角兜底）：
+    //   radius = 圆角半径、winW/winH = 窗口逻辑宽高（与 Window::setRoundCorner 的 radiusPx 同空间）。
+    //   present 上屏时整帧乘「圆角矩形 SDF 覆盖率」并预乘 alpha（输出 rgb*cov, cov），
+    //   配合逐像素透明窗口由 DWM 与桌面合成 → 0..128px 任意半径都是矢量抗锯齿边。
+    //   radius<=0 = 关闭遮罩（输出 alpha=1 不透明，与未启用前逐位一致）。
+    virtual void setWindowCornerMask(float radius, float winW, float winH) {
+        (void)radius; (void)winW; (void)winH;
+    }
+
     // ---- 窗口截图（引擎内拍照，测试/渲染对比基建）----
     // 替代系统级 CopyFromScreen：直读帧缓冲——无任务栏/其他窗口/光标/
     // 遮挡/DPI 换算噪声；窗口最小化或被遮挡时同样可拍（读的是帧缓冲

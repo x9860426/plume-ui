@@ -1,0 +1,14 @@
+一句话：screen_demo 的每块 Area 面板改成 surfaceAlt 派生灰底 + 10dp 圆角；底板样式由 Screen 系统统一绘制，页面 / Space 代码不画底色。
+
+改动：
+- src/ui/screen/ScreenTypes.h：新增 kAreaRadiusDp{10.0f}（Area 面板圆角半径，dp；收口裸值）。
+- src/ui/screen/ScreenSystem.cpp：screenRender 逐 Area 底板由 drawRect(a.rect, tc.bg1) 改为
+  drawRoundedRect(a.rect, surfaceAlt(tc), toPx(kAreaRadiusDp, scale).v)；裁剪仍由系统逐 Area setScissorRect。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）。
+- 冒烟：`--content screen_demo` 5 秒 alive=True responding=True、无 [E]、无 crash.log；截图确认 3 块面板均为灰底、顶部圆角可见。
+- 未肉眼验收底部圆角；未 commit、未 push。
+
+备注：
+- 灰底取色 = surfaceAlt（比底板压暗一档的主题派生灰）；条带仍是原有 surfaceAlt 画法，未动。

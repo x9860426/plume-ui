@@ -29,8 +29,7 @@
 #include "core/CrashReporter.h"
 #include "core/Version.h"   // 引擎版本号（版本标记唯一源）
 #include "ui/win/WinHandlers.h"   // gset::persist::flush（退出前把设置落盘）
-#include "ui/screen/Screen.h"   // P2.3：--screenshared / --screensplit / --screenmergeafter 验证入口
-#include "ui/screen/ScreenFloatWin.h"   // P2.3：--floatsplit 悬浮窗分支拆分验证入口
+#include "ui/screen/Screen.h"   // --screenshared / --screensplit / --screenmergeafter 验证入口
 #include "ui/focus/FocusManager.h"   // P3.1：--focustest 统一焦点链验证入口
 #include "ui/tip/TipSystem.h"        // P3.3：--tiptest tooltip/光标 自测入口
 #include "ui/undo/UndoStack.h"       // P3.4：--undotest 撤销/重做 自测入口
@@ -81,10 +80,10 @@ struct Cli {
     // 存在的意义：切后端是「快照重建」链路，只能整体重建才能验；没有这条入口就只能靠人手点。
     double backendSwitchAfter = -1.0;
     bool hideBarCli = false;        // --hidebar：预置「全屏隐藏顶部 UI」开关
+    bool orbOpenCli = false;        // --orbopen：启动即展开环形菜单悬浮球（验证入口，免人工点击看展开态）
     bool screenSharedCli = false;   // --screenshared：启动即打开 Screen 共享模式（验证入口：悬浮窗与底共用 Space 实例）
     double screenSplitAfter = -1.0; // --screensplit S：S 秒后对主 Screen 的 area0 执行一次 splitArea（验证共享分支自动绑定）
     double screenMergeAfter = -1.0; // --screenmergeafter S：S 秒后把主 Screen 最后一个 Area 合并回去（验证合并维护宿主登记/引用计数）
-    double floatSplitAfter = -1.0;  // --floatsplit S：S 秒后对悬浮窗共享窗口内部分支执行一次 splitArea（验证悬浮窗分支自动绑定）
     double focusTestAfter = -1.0;   // --focustest S：S 秒后跑统一焦点链脚本（Tab 前进/反向 + Enter 激活切换，验证 P3.1）
     double focusDiagAfter = -1.0;   // --focusdiag S：S 秒后补诊断分支（旧悬浮窗整窗 bringToFront 激活 + Area 合并后焦点项消失自动清焦点）
     double imeTestAfter = -1.0;     // --imetest S：S 秒后跑 IME 中文输入自测（组合 / 提交 / 取消 三路，验证 P3.2）
@@ -117,10 +116,10 @@ static Cli parseCli(int argc, char** argv) {
             if (d > 0.0) cli.fsAfter = d;
         }
         if (a == "--hidebar") cli.hideBarCli = true;
+        if (a == "--orbopen") cli.orbOpenCli = true;
         if (a == "--screenshared") cli.screenSharedCli = true;
         if (a == "--screensplit" && i + 1 < argc) { double d = atof(argv[++i]); if (d > 0.0) cli.screenSplitAfter = d; }
         if (a == "--screenmergeafter" && i + 1 < argc) { double d = atof(argv[++i]); if (d > 0.0) cli.screenMergeAfter = d; }
-        if (a == "--floatsplit" && i + 1 < argc) { double d = atof(argv[++i]); if (d > 0.0) cli.floatSplitAfter = d; }
         if (a == "--focustest" && i + 1 < argc) { double d = atof(argv[++i]); if (d > 0.0) cli.focusTestAfter = d; }
         if (a == "--focusdiag" && i + 1 < argc) { double d = atof(argv[++i]); if (d > 0.0) cli.focusDiagAfter = d; }
         if (a == "--imetest" && i + 1 < argc) { double d = atof(argv[++i]); if (d > 0.0) cli.imeTestAfter = d; }
@@ -258,6 +257,14 @@ static void applyStartupCli(Cli& cli, bool fromSnapshots) {
     // 仅首轮置位；验证入口——配合 --fsafter 截图核对顶栏确已让位）
     if (cli.hideBarCli && !fromSnapshots && AppManager::first())
         AppManager::first()->ctx.fullscreenHideBar = true;
+
+    // --orbopen：启用并展开环形菜单悬浮球（它是测试入口，默认禁用；打开总开关后
+    // 与点击展开走同一条 setOpen 状态机）。只置请求位：首帧 update 里画布尺寸
+    // 就绪后由系统自己展开（CLI 阶段 g_uiCtx.winW/H 还是 0）。
+    if (cli.orbOpenCli && !fromSnapshots && AppManager::first()) {
+        AppManager::setCurrent(AppManager::first());
+        AppManager::first()->winMgr.orbMenu().openNow();
+    }
 }
 
 // ---- 重建完成：线程模式对齐 + 恢复渲染线程 ----
@@ -295,7 +302,6 @@ struct CliTimer {
     bool fsToggled = false;         // --fsafter 全进程只触发一次
     bool screenSplitDone = false;   // --screensplit 全进程只触发一次
     bool screenMergeDone = false;   // --screenmergeafter 全进程只触发一次
-    bool floatSplitDone = false;    // --floatsplit 全进程只触发一次
     bool focusTestDone = false;     // --focustest 全进程只触发一次
     bool focusDiagDone = false;     // --focusdiag 全进程只触发一次
     int switchIdx = 0;              // --switchafter 已切到的序号（同一时间轴编排）
@@ -412,8 +418,8 @@ static void cliTimersTick(CliTimer& t, const Cli& cli) {
                         AppManager::first()->ctx.fullscreenHideBar ? 1 : 0);
         }
     }
-    // ---- Screen 骨架验证入口（--screensplit / --floatsplit / --screenmergeafter）：
-    //      与界面同路：主 Screen area0 拆分 / 悬浮窗共享窗口内分支拆分 / 合并最后一个 Area（验证共享分支自动绑定与引用计数）----
+    // ---- Screen 骨架验证入口（--screensplit / --screenmergeafter）：
+    //      与界面同路：主 Screen area0 拆分 / 合并最后一个 Area（验证共享分支自动绑定与引用计数）----
     if (!t.screenSplitDone && cli.screenSplitAfter > 0.0 && AppManager::first()) {
         std::chrono::duration<double> el = std::chrono::steady_clock::now() - t.start;
         if (el.count() >= cli.screenSplitAfter) {
@@ -427,13 +433,6 @@ static void cliTimersTick(CliTimer& t, const Cli& cli) {
             } else {
                 UI_LOG_INFO("screensplit: no primary screen");
             }
-        }
-    }
-    if (!t.floatSplitDone && cli.floatSplitAfter > 0.0 && AppManager::first()) {
-        std::chrono::duration<double> el = std::chrono::steady_clock::now() - t.start;
-        if (el.count() >= cli.floatSplitAfter) {
-            t.floatSplitDone = true;
-            ui::screen::screenFloatSplitForCheck();
         }
     }
     if (!t.screenMergeDone && cli.screenMergeAfter > 0.0 && AppManager::first()) {
@@ -487,10 +486,6 @@ static void cliTimersTick(CliTimer& t, const Cli& cli) {
             if (!hitWindow) UI_LOG_INFO("focusdiag: no legacy window item in focus list");
             ui::screen::Screen* p = ui::screen::primaryScreen();
             if (p && p->areas.size() >= 2) {
-                for (int i = 0; i < 8; ++i) {
-                    if (ui::focus::describe().find(":props.snap") != std::string::npos) break;
-                    if (!ui::focus::stepActive(1)) break;
-                }
                 const ui::screen::AreaId aid = p->areas.back().id;
                 UI_LOG_INFO("focusdiag: before merge current=%s merging area=%d", ui::focus::describe().c_str(), aid);
                 ui::screen::mergeArea(*p, aid);
@@ -681,38 +676,7 @@ static void cliTimersTick(CliTimer& t, const Cli& cli) {
                 t.undoStep = 5; t.undoNextAt = el + 0.30; break;
             }
             case 5: {
-                // P3.4 复检补充：Space 级命令（PropsToggleCmd / View3dResetCmd）走真实 Space 回调入栈
-                if (p) {
-                    for (ui::screen::Area& a : p->areas) {
-                        if (!a.space || !a.state || a.spaceType != "props" || !a.space->focusActivate) continue;
-                        ui::undo::svc().clear();
-                        const bool ok = a.space->focusActivate(a, a.state, "props.grid");
-                        const int d1 = ui::undo::svc().undoDepth();
-                        ui::undo::svc().undo();
-                        ui::undo::svc().redo();
-                        ui::undo::svc().undo();
-                        UI_LOG_INFO("undotest: props.grid focusActivate ok=%d pushDepth=%d endUndoDepth=%d (props undo/redo logs above)",
-                                    ok ? 1 : 0, d1, ui::undo::svc().undoDepth());
-                        break;   // 只测第一个 props
-                    }
-                    for (ui::screen::Area& a : p->areas) {
-                        if (!a.space || !a.state || a.spaceType != "view.3d" ||
-                            !a.space->wheel || !a.space->focusActivate) continue;
-                        ui::undo::svc().clear();
-                        ui::screen::PointerEvent we;
-                        we.pos = Vec2(a.content.pos.x + a.content.size.x * 0.5f,
-                                      a.content.pos.y + a.content.size.y * 0.5f);
-                        we.scroll = 1.0f;
-                        const bool wok = a.space->wheel(a, a.state, we);           // 改 zoom（制造非默认视角）
-                        const bool ok = a.space->focusActivate(a, a.state, "view3d"); // 复位并入栈
-                        ui::undo::svc().undo();   // -> 回 wheel 后视角（zoom 1.10）
-                        ui::undo::svc().redo();   // -> 默认视角（1.00）
-                        ui::undo::svc().undo();   // -> 保持 wheel 后视角（恢复测试前状态）
-                        UI_LOG_INFO("undotest: view3d wheel ok=%d reset ok=%d endUndoDepth=%d (view3d undo/redo logs above)",
-                                    wok ? 1 : 0, ok ? 1 : 0, ui::undo::svc().undoDepth());
-                        break;
-                    }
-                }
+                // P3.4 复检补充：旧 demo Space（props / view3d）已随页面 UI 清理删除，Space 级命令验证项移除
                 ui::undo::svc().clear();
                 t.undoStep = 6; t.undoNextAt = el + 0.30; break;
             }

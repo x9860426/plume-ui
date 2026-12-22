@@ -1,0 +1,21 @@
+一句话：虚拟光标改正——「限制临时」= 临时态默认不激活（正常触控）；Screen 触屏长按才进：显示虚拟光标 + 操作菜单（垂直分割 / 水平分割 / 向右·向下合并 / 向左·向上合并，4 项，无互换区域）；选完 / 取消 / 菜单收起 → exitTemporary 还原正常触控。
+
+改动：
+- src/ui/cursor/VirtualCursor.h/.cpp：
+  · Service 新增 tempActive（默认 false）；frame() 不在临时态时什么都不做（不显示、不接管、不覆盖指针；刚从临时态退出补一帧全松开让 UI 收 mouseReleased）；
+  · 新增 API enterTemporary(at)（光标落 at、开始接管）/ exitTemporary()（还原正常触控）/ active()；
+  · 临时态里触点全抬起 → 光标保持显示、虚拟键补松开、不再消费触摸（等下一根手指继续操作）；不再「无触点即隐藏」。
+- src/ui/screen/Screen.h：Screen 追加 touchTempMenuSeen 字段；声明 screenTouchMenuOpen(scr, splitId, at)（触屏长按菜单，4 项）。
+- src/ui/screen/ScreenSystem.cpp：
+  · include ../cursor/VirtualCursor.h；新增 checkTouchLongPress(scr)（screenTick 每帧调，仅 splitEditMode）：触点（pointerType==1）按住分割线热区 / 屏幕外缘留白带不动 ≥ kLongPressSec → 取消正在进行的拖线预览 → touchTempMenuSeen=false → vcursor::enterTemporary(tr.pos) → 分割线调 screenTouchMenuOpen（4 项）/ 外缘调 screenEdgeMenuOpen（新建分割 2 项）；
+  · screenMenuOpen 拆成内部 openSplitMenu(scr, splitId, at, swapItem)：swapItem=true=鼠标右键 5 项（含互换区域），false=触屏长按 4 项；公开 screenMenuOpen / screenTouchMenuOpen 两入口；
+  · applyCtxOp（分割确认 / 合并确认）、screenMenuPick 互换执行、ctx 预览右键取消、screenMenuForget（宿主销毁）→ 清 touchTempMenuSeen + vcursor::exitTemporary()；
+  · screenUpdate 开头：touchTempMenuSeen 后若菜单窗已不在且 ctxOp==none → exitTemporary（菜单点外收起也算选完退出）；长按进入后菜单开出来那帧记 touchTempMenuSeen=true。
+- tests/ui_core_test.cpp：重写 TEST_CASE("vcursor limited/temp")（14 断言）：默认不接管 → enterTemporary 后显示/接管/落点 → 滑动跟手 → 左键按下抬起在光标处 → 中键上滑 36px 滚轮 +1 → 触点全抬起临时态仍在（不消费）→ exitTemporary 后隐藏还原。
+- 清单同步：平台 系统派发清单.md「虚拟光标」「分割线新模式」两行改为新语义；项目根 引擎模块清单.md 虚拟光标行同步（API 增 enterTemporary/exitTemporary/active）。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）。
+- ui_core_test：5 用例 / 50 断言全过。
+- 冒烟：`--content screen_demo` 5 秒 alive=True responding=True、无 [E]、无 VIOLATION。
+- 未编译 Debug（默认不编）；触屏长按实操手感未肉眼验收；未 commit、未 push。

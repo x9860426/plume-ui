@@ -226,10 +226,12 @@ static Geom geom(float w, float s) {
 }
 
 // ---- 矢量图标（png 读不到时的兜底；不依赖字体字形） ----
+// 全部走 SDF 软边图元（fillRectAA / drawRoundedBorder / drawLine）：与系统其余控件同一条
+// 「矢量图抗锯齿」管线（uAAOn），不用 drawRect 硬边四边形。
 static void glyphMin(RenderDevice* dev, const Rect& r, const Color& c) {
     float cx = r.pos.x + r.size.x * 0.5f, cy = r.pos.y + r.size.y * 0.5f;
     float w = r.size.x * 0.34f;
-    drawRect(dev, Rect(cx - w * 0.5f, cy - 1.0f, w, 2.0f), c);
+    fillRectAA(dev, Rect(cx - w * 0.5f, cy - 1.0f, w, 2.0f), c);
 }
 static void glyphMax(RenderDevice* dev, const Rect& r, const Color& c) {
     float cx = r.pos.x + r.size.x * 0.5f, cy = r.pos.y + r.size.y * 0.5f;
@@ -239,14 +241,10 @@ static void glyphMax(RenderDevice* dev, const Rect& r, const Color& c) {
 static void glyphClose(RenderDevice* dev, const Rect& r, const Color& c) {
     float cx = r.pos.x + r.size.x * 0.5f, cy = r.pos.y + r.size.y * 0.5f;
     float half = r.size.y * 0.17f;
-    float dot  = r.size.y * 0.045f;
-    const int n = 7;
-    for (int i = 0; i < n; i++) {
-        float t = (float)i / (float)(n - 1) - 0.5f;
-        float dx = t * half * 2.0f, dy = t * half * 2.0f;
-        drawRect(dev, Rect(cx + dx - dot, cy + dy - dot, dot * 2.0f, dot * 2.0f), c);
-        drawRect(dev, Rect(cx + dx - dot, cy - dy - dot, dot * 2.0f, dot * 2.0f), c);
-    }
+    float th   = r.size.y * 0.09f;   // 线宽 = 原方块点边长（dot*2），观感等宽
+    // 两条 SDF 线段（平端点、软边 AA）拼 X：替代原来 7×2 个 drawRect 硬边方块点
+    drawLine(dev, cx - half, cy - half, cx + half, cy + half, th, c);
+    drawLine(dev, cx - half, cy + half, cx + half, cy - half, th, c);
 }
 
 // 单个按钮：hover 底色 + png 图标（wctl::drawGlyphPng：assets/images/ui/ui_window/min|max|close.png）
@@ -292,27 +290,32 @@ static int resizeDirAt(const Vec2& m, float s, int lw, int lh, const Geom& g) {
 
 // ---- AppWindow：标题栏高 / 绘制 / 命中 ----
 
-float AppWindow::appBarH() const {
-    if (!window_ || !window_->customFrame()) return 0.0f;   // 系统边框：不让位
-    // 「无边框」形态：自绘模式也不画顶部标题栏（内容铺满整窗）
-    if (ctx.windowNoBar) return 0.0f;
-    // 全屏隐藏开关：F11 全屏且开关开启时，自绘标题栏让位为 0（内容铺满整屏）
-    if (ctx.fullscreenHideBar && window_->isFullscreen()) return 0.0f;
+float AppWindow::appChromeScale() const {
+    // 顶栏布局缩放单源（与 MainUI pageScale 同基准：逻辑高/600 × 生效缩放）。
+    // 顶栏高度、绘制、命中与贴边缩放带全部从这里取，避免四处各算一份。
     int lw = 0, lh = 0;
     logicSize(lw, lh);
-    float base = lh / 600.0f;                               // 与 MainUI 布局同基准
+    float base = lh / 600.0f;
     if (base < 0.5f) base = 0.5f;
-    float s = base * (ctx.uiScaleEff() > 0.1f ? ctx.uiScaleEff() : 1.0f);
-    return appbar::kLayout.barH * s;
+    return base * (ctx.uiScaleEff() > 0.1f ? ctx.uiScaleEff() : 1.0f);
+}
+
+float AppWindow::appBarH() const {
+    if (!window_ || !window_->valid()) return 0.0f;
+    // 顶栏是否占位只看声明形态（唯一状态源 ctx.frameMode），不看平台已落地装饰：
+    //  0 系统边框 → 无自绘顶栏；1 完全无边框 → 不画顶栏；2 引擎边框 → 画顶栏并占位。
+    // 中途切形态当帧内容就按新占位重排，平台装饰由 syncWindowFrame 帧边界落地。
+    if (ctx.frameMode() != 2) return 0.0f;
+    // 全屏隐藏开关：F11 全屏且开关开启时，自绘标题栏让位为 0（内容铺满整屏）
+    if (ctx.fullscreenHideBar && window_->isFullscreen()) return 0.0f;
+    return appbar::kLayout.barH * appChromeScale();
 }
 
 void AppWindow::drawAppTitleBar(RenderDevice* dev) {
     if (!appBarH()) return;
     int lw = 0, lh = 0;
     logicSize(lw, lh);
-    float base = lh / 600.0f;
-    if (base < 0.5f) base = 0.5f;
-    float s = base * (ctx.uiScaleEff() > 0.1f ? ctx.uiScaleEff() : 1.0f);
+    float s = appChromeScale();
     appbar::Geom g = appbar::geom((float)lw, s);
     ThemeColors& c = currentColors();
 
@@ -323,9 +326,11 @@ void AppWindow::drawAppTitleBar(RenderDevice* dev) {
     if (std::fabs(dr - c.bg1.r) + std::fabs(dg - c.bg1.g) + std::fabs(db - c.bg1.b) < 18.0f) {
         dr *= 0.92f; dg *= 0.92f; db *= 0.92f;
     }
-    drawRect(dev, g.bar, Color(dr, dg, db, 1.0f));   // 完全不透明：顶栏占空间
-    drawRect(dev, Rect(0.0f, g.bar.size.y - 1.0f, (float)lw, 1.0f),
-             Color(c.groupBorder.r, c.groupBorder.g, c.groupBorder.b, 170.0f / 255.0f));
+    // 引擎边框的底板 / 底边线走 SDF 软边（fillRectAA = SDF 模式 1 半径 0）：
+    // 按「矢量图抗锯齿」开关（uAAOn）出边，不再用 drawRect 纯四边形硬边。
+    fillRectAA(dev, g.bar, Color(dr, dg, db, 1.0f));   // 完全不透明：顶栏占空间
+    fillRectAA(dev, Rect(0.0f, g.bar.size.y - 1.0f, (float)lw, 1.0f),
+               Color(c.groupBorder.r, c.groupBorder.g, c.groupBorder.b, 170.0f / 255.0f));
 
     // 顶栏内容：左 = 软件图标（assets/images/ui/app_icon.png，与 exe 图标 res/app.ico 同一张：tools/folder_icons/out/b/plume-ui）
     // + 引擎名字；右 = 三个 png 图标按钮（min / max / close）。图读不到才回退主题色圆角方块，保证顶栏永远不空。
@@ -365,9 +370,7 @@ int AppWindow::appChromeHitTest(int cx, int cy) const {
     if (barH <= 0.5f) return 0;
     int lw = 0, lh = 0;
     logicSize(lw, lh);
-    float base = lh / 600.0f;
-    if (base < 0.5f) base = 0.5f;
-    float s = base * (ctx.uiScaleEff() > 0.1f ? ctx.uiScaleEff() : 1.0f);
+    float s = appChromeScale();
     // 物理像素 → 逻辑坐标（与自绘命中/布局同一坐标系）
     float lx = devSx_ > 0.001f ? (float)cx / devSx_ : (float)cx;
     float ly = devSy_ > 0.001f ? (float)cy / devSy_ : (float)cy;
@@ -390,9 +393,7 @@ bool AppWindow::handleAppChrome() {
     if (!appBarH()) return false;
     int lw = 0, lh = 0;
     logicSize(lw, lh);
-    float base = lh / 600.0f;
-    if (base < 0.5f) base = 0.5f;
-    float s = base * (ctx.uiScaleEff() > 0.1f ? ctx.uiScaleEff() : 1.0f);
+    float s = appChromeScale();
     appbar::Geom g = appbar::geom((float)lw, s);
 
     const Vec2 m = input_.mouse();
@@ -554,7 +555,7 @@ int AppWindow::touchContacts(Vec2* pos, unsigned long long* ids, int cap) const 
 }
 
 void AppWindow::syncQuality() {
-    // 画质档只作用于**游戏画面**（GameContent::sandboxRender 用同一单源派生世界目标像素），
+    // 画质档只作用于 3D 场景底图那层（世界内核已剥离；此处保留画质档设置接口），
     // UI 引擎固定按窗口像素渲染 —— 不超采样、不压缩，界面文字始终 1:1 清晰。
     if (!window_ || !window_->valid() || !device_) return;
     wx::shared::quality::setHostSize(window_->width(), window_->height());
@@ -570,23 +571,37 @@ void AppWindow::syncQuality() {
 
 void AppWindow::syncWindowFrame() {
     // 外壳形态帧边界同步（唯一消费点）：业务只声明「要哪一档」
-    // （ctx.setFrameMode），平台落地与状态派生全在这里，页面零参与。
+    // （ctx.setFrameMode），平台落地与占位派生全在这里，页面零参与。
     // 关键：不销毁 GLFW 窗口、不重建设备与字体图集——嵌入式 3D 世界
     // 借宿主窗口渲染，持有旧窗口句柄/旧上下文 GL 资源，重建即悬空。
     if (!window_ || !window_->valid()) return;
     const int want = ctx.frameMode();
-    if (want == appliedFrameMode_) return;
-    // 全屏态下 GLFW 跳过平台装饰设置（monitor 非空）：保持待应用，
+
+    // 1) 平台装饰落地：0 系统边框 / 1 无边框 / 2 引擎边框（后两者无系统装饰）
+    // 全屏态下 GLFW 跳过平台装饰设置（monitor 非空）：保持 applied 不变，
     // 退出全屏后下一帧自动续上，不丢用户选择、也不改窗口尺寸。
-    if (window_->isFullscreen()) return;
-    window_->setDecorated(want == 0);
-    appliedFrameMode_ = want;
-    // 形态变了：圆角区域与自绘标题栏占位按新形态重算
-    // （圆角由帧内统一块重下发；Resize 链会再同步一次 appTitleBarH）
-    lastRoundPx_ = -1; lastRoundW_ = -1; lastRoundH_ = -1;
-    ctx.appTitleBarH = appBarH();
-    UI_LOG_INFO("app %d: frame mode -> %d (decorated=%d, noBar=%d)",
-                id_, want, want == 0 ? 1 : 0, ctx.windowNoBar ? 1 : 0);
+    if (want != appliedFrameMode_ && !window_->isFullscreen()) {
+        window_->setDecorated(want == 0);
+        if (want == 0 && device_) device_->setWindowCornerMask(0.0f, 0.0f, 0.0f);   // 回系统边框：撤圆角遮罩
+        appliedFrameMode_ = want;
+        // 形态变了：圆角区域与自绘标题栏占位按新形态重算
+        lastRoundPx_ = -1; lastRoundW_ = -1; lastRoundH_ = -1; lastRoundSdf_ = false;
+        UI_LOG_INFO("app %d: frame mode -> %d (decorated=%d, noBar=%d)",
+                    id_, want, want == 0 ? 1 : 0, ctx.windowNoBar ? 1 : 0);
+    }
+
+    // 2) 顶栏占位高单源同步：形态/全屏隐藏/标题栏缩放任一变化都在此归一。
+    // 占位变了必须通知内容层按新视口重排——不能靠平台 Resize（引擎边框 ⇄
+    // 无边框不改装饰，不会来 Resize）；内容页只认 ctx.appTitleBarH 算布局。
+    const float newBarH = appBarH();
+    if (std::fabs(newBarH - ctx.appTitleBarH) > 0.01f) {
+        ctx.appTitleBarH = newBarH;
+        if (content_ && content_->resize) {
+            int lw = 0, lh = 0;
+            logicSize(lw, lh);
+            content_->resize(this, lw, lh);
+        }
+    }
 }
 
 void AppWindow::initDevice() {
@@ -754,14 +769,17 @@ AppWindow* AppWindow::createApp(int w, int h, const char* title, Backend backend
     app->initDevice();
     if (!app->device_) return nullptr;
 
-    // 内容处理器注册表（内置 "main" 等；未指定默认复用主绘制）
+    // 内容处理器注册表（按名分发；空名/未注册 = 空白内容，不报错）
     registerBuiltinAppContents();
     app->content_ = findAppContent(content);
-    if (!app->content_ || !app->content_->init) {
-        UI_LOG_ERROR("app %d: unknown content handler '%s'", app->id_,
+    if (app->content_ && !app->content_->init) {
+        UI_LOG_ERROR("app %d: content handler '%s' has no init", app->id_,
                      content ? content : "");
         return nullptr;
     }
+    if (!app->content_)
+        UI_LOG_INFO("app %d: content '%s' not registered -> blank page",
+                    app->id_, content ? content : "");
 
     // 快照恢复（内容 init 前：ctx.winW/winH 旧值用作 rescale 基准）
     if (snap && snap->valid) app->applySnapshot(std::move(*snap));
@@ -789,7 +807,7 @@ AppWindow* AppWindow::createApp(int w, int h, const char* title, Backend backend
     // 渲染档位从 assets/config/render.txt 读回：设置过就导入（界面档 / 游戏画面档），
     // 文件缺失 = 代码默认（界面跟随窗口、游戏画面 720p）。多应用重复调用幂等。
     wx::shared::quality::loadFromDisk();
-    app->content_->init(app.get());
+    if (app->content_) app->content_->init(app.get());
     // 悬浮窗缩放的旧尺寸基准：内容 init 按当前逻辑尺寸建窗，此处落基准
     app->contentLw_ = lw;
     app->contentLh_ = lh;
@@ -958,10 +976,6 @@ void AppWindow::frameBegin() {
     // 业务处理器不写任何 clamp，窗口不会凭空消失到视口外。
     layerStack.clampAllVisible((float)frameLw, (float)frameLh);
 
-    // 宽屏首次提示（进程内只探测一次）：设备比例 >16:9 时把界面缩放提到 120%
-    // 并弹窗告知（同意/不同意），标记落盘，只提示一次。
-    widehint::maybePrompt(frameLw, frameLh);
-
     // 悬浮窗帧驱动边界：复位「本帧已驱动」标记。内容页历史接缝仍可自行
     // 驱动；宿主在内容页之后补调时由 WindowManager 系统幂等跳过。
     winMgr.beginHostFrame();
@@ -1061,7 +1075,7 @@ void AppWindow::applyResize(int wpx, int hpx,
     // 悬浮窗随窗口缩放：宿主统一接缝（内容页只做自己的页面布局）。
     // 必须在 content_->resize 之前：内容页读到的 ctx.scale 已是新档位。
     relayoutOverlays(nlw, nlh);
-    if (content_->resize) content_->resize(this, nlw, nlh);
+    if (content_ && content_->resize) content_->resize(this, nlw, nlh);
 }
 
 void AppWindow::syncTouchContacts() {
@@ -1114,19 +1128,31 @@ bool AppWindow::pollLifecycle() {
 
 void AppWindow::applyRoundCorner() {
     // ---- 3.5 应用窗口圆角（自绘模式）：Unicode「圆润值」落地 ----
-    // 用 Window::setRoundCorner（Windows = SetWindowRgn）把无边框窗口外角
-    // 按 ctx.windowRound 裁圆；区域按窗口坐标，尺寸变化后失效 → 值/宽高/
-    // 最大化态任一变化都重下发；最大化与全屏时清空（贴屏幕边不裁圆角）。
-    if (window_->customFrame()) {
-        int wpx = window_->width(), hpx = window_->height();
-        int rpx = 0;
-        if (!window_->isMaximized() && !window_->isFullscreen()) {
-            rpx = (int)std::lround(UiContext::WINDOW_ROUND_BASE * ctx.windowRound * devSx_);
-            if (rpx < 0) rpx = 0;
-            if (rpx > hpx / 2) rpx = hpx / 2;
-        }
-        if (rpx != lastRoundPx_ || wpx != lastRoundW_ || hpx != lastRoundH_) {
-            lastRoundPx_ = rpx; lastRoundW_ = wpx; lastRoundH_ = hpx;
+    // 圆润值 → 窗口外角半径 rpx（逻辑像素 × 物理/逻辑比；上限 128px，再夹窗口半高）。
+    // 值/宽高/最大化/后端任一变化才重下发；最大化与全屏时取消圆角（贴屏幕边不裁圆角）。
+    // 两套落地：
+    //   GL 后端：引擎 SDF 圆角遮罩（device->setWindowCornerMask：present 时整帧乘
+    //           圆角矩形覆盖率并预乘 alpha，窗口走 DWM 逐像素透明合成）→ 任意半径都是
+    //           矢量抗锯齿边，不受系统固定圆角半径限制；
+    //   VK 后端：暂走平台层窗圆角兜底（Window::setRoundCorner：Win11 DWM 圆角偏好 / Win10 区域）。
+    if (!window_ || !window_->customFrame()) return;
+    int wpx = window_->width(), hpx = window_->height();
+    int rpx = 0;
+    if (!window_->isMaximized() && !window_->isFullscreen()) {
+        rpx = (int)std::lround(UiContext::WINDOW_ROUND_BASE * ctx.windowRound * devSx_);
+        if (rpx < 0) rpx = 0;
+        if (rpx > hpx / 2) rpx = hpx / 2;
+    }
+    const bool sdfMask = device_ && device_->type() == BackendType::OpenGL;
+    if (rpx != lastRoundPx_ || wpx != lastRoundW_ || hpx != lastRoundH_ || sdfMask != lastRoundSdf_) {
+        lastRoundPx_ = rpx; lastRoundW_ = wpx; lastRoundH_ = hpx; lastRoundSdf_ = sdfMask;
+        if (sdfMask) {
+            device_->setWindowCornerMask((float)rpx, (float)wpx, (float)hpx);
+            window_->setTranslucent(rpx > 0);   // 圆角遮罩要 alpha 合成才透得出桌面
+            window_->setRoundCorner(0);         // 平台层不再硬裁/系统圆角（避免与 SDF 遮罩叠两层）
+        } else {
+            device_->setWindowCornerMask(0.0f, 0.0f, 0.0f);
+            window_->setTranslucent(false);
             window_->setRoundCorner(rpx);
         }
     }
@@ -1172,19 +1198,18 @@ void AppWindow::applyContentSwitch() {
         contentSwitchPending_ = false;
         const AppContentHandler* next = findAppContent(pendingContent_.c_str());
         pendingContent_.clear();
-        if (next && next->init) {
-            if (content_ && content_->shutdown && contentData_) content_->shutdown(this);
-            contentData_ = nullptr;
-            content_ = next;
-            content_->init(this);
-            int nlw = 0, nlh = 0;
-            logicSize(nlw, nlh);
-            // 换页后新页按当前尺寸建窗：基准同步，无需 rescale
-            contentLw_ = nlw;
-            contentLh_ = nlh;
-            if (content_->resize) content_->resize(this, nlw, nlh);
-            fontsDirty_ = true;   // 新页面文字重新预热
-        }
+        // 未注册/空名 = 切到空白页（content_ = nullptr），同样放行
+        if (content_ && content_->shutdown && contentData_) content_->shutdown(this);
+        contentData_ = nullptr;
+        content_ = next;
+        if (content_ && content_->init) content_->init(this);
+        int nlw = 0, nlh = 0;
+        logicSize(nlw, nlh);
+        // 换页后新页按当前尺寸建窗：基准同步，无需 rescale
+        contentLw_ = nlw;
+        contentLh_ = nlh;
+        if (content_ && content_->resize) content_->resize(this, nlw, nlh);
+        fontsDirty_ = true;   // 新页面文字重新预热
     }
 }
 
@@ -1225,7 +1250,7 @@ void AppWindow::bakeFontsIfNeeded() {
 
 void AppWindow::prepareFrame() {
     // 全屏抗锯齿（FSAA）逐帧下发：范围「全部界面」= 整帧后处理（present 前压边）；
-    // 范围「仅游戏画面」= 不压整帧，只在 3D 场景底图那一层做（GameContent 绘制底图时带强度），
+    // 范围「仅 3D 场景底图」= 不压整帧，只在底图那一层做，
     // 这样 UI 文字/控件永不参与。开关与强度随 Present 命令快照进帧包（录制/回放一致）。
     device_->setFSAA(ctx.fsaa && ctx.fsaaScope == 0, ctx.fsaaStrength);
     device_->beginFrame();
@@ -1235,7 +1260,7 @@ void AppWindow::prepareFrame() {
     // 性能优化：allText_ 成员复用（clear 保容量），每帧零堆分配——
     // 旧实现每帧局部构造 string，拼接增长多次 realloc
     allText_.clear();
-    if (content_->collectText) content_->collectText(this, allText_);
+    if (content_ && content_->collectText) content_->collectText(this, allText_);
     // 自绘标题文字同帧预热（否则首帧标题缺字）
     if (appBarH() > 0.0f && !title_.empty()) allText_ += title_;
     if (!allText_.empty()) {
@@ -1445,9 +1470,8 @@ void AppWindow::samplePerf(std::chrono::steady_clock::time_point frameStart) {
 }
 
 void AppWindow::frame() {
-    // contentData_ 不作前提：纯静态内容处理器（如 "test"）无私有态，
-    // contentData 恒空也照常渲染——生命周期由 init 成功即有效保证
-    if (closeRequested_ || !content_ || !content_->render) return;
+    // 空白内容（未注册内容名）也照常渲染：清屏 + 顶栏 + 悬浮窗 + HUD，只是内容层为空
+    if (closeRequested_) return;
     AppManager::setCurrent(this);
 
     // 全局 toast 倒计时 + 悬浮式文本过期回收（两者都只在这里推进一次）
@@ -1466,7 +1490,7 @@ void AppWindow::frame() {
     handleAppChrome();     // 自绘标题栏先消费（它压在内容区上方）
     applyRoundCorner();    // 自绘模式圆角（值/宽高/最大化任一变化才重下发）
     routeKeys();           // 键路由 + 悬浮窗帧首输入（内容页 update 之前）
-    if (content_->update) content_->update(this, input_);
+    if (content_ && content_->update) content_->update(this, input_);
     applyContentSwitch();  // 同窗口换页（update 之后统一生效）
 
     // P3.7 Pause 暂停渲染：事件泵/输入/逻辑仍在跑（等 Resume 事件唤醒），跳过录制与 present
@@ -1492,7 +1516,7 @@ void AppWindow::frame() {
     // 层级靠层序表达：悬浮窗层排在顶栏层之上 → 悬浮窗可显示在顶栏上面，不靠裁剪限制渲染。
     auto tc0 = std::chrono::steady_clock::now();
     if (clipOn) device_->setScissorRect(0, clipTop, clipW, clipH - clipTop);
-    content_->render(this, device_.get());  // ① 内容层：只画自己的内容（顶栏下方视口）
+    if (content_ && content_->render) content_->render(this, device_.get());  // ① 内容层：只画自己的内容（顶栏下方视口）
     if (clipOn) device_->resetScissorRect();
     drawAppTitleBar(device_.get());         // ② 顶栏层
     auto tc1 = std::chrono::steady_clock::now();

@@ -251,21 +251,5 @@ void drawSlotPill(RenderDevice* dev, float x, float y0, float y1,
                     w * 0.5f);
 }
 
-// ---- 【道具】左栏顶部「工作区」下拉：几何单源（渲染 / 命中 / 悬停共用）----
-// 0 = 内核框架；1..N =「编辑模组」下的真实模组目录
-// 判据（2026-12-09）：目录里有 mod.lua 才算模组 —— 页面库 userdata/mods/pages、
-// 画布存档 userdata/mods/canvas.mod 这类东西不会被当成模组列进下拉。
-std::vector<std::string> wsModNames() {
-    std::vector<std::string> dirs, mods;
-    modFileListChildDirs("userdata/mods", dirs);
-    for (const std::string& d : dirs) {
-        if (d.empty() || d[0] == '.') continue;
-        const std::string rel = "userdata/mods/" + d + "/mod.lua";
-        if (plat::createFileSystem()->exists(assetPath(rel.c_str()))) mods.push_back(d);
-    }
-    return mods;
-
-}
 } // namespace modpage
 } // namespace ui
-

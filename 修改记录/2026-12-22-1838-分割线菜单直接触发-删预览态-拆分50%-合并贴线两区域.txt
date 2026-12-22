@@ -1,0 +1,16 @@
+一句话：分割线操作菜单全部改为「选中即直接触发」——删掉整条预览态链，拆分固定对半 50%，合并改成只并分割线两侧贴线的两个区域（不再整侧吞并）。
+
+改动：
+- ScreenTypes.h：ScreenMenuOp 注释更新（直接触发）；删预览常量 kCtxPctPx / kCtxPctPadDp / kCtxHlBorderDp；新增 kSplitDefaultRatio = 0.5f。
+- Screen.h：删预览态字段 ctxOp / ctxSplit / ctxArea / ctxRatio / ctxMouse；删 splitClampRatio / screenCtxCancel 声明；screenMergeSide 注释改为「贴线两区域合并」；screenMenuSetTarget 改三参 (Screen*, int splitId, int areaId = kAreaNone)，新增 screenMenuTargetArea()。
+- ScreenShare.cpp：ScreenService 新增 menuArea；screenMenuSetTarget 存 areaId，新增 screenMenuTargetArea。
+- Screen.cpp：删 splitClampRatio 实现、screenShutdown 里 ctx* 复位；重写 screenMergeSide 为贴线成对合并（新增匿名 ns 助手 eatLeftmostLeaf / eatRightmostLeaf / growRightmostLeaf / growLeftmostLeaf / replaceNodeInTree：在 nodes 副本上做树手术，吃/长边叶并归一化比例；一侧只有单个叶时另一侧子树整棵占满，否则按取走宽度比例加宽贴线叶并改写分割线比例；方向不齐返回 false 不动布局；成功后 serSubtree + rewriteScreenFromSerialized 重建）。
+- ScreenSystem.cpp：删 kCtxAreaAlpha / kCtxEdgeAlpha / splitNodeIdxById / collectLeavesOf / updateCtxPreview / applyCtxOp / drawCtxPreview 与 screenRender 末尾预览调用；删 screenUpdate 里预览态分支；删 screenCtxCancel 定义；screenMenuPick 重写：分割项直接 undoSplit(目标区, 方向, kSplitDefaultRatio, 同 spaceType)（分割线菜单目标=sd->firstArea，外缘菜单目标=命中的 areaId），合并项直接 undoMergeSide，互换直接 undoSwapSplitSides；screenMenuOpen 传 sd->firstArea，screenEdgeMenuOpen 传 areaId；screenMenuForget 改三参清目标，不再调 screenCtxCancel。
+- 平台 系统派发清单.md「分割线新模式」行同步：去预览项、写明直接触发/50%/贴线两区域合并。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）。
+- ui_core_test 4 用例 / 36 断言全过。
+- 冒烟 --content screen_demo 5 秒 alive=True。
+- grep：screenCtxCancel|splitClampRatio|ctxOp|ctxSplit|ctxArea|ctxRatio|drawCtxPreview 等在 src / tests 0 命中。
+- 未编译 Debug；未 commit、未 push。

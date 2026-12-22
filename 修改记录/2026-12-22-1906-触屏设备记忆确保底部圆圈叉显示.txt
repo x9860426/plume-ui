@@ -1,0 +1,15 @@
+一句话：触屏模式判定加「触屏设备记忆」——只要该 Screen 见过任何触摸输入就永久视为触屏设备，松手/点完菜单后仍判定为触屏模式，底部中间圆圈×取消按钮必显示（桌面纯鼠标仍为光标模式右键取消）；并在菜单选区域日志里打印 mode=touch/mouse 便于核对。
+
+改动：
+- Screen.h：新增字段 touchDevice（本 Screen 见过触摸输入即永久 true）。
+- Screen.cpp：screenShutdown 复位 touchDevice。
+- ScreenSystem.cpp：
+  - screenUpdate 顶部：hasTouch||lastPointerWasTouch → touchDevice=true；选区域态期间 touchDevice → placeTouchMode=true。
+  - 选区域态分支判定加 scr.touchDevice。
+  - screenMenuPick 分割项：keepTouchMode = placeTouchMode || touchDevice；日志追加 mode=touch/mouse。
+- 核对：0-Release\Plume-UI.exe 时间戳 19:06:12 晚于全部 src；exe 内字符串含 menu split pick-area / split pick cancel / split pick confirm / circle-x cancel（确认新代码已编进去）。
+
+验证：
+- 编译前发现并关闭 1 个运行中的 Plume-UI 实例（旧 exe 锁文件，也说明之前看的是旧进程）。
+- Release 重编 EXIT=0；check_rules PASS；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True。
+- 未编译 Debug；未 commit、未 push。

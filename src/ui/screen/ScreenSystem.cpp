@@ -1,11 +1,12 @@
 // Screen 骨架 · 统一指针路由 + 逐 Area 裁剪渲染 + 分割线交互（P2.1 / P2.2 / P2.3）
 //
 // 路由顺序：《UI骨架规范》§7.2 —— 自绘悬浮窗层（WindowManager/LayerStack 先判，入口 floatOnTop）
-//   → Screen 分割线热区（≥24dp）→ Area 右上角按钮（最大化 / 拆分）→ Area 的 Strip → Space 内容
+//   → Screen 分割线热区（≥24dp）→ Area 的 Strip → Space 内容
+//   （Area 右上角最大化/拆分按钮已按用户要求删除，不参与路由/绘制）
 // 手势（§7.1 阈值单源，见 ScreenTypes.h）：
 //   鼠标：按下分割线立即拖；拖线只画虚线预览，松手才落比例；拖到边（≤4% / ≥96%）松手 = 合并；
 //         双击分割线 = 收拢（合并 second 侧到 first 侧）。
-//   触屏：按在分割线热区先挂起，长按 ≥ kLongPressSec 才起拖；移动超容差取消挂起。
+//   触屏：与鼠标同口径——按在分割线热区即刻起拖（不再等长按）；拖动实时预览，松手落比例。
 // 捕获（§7.3）：按下命中谁，后续 Move/Up 就送回谁（drag + release 成对）；Cancel 只清捕获不落比例。
 // hover：进入 / 离开成对（PointerEnter / PointerLeave）；多指各自独立 track。
 #include "Screen.h"
@@ -18,12 +19,18 @@
 #include "../win/UiEngineContext.h"
 #include "../win/WindowManager.h"
 #include "../win/LayerStack.h"
+#include "../win/SplitterSystem.h"   // 分割线视觉唯一实现（drawSplitterVisual）：Screen 分割线调用系统，不自画
+#include "../win/CtxMenu.h"          // 通用上下文菜单（全项目唯一菜单实现）：分割线右键菜单转发
+#include "../win/WindowConfig.h"     // screen_menu 配置表索引（FindWindowConfigIndex）
+#include "../FloatText.h"            // 悬浮式文本（屏幕高度 25% 线提示）：选区域态进入时给一句提示
+#include "../win/WindowInstance.h"   // screenMenu 处理器签名（WindowInstance）
 #include "../../core/Input.h"
 #include "../../core/Log.h"
 #include "../../render/RenderDevice.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace ui {
 namespace screen {
@@ -57,44 +64,6 @@ Area* areaAt(Screen& scr, const Vec2& p) {
 }
 
 void* areaState(Area& a) { return a.inst ? a.inst->state : a.state; }
-
-// Area 右上角两枚按钮：1 = 最大化 / 还原，2 = 拆分（拆出新区，同类型各占一半）
-void areaButtons(const Screen& scr, const Area& a, float scale, Rect* maxR, Rect* splitR) {
-    const float sz = toPx(kAreaBtnDp, scale).v;
-    const float gap = toPx(kAreaBtnGapDp, scale).v;
-    const float mg = toPx(kAreaBtnMarginDp, scale).v;
-    Rect m(0, 0, 0, 0), s(0, 0, 0, 0);
-    if (scr.maximized != kAreaNone) {
-        m = Rect(a.rect.pos.x + a.rect.size.x - mg - sz, a.rect.pos.y + mg, sz, sz);
-        if (maxR) *maxR = m;
-        if (splitR) *splitR = s;
-        return;
-    }
-    m = Rect(a.rect.pos.x + a.rect.size.x - mg - sz, a.rect.pos.y + mg, sz, sz);
-    s = Rect(m.pos.x - gap - sz, m.pos.y, sz, sz);
-    if (maxR) *maxR = m;
-    if (splitR) *splitR = s;
-}
-
-bool hitAreaButton(Screen& scr, const Vec2& p, float scale, Area** outArea, int* outKind) {
-    if (scr.maximized != kAreaNone) {
-        Area* a = findArea(scr, scr.maximized);
-        if (!a) return false;
-        Rect m(0, 0, 0, 0), s(0, 0, 0, 0);
-        areaButtons(scr, *a, scale, &m, &s);
-        if (m.contains(p)) { if (outArea) *outArea = a; if (outKind) *outKind = 1; return true; }
-        return false;
-    }
-    for (int i = (int)scr.areas.size() - 1; i >= 0; --i) {
-        Area& a = scr.areas[(size_t)i];
-        if (!a.visible) continue;
-        Rect m(0, 0, 0, 0), s(0, 0, 0, 0);
-        areaButtons(scr, a, scale, &m, &s);
-        if (m.contains(p)) { if (outArea) *outArea = &a; if (outKind) *outKind = 1; return true; }
-        if (s.contains(p)) { if (outArea) *outArea = &a; if (outKind) *outKind = 2; return true; }
-    }
-    return false;
-}
 
 int trackIndex(Screen& scr, int id, int pointerType) {
     for (int i = 0; i < (int)scr.tracks.size(); ++i) {
@@ -237,23 +206,7 @@ bool processDown(Screen& scr, PointerTrack& tr, PointerEvent& ev, float scale) {
     tr.pendingSplit = -1;
     const bool touch = (tr.pointerType == 1);
 
-    // (1) Area 右上角按钮：最大化 / 还原、拆分（拆出新区）
-    Area* ba = nullptr;
-    int bk = 0;
-    if (hitAreaButton(scr, m, scale, &ba, &bk) && ba) {
-        if (bk == 1) {
-            undoMaximize(scr, ba->id);
-            UI_LOG_INFO("[screen] button maximize toggle: area %d maximized=%d", ba->id, scr.maximized);
-        } else if (bk == 2) {
-            const std::string type = ba->spaceType;
-            const AreaId nid = undoSplit(scr, ba->id, DIR_VERTICAL, 0.5f, type.c_str());
-            if (nid != kAreaNone) scr.layoutDirty = true;
-            UI_LOG_INFO("[screen] button split: area %d -> created area %d (%s)", ba->id, nid, type.c_str());
-        }
-        return true;
-    }
-
-    // (2) 分割线热区（≥24dp）
+    // (1) 分割线热区（≥24dp）（Area 右上角最大化/拆分两按钮已按用户要求删除）
     int sid = -1;
     if (hitSplit(scr, m, &sid)) {
         const float slop = toPx(kGestureSlopDp, scale).v;
@@ -271,7 +224,7 @@ bool processDown(Screen& scr, PointerTrack& tr, PointerEvent& ev, float scale) {
             }
             return true;
         }
-        if (touch) { tr.pendingSplit = sid; return true; }    // 触屏：等长按才起拖
+        // 触屏与鼠标同口径：按在分割线热区即刻起拖（不等长按；拖动实时预览，松手才落布局）
         tr.lastSplit = sid;
         tr.lastSplitTime = scr.timeSec;
         tr.lastSplitPos = m;
@@ -303,11 +256,6 @@ bool processMove(Screen& scr, PointerTrack& tr, PointerEvent& ev, float scale) {
     const Vec2 m = ev.pos;
     tr.pos = m;
     if (tr.captureSplit >= 0) { updateSplitPreview(scr, tr, m); return true; }
-    if (tr.pointerType == 1 && tr.pendingSplit >= 0 && !tr.longPressed) {
-        const float slop = toPx(kGestureSlopDp, scale).v;
-        if (std::fabs(m.x - tr.downPos.x) > slop || std::fabs(m.y - tr.downPos.y) > slop) tr.pendingSplit = -1;
-        return true;
-    }
     if (tr.down && tr.captureArea != kAreaNone) {
         if (Area* a = findArea(scr, tr.captureArea)) {
             ev.areaId = a->id;
@@ -327,7 +275,6 @@ bool processUp(Screen& scr, PointerTrack& tr, PointerEvent& ev, float scale) {
     tr.pos = m;
     tr.down = false;
     if (tr.captureSplit >= 0) { finishSplitDrag(scr, tr); tr.longPressed = false; return true; }
-    if (tr.pendingSplit >= 0) { tr.pendingSplit = -1; tr.longPressed = false; return true; }
     if (tr.captureArea != kAreaNone) {
         if (Area* a = findArea(scr, tr.captureArea)) {
             ev.areaId = a->id;
@@ -357,34 +304,6 @@ bool processCancel(Screen& scr, PointerTrack& tr, PointerEvent& ev, float scale)
     return true;
 }
 
-// ---- 绘制辅助 ----
-void drawDashedLine(RenderDevice* dev, bool vertical, float pos, float from, float to, float thick, const Color& c, float scale) {
-    const float dash = toPx(kPreviewDashDp, scale).v;
-    const float gap = toPx(kPreviewGapDp, scale).v;
-    const float step = std::max(2.0f, dash + gap);
-    for (float t = from; t < to; t += step) {
-        const float e = std::min(to, t + dash);
-        if (vertical) drawRect(dev, Rect(pos - thick * 0.5f, t, thick, e - t), c);
-        else drawRect(dev, Rect(t, pos - thick * 0.5f, e - t, thick), c);
-    }
-}
-
-void drawDashedRect(RenderDevice* dev, const Rect& r, float thick, const Color& c, float scale) {
-    const float dash = toPx(kPreviewDashDp, scale).v;
-    const float gap = toPx(kPreviewGapDp, scale).v;
-    const float step = std::max(2.0f, dash + gap);
-    for (float x = r.pos.x; x < r.pos.x + r.size.x; x += step) {
-        const float e = std::min(r.pos.x + r.size.x, x + dash);
-        drawRect(dev, Rect(x, r.pos.y, e - x, thick), c);
-        drawRect(dev, Rect(x, r.pos.y + r.size.y - thick, e - x, thick), c);
-    }
-    for (float y = r.pos.y; y < r.pos.y + r.size.y; y += step) {
-        const float e = std::min(r.pos.y + r.size.y, y + dash);
-        drawRect(dev, Rect(r.pos.x, y, thick, e - y), c);
-        drawRect(dev, Rect(r.pos.x + r.size.x - thick, y, thick, e - y), c);
-    }
-}
-
 void drawStrips(RenderDevice* dev, const Area& a, float scale, const ThemeColors& tc) {
     for (const StripDef& s : a.strips) {
         if (!s.visible || s.size <= 0.0f) continue;
@@ -398,30 +317,69 @@ void drawStrips(RenderDevice* dev, const Area& a, float scale, const ThemeColors
     }
 }
 
-void drawAreaButtons(RenderDevice* dev, const Screen& scr, const Area& a, const ThemeColors& tc, float scale) {
-    Rect m(0, 0, 0, 0), s(0, 0, 0, 0);
-    areaButtons(scr, a, scale, &m, &s);
-    const float th = std::max(1.0f, toPx(Dp{ 1.4f }, scale).v);
-    auto drawBtnBg = [&](const Rect& r) {
-        drawRoundedRect(dev, r, Color(tc.bg2.r, tc.bg2.g, tc.bg2.b, 0.62f), toPx(Dp{ 5.0f }, scale).v);
-        drawRoundedBorder(dev, r, Color(tc.text.r, tc.text.g, tc.text.b, 0.22f), 1.0f, toPx(Dp{ 5.0f }, scale).v);
-    };
-    // [最大化 / 还原]：两个叠放小方框（最大化 = 单框；还原 = 双框）
-    drawBtnBg(m);
-    const float inset = m.size.x * 0.26f;
-    const Color ic(tc.text.r, tc.text.g, tc.text.b, 0.90f);
-    drawBorder(dev, Rect(m.pos.x + inset, m.pos.y + inset * 0.7f, m.size.x - inset * 1.7f, m.size.y - inset * 1.4f), ic, th);
-    if (scr.maximized != kAreaNone) drawBorder(dev, Rect(m.pos.x + inset * 1.5f, m.pos.y + inset * 1.2f, m.size.x - inset * 1.7f, m.size.y - inset * 1.4f), ic, th);
-    // [拆分]：方框中间一条竖线（仅非最大化时显示）
-    if (scr.maximized == kAreaNone) {
-        drawBtnBg(s);
-        drawBorder(dev, Rect(s.pos.x + inset, s.pos.y + inset, s.size.x - inset * 2.0f, s.size.y - inset * 2.0f), ic, th);
-        const float cx = s.pos.x + s.size.x * 0.5f;
-        drawRect(dev, Rect(cx - th * 0.5f, s.pos.y + inset, th, s.size.y - inset * 2.0f), ic);
+// ---- 分割线操作菜单（系统派发；菜单项选中即直接触发，无预览态；页面零代码）----
+bool isSplitOp(int op) { return op == kScreenOpSplitVertical || op == kScreenOpSplitHorizontal; }
+bool isMergeOp(int op) { return op == kScreenOpMergeSecond || op == kScreenOpMergeFirst; }
+
+// 分割线新模式：右键落在屏幕外缘留白带（单区域时即四周边缘）→ 返回命中的 Area（「新建分割」目标）
+Area* edgeAreaAt(Screen& scr, const Vec2& m) {
+    const Rect& b = scr.bounds;
+    if (m.x < b.pos.x || m.y < b.pos.y || m.x > b.pos.x + b.size.x || m.y > b.pos.y + b.size.y) return nullptr;
+    const float band = toPx(kEdgeNewSplitDp, scr.scale).v;
+    const bool inBand = (m.x - b.pos.x <= band) || (b.pos.x + b.size.x - m.x <= band) ||
+                        (m.y - b.pos.y <= band) || (b.pos.y + b.size.y - m.y <= band);
+    if (!inBand) return nullptr;
+    return areaAt(scr, m);
+}
+
+// ---- 分割选区域态（垂直/水平分割 选中后进入）：取消按钮矩形 / 清态 / 高亮与取消按钮绘制（系统派发；页面零代码）----
+// 触屏取消按钮：屏幕底部中间圆圈 ×（仅触屏模式绘制；光标模式右键取消）
+Rect splitPlaceCloseRect(const Screen& scr) {
+    const float d = toPx(kPlaceCloseDp, scr.scale).v;
+    const float pad = toPx(kPlaceCancelBottomDp, scr.scale).v;
+    return Rect(Vec2(scr.bounds.pos.x + (scr.bounds.size.x - d) * 0.5f,
+                     scr.bounds.pos.y + scr.bounds.size.y - pad - d), Vec2(d, d));
+}
+
+void clearSplitPlace(Screen& scr) {
+    scr.placeOp = kScreenOpNone;
+    scr.placeArea = kAreaNone;
+    scr.placeTouch = false;
+    scr.placeBlock = false;
+    scr.placeTouchMode = false;
+}
+
+// 选区域态绘制（screenRender 末尾调）：指针所在区域 accent 高亮；触屏模式再画底部中间圆圈 × 取消按钮（光标模式右键取消，不画）
+void drawSplitPlace(const Screen& scr, RenderDevice* dev) {
+    if (scr.placeOp == 0 || !dev) return;
+    const ThemeColors& tc = currentColors();
+    const float s = scr.scale;
+    if (scr.placeArea != kAreaNone) {
+        const Area* a = findArea(scr, scr.placeArea);
+        if (a) {
+            const Rect pr = screenPanelRect(*a, s);
+            drawRoundedRect(dev, pr, Color(tc.accent.r, tc.accent.g, tc.accent.b, kPlaceAreaAlpha), toPx(kAreaRadiusDp, s).v);
+            drawBorder(dev, pr, Color(tc.accent.r, tc.accent.g, tc.accent.b, kPlaceEdgeAlpha), toPx(kPlaceBorderDp, s).v);
+        }
     }
+    if (!scr.placeTouchMode) return;
+    // 取消按钮：系统主题色实心圆 + 圆心 ×（无线框、不用蓝色）；先画系统阴影（Element::drawShadow，圆角=半径 → 圆形 SDF 阴影）托出轮廓
+    const Rect cb = splitPlaceCloseRect(scr);
+    const float d = cb.size.x;
+    const float rad = d * 0.5f;
+    const float blurPx = g_uiCtx.shadowBlur() * 2.0f * s;       // 系统阴影模糊（UiContext 单源）
+    const Color shCol = uiShadowColor(g_uiCtx.shadowAlpha() * 2.0f);   // 系统阴影色（UiContext shadowAlpha 单源）
+    drawShadow(dev, cb, blurPx, 2.0f * s, shCol, rad);
+    drawRoundedRect(dev, cb, surfaceAlt(tc), rad);
+    // 按钮轮廓：线宽走系统单源 g_uiCtx.borderWidth()（thicknessUser × scale），颜色用主题中性色（不用蓝/accent）
+    drawRoundedBorder(dev, cb, Color(tc.title.r, tc.title.g, tc.title.b, 0.45f), g_uiCtx.borderWidth(), rad);
+    const float cw = kPlaceCrossW * s;
+    drawLine(dev, cb.pos.x + d * 0.30f, cb.pos.y + d * 0.30f, cb.pos.x + d * 0.70f, cb.pos.y + d * 0.70f, cw, tc.title);
+    drawLine(dev, cb.pos.x + d * 0.70f, cb.pos.y + d * 0.30f, cb.pos.x + d * 0.30f, cb.pos.y + d * 0.70f, cw, tc.title);
 }
 
 } // namespace
+
 
 Rect screenStripRect(const Area& a, const StripDef& s, float scale) {
     const float th = toPx(Dp{ s.size }, scale).v;
@@ -435,23 +393,21 @@ Rect screenStripRect(const Area& a, const StripDef& s, float scale) {
     }
 }
 
+// 分割线新模式：Area 面板矩形（四边内缩 kAreaGapDp；面板间露出白底 gap；渲染/裁剪用同一口径）
+Rect screenPanelRect(const Area& a, float scale) {
+    const float g = toPx(kAreaGapDp, scale).v;
+    Rect r = a.rect;
+    r.pos.x += g;
+    r.pos.y += g;
+    r.size.x = std::max(0.0f, r.size.x - g * 2.0f);
+    r.size.y = std::max(0.0f, r.size.y - g * 2.0f);
+    return r;
+}
+
 void screenTick(Screen& scr, float dt) {
     if (!(dt > 0.0f)) return;
     if (dt > 0.1f) dt = 0.1f;
     scr.timeSec += dt;
-    // 触屏长按：按在分割线热区不动 ≥ kLongPressSec → 起拖（鼠标不需要长按）
-    const float slop = toPx(kGestureSlopDp, scr.scale).v;
-    for (int i = 0; i < (int)scr.tracks.size(); ++i) {
-        PointerTrack& tr = scr.tracks[(size_t)i];
-        if (!tr.down || tr.longPressed || tr.captureSplit >= 0 || tr.pendingSplit < 0) continue;
-        if (std::fabs(tr.pos.x - tr.downPos.x) > slop || std::fabs(tr.pos.y - tr.downPos.y) > slop) { tr.pendingSplit = -1; continue; }
-        if (scr.timeSec - tr.downTime >= kLongPressSec) {
-            const int sid = tr.pendingSplit;
-            startSplitDrag(scr, tr, sid, tr.pos);
-            updateSplitPreview(scr, tr, tr.pos);
-            UI_LOG_INFO("[screen] long-press split %d armed after %.2fs (touch drag)", sid, scr.timeSec - tr.downTime);
-        }
-    }
 }
 
 bool screenPointerEvent(Screen& scr, PointerEvent ev, float scale, float dt) {
@@ -479,6 +435,145 @@ bool screenPointerEvent(Screen& scr, PointerEvent ev, float scale, float dt) {
     }
 }
 
+// ============================================================
+// 分割线操作菜单（系统派发；ScreenMenuOp）
+//   光标停在分割线上右键 → 弹通用 ctxmenu 窗 "screen_menu"（5 项）；
+//   外缘留白右键 → "screen_edge_menu"（2 项：垂直/水平分割）。
+//   合并 / 互换：选中即直接触发；
+//   垂直/水平分割：选中进入「分割选区域态」——移动/按住高亮指针所在区域，点击/抬指直接对半 50% 拆该区；
+//     取消 = 触屏模式按住屏幕底部中间绘制的圆圈 × 按钮；光标模式 = 鼠标右键（不画按钮）。
+// ============================================================
+
+void screenPlaceCancel(Screen& scr) { clearSplitPlace(scr); }
+
+void screenMenuPick(int op) {
+    Screen* scr = screenMenuTargetScreen();
+    const int sid = screenMenuTargetSplit();
+    screenMenuSetTarget(nullptr, -1, kAreaNone);
+    if (!scr) return;
+    if (isSplitOp(op)) {
+        // 选区域态：进入后指针/触点经过哪个区域就高亮哪个，点击/抬指直接对半 50% 拆该区
+        const bool keepTouchMode = scr->placeTouchMode || scr->touchDevice;   // 触屏标记跨进入保留（菜单是触摸点出来的/触屏设备）
+        clearSplitPlace(*scr);
+        scr->placeOp = op;
+        scr->placeArea = kAreaNone;
+        scr->placeTouch = false;
+        scr->placeBlock = true;                          // 等菜单那一下松开后再接输入
+        scr->placeTouchMode = keepTouchMode;
+        // 提示（系统悬浮式文本，默认参数：25% 线起、上移 20%、3 秒走完、字号 20）：告诉用户点区域分割 / 怎么取消
+        floatText(scr->placeTouchMode ? u8"点一个区域直接对半分割（底部 × 取消）"
+                                      : u8"点一个区域直接对半分割（右键取消）");
+        UI_LOG_INFO("[screen] menu split pick-area: op=%d mode=%s (click/tap an area to split 50%%; touch=bottom circle-x cancel, mouse=right-click cancel)",
+                    op, scr->placeTouchMode ? "touch" : "mouse");
+        return;
+    }
+    if (!findSplitDef(*scr, sid)) return;
+    if (isMergeOp(op)) {
+        // 直接触发：只并线两侧贴线的两个区域（不是整侧子树）
+        if (undoMergeSide(*scr, sid, op == kScreenOpMergeSecond)) {
+            scr->layoutDirty = true;
+            UI_LOG_INFO("[screen] menu merge pair (direct): split=%d absorb=%s ok",
+                        sid, op == kScreenOpMergeSecond ? "second" : "first");
+        }
+        return;
+    }
+    if (op == kScreenOpSwap) {
+        if (undoSwapSplitSides(*scr, sid)) {
+            scr->layoutDirty = true;
+            UI_LOG_INFO("[screen] menu swap (direct): split=%d ok", sid);
+        }
+    }
+}
+
+void screenMenuOpen(Screen& scr, int splitId, const Vec2& at) {
+    const SplitDef* sd = findSplitDef(scr, splitId);
+    if (!sd) return;
+    const int ci = FindWindowConfigIndex("screen_menu");
+    const WindowConfig* cfg = FindWindowConfigByIndex(ci);
+    if (ci < 0 || !cfg) return;
+    // 同刻只留一枚上下文菜单（ctxmenu 进程唯一一份项表：先收掉可能开着的菜单窗）
+    if (WindowInstance* old = g_layerStack.findWindowByConfig("screen_menu")) g_layerStack.closeWindow(old->id);
+    if (WindowInstance* old = g_layerStack.findWindowByConfig("screen_edge_menu")) g_layerStack.closeWindow(old->id);
+    if (WindowInstance* old = g_layerStack.findWindowByConfig("page_menu")) g_layerStack.closeWindow(old->id);
+
+    const bool vertical = (sd->dir == DIR_VERTICAL);
+    std::vector<ctxmenu::Item> items;
+    items.push_back({ u8"垂直分割", kScreenOpSplitVertical, true, false });
+    items.push_back({ u8"水平分割", kScreenOpSplitHorizontal, true, false });
+    items.push_back({ vertical ? u8"向右合并" : u8"向下合并", kScreenOpMergeSecond, true, true });
+    items.push_back({ vertical ? u8"向左合并" : u8"向上合并", kScreenOpMergeFirst, true, false });
+    items.push_back({ u8"互换区域", kScreenOpSwap, true, false });
+    screenMenuSetTarget(&scr, splitId, sd->firstArea);   // 分割目标 = 第一侧（左/上）区域
+    ctxmenu::setItems(std::move(items), [](int op) { screenMenuPick(op); });
+
+    // 落点钉死（靠右向左翻、靠下向上翻，clamp 视口内；与 page_menu 同一口径）
+    const float mw = cfg->defaultW * g_uiCtx.scale;
+    const float mh = cfg->defaultH * g_uiCtx.scale;
+    const float sw = (float)g_uiCtx.winW, sh = (float)g_uiCtx.winH;
+    float px = at.x, py = at.y;
+    if (px + mw > sw) px = at.x - mw;
+    if (py + mh > sh) py = at.y - mh;
+    px = std::min(std::max(px, 0.0f), std::max(0.0f, sw - mw));
+    py = std::min(std::max(py, 0.0f), std::max(0.0f, sh - mh));
+    g_layerStack.pendingOpenAt(ci, px, py);
+    UI_LOG_INFO("[screen] ctx menu open: split=%d dir=%s at=(%.0f,%.0f)",
+                splitId, vertical ? "V" : "H", (double)at.x, (double)at.y);
+}
+// 分割线新模式：外缘留白右键 → 「新建分割」菜单（垂直分割 / 水平分割；单区域时没有线可点，只能从边缘新建）
+void screenEdgeMenuOpen(Screen& scr, AreaId areaId, const Vec2& at) {
+    if (!findArea(scr, areaId)) return;
+    const int ci = FindWindowConfigIndex("screen_edge_menu");
+    const WindowConfig* cfg = FindWindowConfigByIndex(ci);
+    if (ci < 0 || !cfg) return;
+    if (WindowInstance* old = g_layerStack.findWindowByConfig("screen_menu")) g_layerStack.closeWindow(old->id);
+    if (WindowInstance* old = g_layerStack.findWindowByConfig("screen_edge_menu")) g_layerStack.closeWindow(old->id);
+    if (WindowInstance* old = g_layerStack.findWindowByConfig("page_menu")) g_layerStack.closeWindow(old->id);
+
+    std::vector<ctxmenu::Item> items;
+    items.push_back({ u8"垂直分割", kScreenOpSplitVertical, true, false });
+    items.push_back({ u8"水平分割", kScreenOpSplitHorizontal, true, false });
+    screenMenuSetTarget(&scr, -1, areaId);   // 无分割线：目标 = 边缘右键命中的那个区域
+    ctxmenu::setItems(std::move(items), [](int op) { screenMenuPick(op); });
+
+    // 落点钉死（靠右向左翻、靠下向上翻，clamp 视口内；与 page_menu 同一口径）
+    const float mw = cfg->defaultW * g_uiCtx.scale;
+    const float mh = cfg->defaultH * g_uiCtx.scale;
+    const float sw = (float)g_uiCtx.winW, sh = (float)g_uiCtx.winH;
+    float px = at.x, py = at.y;
+    if (px + mw > sw) px = at.x - mw;
+    if (py + mh > sh) py = at.y - mh;
+    px = std::min(std::max(px, 0.0f), std::max(0.0f, sw - mw));
+    py = std::min(std::max(py, 0.0f), std::max(0.0f, sh - mh));
+    g_layerStack.pendingOpenAt(ci, px, py);
+    UI_LOG_INFO("[screen] edge menu open (create split): area=%d at=(%.0f,%.0f)", areaId, (double)at.x, (double)at.y);
+}
+
+void screenMenuForget(Screen& scr) {
+    const bool mine = (screenMenuTargetScreen() == &scr);
+    if (mine) {
+        screenMenuSetTarget(nullptr, -1, kAreaNone);
+        // 退出析构期间当前 App 上下文已被摘除（currentApp()==nullptr）：g_layerStack 宏经 currentApp() 取栈，
+        // 此时再访问会空指针（崩溃日志 rva 指向 LayerStack::findWindowByConfig，READ 0x250）→ 跳过收窗
+        if (currentApp()) {
+            if (WindowInstance* w = g_layerStack.findWindowByConfig("screen_menu")) g_layerStack.closeWindow(w->id);
+            if (WindowInstance* w = g_layerStack.findWindowByConfig("screen_edge_menu")) g_layerStack.closeWindow(w->id);
+        }
+    }
+    screenPlaceCancel(scr);
+}
+
+void screenMenuRender(RenderDevice* dev, WindowInstance& win, float alpha) {
+    ctxmenu::render(dev, win, alpha);
+}
+
+bool screenMenuClick(WindowInstance& win, const Vec2& m) {
+    return ctxmenu::click(win, m);
+}
+
+void screenMenuHover(WindowInstance& win, const Vec2& m) {
+    ctxmenu::hover(win, m);
+}
+
 bool screenUpdate(Screen& scr, Input& in, float scale, float dt,
                   const Vec2* touchPos, const unsigned long long* touchIds, int touchCount) {
     scr.scale = (scale > 0.0001f) ? scale : 1.0f;
@@ -491,6 +586,86 @@ bool screenUpdate(Screen& scr, Input& in, float scale, float dt,
     // 入口先判悬浮窗（层序：悬浮窗层在内容层之上）：按下已被悬浮窗消费 / 指针命中悬浮窗 → 底层 Screen 不接
     const bool floatOnTop = g_winMgr.consumedThisFrame() || (g_layerStack.hitTest(m) != nullptr);
     const bool wheelTaken = g_winMgr.wheelConsumed();
+    // 触屏设备记忆：只要见过触摸输入（触点表非空 / 指针来自触摸）就一直是触屏设备（松手后也保留）
+    if (hasTouch || in.lastPointerWasTouch()) scr.touchDevice = true;
+    // 输入模式记忆：选区域态期间，触屏设备 → 触屏模式（底部中间圆圈×）；否则光标模式（右键取消）
+    if (scr.placeOp != 0 && (scr.touchDevice || hasTouch || scr.placeTouch || in.lastPointerWasTouch())) scr.placeTouchMode = true;
+
+    // ---- 分割选区域态（系统派发）：指针/触点所在区域高亮，点击/抬指直接对半 50% 拆该区；触屏=底部圆圈×取消，光标=右键取消 ----
+    if (scr.placeOp != 0) {
+        const bool vertical = (scr.placeOp == kScreenOpSplitVertical);
+        if (hasTouch || scr.placeTouch || in.lastPointerWasTouch() || scr.touchDevice) scr.placeTouchMode = true;   // 触屏模式画底部中间圆圈×；否则光标模式只认右键
+        const Rect closeRc = splitPlaceCloseRect(scr);
+        // 取消按钮是圆形：按圆判定命中（圆心距 ≤ 半径），不是外接方框
+        const float closeCx = closeRc.pos.x + closeRc.size.x * 0.5f;
+        const float closeCy = closeRc.pos.y + closeRc.size.y * 0.5f;
+        const float closeR2 = (closeRc.size.x * 0.5f) * (closeRc.size.x * 0.5f);
+        const auto inClose = [closeCx, closeCy, closeR2](const Vec2& q) -> bool {
+            const float dx = q.x - closeCx;
+            const float dy = q.y - closeCy;
+            return dx * dx + dy * dy <= closeR2;
+        };
+        const auto cancel = [&](const char* why) {
+            clearSplitPlace(scr);
+            UI_LOG_INFO("[screen] split pick cancel: %s", why);
+        };
+        const auto confirm = [&](AreaId target) {
+            Area* ta = (target != kAreaNone) ? findArea(scr, target) : nullptr;
+            if (!ta) return;
+            const int dir = vertical ? DIR_VERTICAL : DIR_HORIZONTAL;
+            const std::string ty = ta->spaceType;
+            clearSplitPlace(scr);
+            const AreaId created = undoSplit(scr, target, dir, kSplitDefaultRatio, ty.c_str());
+            if (created != kAreaNone) {
+                scr.layoutDirty = true;
+                UI_LOG_INFO("[screen] split pick confirm: area=%d dir=%s ratio=%.2f -> area=%d",
+                            target, vertical ? "V" : "H", (double)kSplitDefaultRatio, created);
+            }
+        };
+        // 进入首帧：菜单/按钮那一下还按着 → 先等它松开，避免顺手确认
+        if (scr.placeBlock) {
+            if (!hasTouch && !in.mouseDown(0) && !in.mouseDown(1)) scr.placeBlock = false;
+            return scr.layoutDirty;
+        }
+        if (hasTouch) {
+            const Vec2 tp = touchPos[0];
+            if (!scr.placeTouch) {
+                scr.placeTouch = true;
+                if (inClose(tp)) { cancel("close button (touch)"); return scr.layoutDirty; }
+            }
+            Area* hit = areaAt(scr, tp);
+            scr.placeArea = hit ? hit->id : kAreaNone;
+            return scr.layoutDirty;
+        }
+        if (scr.placeTouch) {                 // 触点刚抬起 = 确认高亮区（直接对半拆）
+            scr.placeTouch = false;
+            if (scr.placeArea != kAreaNone) confirm(scr.placeArea);
+            return scr.layoutDirty;
+        }
+        if (!floatOnTop && in.mousePressed(1)) { cancel("right-click"); return scr.layoutDirty; }
+        // 取消按钮可见时（触屏模式），光标左键点到圆圈×里同样取消（系统派发按钮，点击即生效）
+        if (!floatOnTop && scr.placeTouchMode && in.mousePressed(0) && inClose(m)) { cancel("cancel button"); return scr.layoutDirty; }
+        // 光标模式：左键点区域 = 直接对半拆（不画按钮时底部没有取消区）
+        Area* hit = !floatOnTop ? areaAt(scr, m) : nullptr;
+        scr.placeArea = hit ? hit->id : kAreaNone;
+        if (!floatOnTop && in.mousePressed(0)) {
+            if (hit) confirm(hit->id);        // 点击所在区域 = 直接对半 50% 拆
+            return scr.layoutDirty;
+        }
+        return scr.layoutDirty;
+    }
+
+    // ---- 分割线新模式（splitEditMode 开启才生效）：右键命中分割线 → 菜单；命中屏幕外缘留白 → 新建分割菜单 ----
+    if (!hasTouch && !floatOnTop && in.mousePressed(1) && scr.splitEditMode) {
+        int sid = -1;
+        if (hitSplit(scr, m, &sid)) {
+            scr.placeTouchMode = (hasTouch || in.lastPointerWasTouch());   // 记住菜单是触摸还是鼠标点开的 → 决定选区域态取消方式
+            screenMenuOpen(scr, sid, m);
+        } else if (Area* ea = edgeAreaAt(scr, m)) {
+            scr.placeTouchMode = (hasTouch || in.lastPointerWasTouch());
+            screenEdgeMenuOpen(scr, ea->id, m);
+        }
+    }
 
     // 1) 鼠标 / 平台合成主指针（id = 0）
     //    防双派发：触点表非空时本帧由真实触点（id = touchId+1）主导，跳过 id=0 的合成鼠标指针
@@ -538,6 +713,11 @@ bool screenUpdate(Screen& scr, Input& in, float scale, float dt,
             ev.host = scr.myHostId;
             screenPointerEvent(scr, ev, scr.scale, 0.0f);
         }
+    }
+    // 2b) 触点离场补 Up：最后一根手指抬起那一帧 hasTouch 已经是 false（触点表空了），
+    //     若不在这里单独补 PointerUp，触屏拖分割线的捕获永远收不了尾（预览线跟着走、松手不落布局，
+    //     必须再用鼠标点/拖才生效）。所以离场检测不受 hasTouch 限制，只受 floatOnTop 限制。
+    if (!floatOnTop) {
         for (int ti = 0; ti < (int)scr.tracks.size(); ++ti) {
             PointerTrack& tr = scr.tracks[(size_t)ti];
             if (tr.pointerType != 1 || !tr.present) continue;
@@ -570,93 +750,60 @@ void screenRender(Screen& scr, RenderDevice* dev, float scale) {
     scr.drawCount++;
     const ThemeColors& tc = currentColors();
 
+    // 分割线新模式（开发/工作用，默认关，需申请开启）：整页白底 → 上面画留白圆角面板；普通模式保持原 bg1 满铺
+    if (scr.splitEditMode) drawRect(dev, scr.bounds, Color(1.0f, 1.0f, 1.0f, 1.0f));
+
     for (Area& a : scr.areas) {
         if (!a.visible) continue;
         a.scale = scr.scale;
-        const int x = (int)std::lround(a.rect.pos.x);
-        const int y = (int)std::lround(a.rect.pos.y);
-        const int w = (int)std::lround(a.rect.size.x);
-        const int h = (int)std::lround(a.rect.size.y);
+        // 面板矩形：新模式 = Area 四边内缩 kAreaGapDp（panel 之间露出白底 gap）；普通模式 = Area 满铺
+        const Rect panel = scr.splitEditMode ? screenPanelRect(a, scr.scale) : a.rect;
+        const int x = (int)std::lround(panel.pos.x);
+        const int y = (int)std::lround(panel.pos.y);
+        const int w = (int)std::lround(panel.size.x);
+        const int h = (int)std::lround(panel.size.y);
         if (w <= 0 || h <= 0) continue;
-        dev->setScissorRect(x, y, w, h);        // 系统逐 Area 裁剪：Space 内不写裁剪
-        drawRect(dev, a.rect, tc.bg1);
+        dev->setScissorRect(x, y, w, h);        // 系统逐 Area 裁剪：Space 内不写裁剪（新模式裁到留白面板内）
+        if (scr.splitEditMode) {
+            // 留白面板：surfaceAlt 派生灰 + 圆角（白底衬出鲜明区域边界）
+            drawRoundedRect(dev, panel, surfaceAlt(tc), toPx(kAreaRadiusDp, scr.scale).v);
+        } else {
+            drawRect(dev, a.rect, tc.bg1);
+        }
         drawStrips(dev, a, scr.scale, tc);
         if (a.space && a.space->render) {
             a.space->render(a, areaState(a), dev);
-        } else {
+        } else if (!a.spaceType.empty()) {
+            // 空页（spaceType 留空）不画任何占位文字；只有填了未注册类型才提示
             wctl::drawTextScaled(dev, g_uiCtx.font, u8"空区域（未注册 Space）", a.content, tc.text, kEmptyTextPx, 1);
         }
 
-        drawAreaButtons(dev, scr, a, tc, scr.scale);
-    }
+        }
     dev->resetScissorRect();
 
-    // 分割线（编辑态）：真实线 + 中间抓手
+    // 分割线（编辑态）：全部走系统分割器 drawSplitterVisual（唯一视觉），Screen 不自画任何线/预览文字
     if (scr.maximized == kAreaNone) {
-        const Color base = tc.text;
-        const Color accent = tc.accent;
+        const float hit = toPx(kSplitHitDp, scr.scale).v;
         for (const SplitNode& n : scr.nodes) {
             if (n.area >= 0) continue;
-            const bool hot = (n.id == scr.hoverSplit || n.id == scr.dragSplit);
             const bool previewing = (n.id == scr.previewSplit);
-            if (previewing) continue;               // 预览时真实线让位给虚线预览
-            const float t = toPx(hot ? kSplitHotLineDp : kSplitLineDp, scr.scale).v;
-            const Color lc(base.r, base.g, base.b, hot ? 0.80f : 0.22f);
-            const float grabW = toPx(kSplitGrabWDp, scr.scale).v;
-            const float grabL = toPx(kSplitGrabLDp, scr.scale).v;
+            const float ratio = previewing ? scr.previewRatio : n.ratio;
+            int state = (n.id == scr.dragSplit) ? 2 : (n.id == scr.hoverSplit ? 1 : 0);
+            if (previewing) state = 2;
+            Rect bar = n.bar;
             if (n.dir == DIR_VERTICAL) {
-                const float cx = n.rect.pos.x + n.rect.size.x * n.ratio;
-                drawRect(dev, Rect(cx - t * 0.5f, n.rect.pos.y, t, n.rect.size.y), lc);
-                const float cy = n.rect.pos.y + n.rect.size.y * 0.5f;
-                drawRoundedRect(dev, Rect(cx - grabW * 0.5f, cy - grabL * 0.5f, grabW, grabL),
-                                Color(accent.r, accent.g, accent.b, hot ? 0.90f : 0.45f), grabW * 0.5f);
+                const float cx = n.rect.pos.x + n.rect.size.x * ratio;
+                bar = Rect(cx - hit * 0.5f, n.rect.pos.y, hit, n.rect.size.y);
             } else {
-                const float cy = n.rect.pos.y + n.rect.size.y * n.ratio;
-                drawRect(dev, Rect(n.rect.pos.x, cy - t * 0.5f, n.rect.size.x, t), lc);
-                const float cx = n.rect.pos.x + n.rect.size.x * 0.5f;
-                drawRoundedRect(dev, Rect(cx - grabL * 0.5f, cy - grabW * 0.5f, grabL, grabW),
-                                Color(accent.r, accent.g, accent.b, hot ? 0.90f : 0.45f), grabW * 0.5f);
+                const float cy = n.rect.pos.y + n.rect.size.y * ratio;
+                bar = Rect(n.rect.pos.x, cy - hit * 0.5f, n.rect.size.x, hit);
             }
-        }
-        // 拖线预览：虚线 + 合并预览（虚线框住将被吸收的 Area + 提示文字）
-        if (scr.previewSplit >= 0) {
-            if (const SplitNode* n = findSplit(scr, scr.previewSplit)) {
-                const float lw = toPx(kPreviewLineDp, scr.scale).v;
-                const Color pc = accent;
-                if (scr.previewMerge) {
-                    const Color mc = tc.danger;
-                    if (const Area* ma = findArea(scr, scr.previewMergeArea)) {
-                        drawDashedRect(dev, ma->rect, lw, Color(mc.r, mc.g, mc.b, 0.95f), scr.scale);
-                        const Rect hint(ma->rect.pos.x + 12.0f, ma->rect.pos.y + ma->rect.size.y * 0.5f - 12.0f,
-                                        std::max(0.0f, ma->rect.size.x - 24.0f), 24.0f);
-                        wctl::drawTextScaled(dev, g_uiCtx.font, u8"松开合并", hint, mc, kMergeHintPx, 1);
-                    }
-                    if (n->dir == DIR_VERTICAL) {
-                        const float px = n->rect.pos.x + n->rect.size.x * scr.previewRatio;
-                        drawDashedLine(dev, true, px, n->rect.pos.y, n->rect.pos.y + n->rect.size.y, lw, Color(mc.r, mc.g, mc.b, 0.95f), scr.scale);
-                    } else {
-                        const float py = n->rect.pos.y + n->rect.size.y * scr.previewRatio;
-                        drawDashedLine(dev, false, py, n->rect.pos.x, n->rect.pos.x + n->rect.size.x, lw, Color(mc.r, mc.g, mc.b, 0.95f), scr.scale);
-                    }
-                } else if (n->dir == DIR_VERTICAL) {
-                    const float px = n->rect.pos.x + n->rect.size.x * scr.previewRatio;
-                    drawDashedLine(dev, true, px, n->rect.pos.y, n->rect.pos.y + n->rect.size.y, lw, Color(pc.r, pc.g, pc.b, 0.95f), scr.scale);
-                } else {
-                    const float py = n->rect.pos.y + n->rect.size.y * scr.previewRatio;
-                    drawDashedLine(dev, false, py, n->rect.pos.x, n->rect.pos.x + n->rect.size.x, lw, Color(pc.r, pc.g, pc.b, 0.95f), scr.scale);
-                }
-                if (!scr.previewMerge) {
-                    char buf[32];
-                    std::snprintf(buf, sizeof(buf), "%.0f%%", scr.previewRatio * 100.0f);
-                    const float px = (n->dir == DIR_VERTICAL) ? n->rect.pos.x + n->rect.size.x * scr.previewRatio
-                                                               : n->rect.pos.x + n->rect.size.x * 0.5f;
-                    const float py = (n->dir == DIR_VERTICAL) ? n->rect.pos.y + n->rect.size.y * 0.5f - 24.0f
-                                                               : n->rect.pos.y + n->rect.size.y * scr.previewRatio - 24.0f;
-                    wctl::drawTextScaled(dev, g_uiCtx.font, buf, Rect(px - 40.0f, py, 80.0f, 22.0f), tc.title, kMergeHintPx, 1);
-                }
-            }
+            drawSplitterVisual(dev, bar, n.dir == DIR_VERTICAL, -1, scr.scale, 1.0f, state);
         }
     }
+
+    // 分割选区域态绘制（垂直/水平分割 选中后）：指针所在区域高亮；触屏模式再画底部中间圆圈 × 取消按钮
+    drawSplitPlace(scr, dev);
 }
 
 void screenCollectText(Screen& scr, std::string& out) {
@@ -666,7 +813,7 @@ void screenCollectText(Screen& scr, std::string& out) {
         }
         if (a.space && a.space->collectText) a.space->collectText(a, areaState(a), out);
     }
-    out += u8"松开合并 拆分 最大化 还原 ";
+    out += u8"松开合并 ";
 }
 
 } // namespace screen

@@ -46,10 +46,7 @@ std::vector<std::string> listSpaceIds() {
 
 void registerBuiltinSpaces() {
     // 幂等：已登记过就不再重复（不另存 static 布尔，直接问注册表）
-    if (findSpace(kSpaceView3d.id)) return;
-    REGISTER_SPACE(kSpaceView3d);
-    REGISTER_SPACE(kSpaceProps);
-    REGISTER_SPACE(kSpaceTestText);
+    if (findSpace(kSpaceImeTest.id)) return;
     REGISTER_SPACE(kSpaceImeTest);
 }
 

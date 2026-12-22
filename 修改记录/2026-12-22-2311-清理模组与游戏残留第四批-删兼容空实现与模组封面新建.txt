@@ -1,0 +1,19 @@
+一句话：第四批收尾——删掉临时的 ModRemovedCompat.cpp 兼容空实现，清掉 ModPage_Card.cpp 里模组卡片/封面/新建模组残留与对应声明，清 win/window 声明里的模组文件树函数，改掉 AppWindow 注释里的游戏画面字样。
+
+改动：
+- ModPage_Card.cpp：删 模组卡片分区/工具条/命中（modCardCoverRect/modCardMoreRect/modCardToggleRect/modCardWsRect/modBarCount/modBarBtnRect/modCardHit/modCoverRect/modCoverRel/modCoverSet/modSuggestDir/modCreate）整段（361→193 行）；保留 页面库/道具页几何（wsLabel/wsFullName/itemWS*/itemGroup*/itemCard*/baseSel*/itemArea/itemSideRect/itemTabRect/baseTab*/itemContRect）
+- 删除 src/ui/win/ModRemovedCompat.cpp（33 个兼容空实现）
+- WinHandlers_ModPage.h：删 modsDirRel/modCoverAbs/modMeta/modMetaSet/modEnabled/modSetEnabled/modCounts/modsRescan/modMetaOfDir/modMetaSetDir/modEnabledOfDir/modSetEnabledDir/modSetWorkspace/modMoveToTrash/modMoveManyToTrash/modSel*/modGrid/modCardRect/modCardCoverRect/modCardToggleRect/modCardWsRect/modCardMoreRect/modBarCount/modBarBtnRect/modCardHit/modCoverRect/modCoverRel/modCoverSet/resolveDocClose/resolveFileDelete 声明（642→605 行）
+- WinHandlers.h：删模组文件树面板声明块（render/click/hover/rightClickModFilePanel、modFileBeginRename/IsMountRoot/ListChildDirs/MakeChild/SetClip/ClipHasData/Paste/PasteToSel/IsDirPath/Reveal/TakeNotice，414→378 行）
+- WinHandlers_Graphics_Model.cpp：modEnabledOfDir → false、modSetEnabledDir → 空转（消除对已删清单的最后依赖）
+- ModPage_Card.cpp 封面相关改惰性 / modSetEnabledDir 调用改注释
+- AppWindow.cpp：两处「游戏画面 / GameContent」注释改为「3D 场景底图 / 世界内核已剥离」
+
+验证：
+- Release 重编 EXIT=0（0 error / 0 warning）；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION。
+- PNG：assets 下 508 个未动。
+- 未编译 Debug；未 commit、未 push。
+
+仍保留（结构性数据/格式，不再影响运行）：
+- ModPage_Types.h 中 ModMeta/ModRow/ModGrid 结构体与 State 的 mod* 缓存字段（仅数据字段，部分被 PageOps/Graphics_Model 引用为默认值）；ModPage_LuaDoc.cpp / ControlMeta_Lua.cpp + lua54（可视化编辑页页面表/控件元数据解析）。
+- 若还要连这些字段一起拔除，需再改 PageOps 的改名/删除菜单与设置里「模组参数」页残留文案。

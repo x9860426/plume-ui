@@ -1,0 +1,8 @@
+一句话：错在我私自把 activate 的「先切换、再执行」删成单击直接执行——导致切换图标时 active_ 变了但光钮角度没动，光钮压在原槽位盖住图标（看起来有的图标没了/重叠），且点一下就关闭菜单。已从 其他\Plume-UI-\src\ui\win\OrbMenuSystem.cpp 原样恢复 activate() 整段（只保留 target settings→game_settings），其余 OrbMenuSystem.cpp/.h 与旧版逐行一致（唯一附加 = 文件末尾 fillRadialDiscWithHole 三角网格实现 + kPi/kTwoPi 改名）。
+
+恢复后的行为（=旧版）：
+- 点非当前图标：active_ 切过去 + 光钮沿盘沿滑到该图标槽位（easeOutBack 切换动画 + toast「已切换到：xxx」），菜单不关；该槽位由光钮承载图标，不重复画。
+- 再点当前项：执行（设置→game_settings 窗；其余 toast「已触发：xxx」）并关闭菜单。
+- 点中间黑圆 ×：收起；点盘面：收起；点菜单外：收起并透传；Esc：收起。
+
+验证：Release 重编 EXIT=0（exe 01:48:24）；ui_core_test 4/36 全过；主界面冒烟 4 秒 alive=True 无报错。未编译 Debug；未 commit、未 push。

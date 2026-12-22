@@ -473,11 +473,12 @@ void GLDevice::present() {
         FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::Present;
         c.fsaa = fsaaOn_ ? 1 : 0;           // 开关随 Present 命令快照（回放线程同一帧同值）
         c.fstr = fsaaStrength_;             // 强度同样快照
+        c.cmR = cornerR_; c.cmW = cornerWinW_; c.cmH = cornerWinH_;   // 窗口圆角遮罩同样快照
         rec_->cmds.push_back(c);
         glTraceR("SWAP");
         return;
     }
-    blitToScreen(fsaaOn_, fsaaStrength_);   // 离屏画面 → 默认帧缓冲（resolve + FSAA + 缩放）
+    blitToScreen(fsaaOn_, fsaaStrength_, cornerR_, cornerWinW_, cornerWinH_);   // 离屏画面 → 默认帧缓冲（resolve + FSAA + 圆角遮罩 + 缩放）
     captureSnapshotGL();              // swap 前读帧缓冲（blit 后=最终画面）
     if (native_) glfwSwapBuffers((GLFWwindow*)native_);
     glTrace("SWAP");

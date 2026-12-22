@@ -1,0 +1,16 @@
+一句话：按维护者澄清，垂直/水平分割改为「选区域态」——菜单选中后移动/按住高亮指针所在区域，点击/抬指直接对该区域对半 50% 拆；不跟随位置选比例，取消仍是屏幕右上角绘制的关闭按钮（×）按下或鼠标右键（合并/互换不变）。
+
+改动：
+- ScreenTypes.h：删选位比例/百分比常量 kPlacePctPx / kPlacePctPadDp；保留 kPlaceAreaAlpha / kPlaceEdgeAlpha / kPlaceBorderDp / kPlaceCloseDp / kPlaceClosePadDp / kPlaceCrossW；kSplitDefaultRatio 改注为「选区域态拆分比例：固定对半 50%」；kPlaceClosePadDp 改注为「距屏幕右上内缩」；ScreenMenuOp 1/2 注释改为选区域态。
+- Screen.h：place* 字段删 placeRatio / placePos，保留 placeOp / placeArea（当前指针/触点高亮区）/ placeTouch / placeBlock；注释更新。
+- Screen.cpp：screenShutdown 复位块同步去掉 placeRatio / placePos。
+- ScreenSystem.cpp：
+  - splitPlaceCloseRect：改为屏幕 bounds 右上角内缩 pad 的圆形按钮矩形（渲染/命中同口径）；drawSplitPlace：只画指针所在区域 accent 高亮 + 右上角 × 关闭按钮（删预览分割线/百分比胶囊）。
+  - screenMenuPick 分割项：只置 placeOp + placeArea=kAreaNone + placeBlock=true，不再预选目标区/比例。
+  - screenUpdate 选区域态分支：鼠标移动 → areaAt 更新高亮区，左键点区域 = 直接 undoSplit(该区, 方向, 0.5, 同 spaceType)，左键点关闭按钮/右键 = 取消；触屏按住更新高亮区、按下落关闭按钮 = 取消、抬起 = 拆高亮区（未落在区域内则保持等待）。
+- 平台 系统派发清单.md「分割线新模式」行同步选区域态描述。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）；ui_core_test 4 用例 / 36 断言全过。
+- 冒烟 --content screen_demo 5 秒 alive=True。
+- 未编译 Debug；未 commit、未 push。

@@ -1,0 +1,22 @@
+一句话：第八批（一口气收尾）——拔掉可视化编辑页里的「工作区下拉」与「模组新建/内核修改分组条」整套 UI 与字段，删掉模组设置页几何与 State 里模组目录 helper，旧存档 base 行只读 baseTab。
+
+改动：
+- ModPage_Card.cpp：整文件重写精简（193→107 行），删 wsLabel/wsFullName/itemWSDropRect/itemWSListRect/itemWSItemRect/itemGroupRowRect/itemGroupBtnRect 与 kModTabs 页签逻辑；baseTabCount 固定 kItemTabs=5、baseTabAt 返回 i、baseTabLabel 只留五类内容名；baseBarVisible 只判 baseTab<=2；保留 itemCardMoreRect/itemCardChkRect/baseSel*/itemBaseBarBox/itemArea/itemSideRect/itemTabRect/itemContRect
+- ModPage_Types.h：删字段 baseModPage/baseWS/wsDropOpen/hoverWSBtn/hoverWS/wsMods/baseGroup/hoverBaseGroup 与常量 kModTabs/kItemWS*/kItemGroup*
+- ModPage_State.cpp（238→193 行）：serialize base 行写 "base <baseTab> 0 0"，读档只认 baseTab；删 wsModRel/listLuaIds/hasLuaId/modSubDir/modItemRel
+- ModPage_ItemRender.cpp：删 drawItemWsDrop 整函数；侧栏选中/标题去掉工作区与「模组」分支（标题 = 「页面 · 底/悬浮窗」或内容类目名）；删分组条绘制；卡片网格去掉 showNew/thumbScope/thumbOverlays/baseWS 守卫，新建恒为第 0 格，空态文案改「（内容编辑已删除）」
+- ModPage_Render.cpp：删 drawItemWsDrop 调用
+- ModPage_Interact_Click.cpp（660→646 行）：删工作区下拉展开/命中块与分组条点击块；页签点击简化为直接切 wiSel / baseTab；删除选中去 mod 分支提示「（内容编辑已删除）」；内容卡片「⋯」菜单条件去 baseWS
+- ModPage_Interact_Hover.cpp（160→145 行）：删 hoverWSBtn/hoverWS/baseGroup 悬停块
+- ModPage_Geom.cpp（124→91 行）：删 modInfoRect/modEnableBtnRect/modEditBtnRect（模组设置页几何）
+- WinHandlers_ModPage.h（604→568→…）：删 wsModRel/listLuaIds/hasLuaId/modSubDir/modItemRel/modTypeLabel/modInfoRect/modEnableBtnRect/modEditBtnRect/itemGroupRowRect/itemGroupBtnRect/wsLabel/wsFullName/itemWSDropRect/itemWSListRect/itemWSItemRect 声明
+- WinHandlers_PageOps.cpp：openItemMenu 两处文案改「（内容编辑已删除）」
+
+验证：
+- Release 重编 0 error / 0 warning；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION；assets PNG 508 个未动。
+- 未编译 Debug；未 commit、未 push。
+
+清理完毕状态：
+- 用户可见界面：可视化编辑页只剩页面库（底/悬浮窗）+ 布局编辑 + 沙盘设置；无工作区下拉、无模组分组条、无「模组」页签/设置页，源码中已无含「模组」的界面文案。
+- 仅剩命名/路径层（非功能残留，保留不动）：namespace modpage 命名、页面库存档路径 userdata/mods/pages / mods/pages（可视化页面本身的数据）、ModItem 等结构性名字、page_menu 的复制 ID 等。
+- 未触碰：deps/lua-5.4、ModPage_LuaDoc.cpp、ControlMeta_Lua.cpp、pages/*.lua、controls.lua（可视化编辑页页面表解析）。

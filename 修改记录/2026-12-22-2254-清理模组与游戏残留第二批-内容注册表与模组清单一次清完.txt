@@ -1,0 +1,22 @@
+一句话：一口气清完模组/游戏残留剩余部分——删除模组内容注册表、模型/贴图/等距图标、模组清单/启停/选择、模组文件树面板及效果开关，可视化 UI 编辑页（mod_page：页面库 + 布局编辑 + 属性面板 + 沙盒画布 + 设置窗）与 PNG 资源完整保留。
+
+已删除文件：
+- src/app：ContentRegistry.h/.cpp（方块/物品/Block3D 注册表 + 模组启停/效果，约 58KB）、ItemModel.h/.cpp、GlbPreview.h/.cpp、FaceTextures.h/.cpp、HandAnim.h、IsoIcon.h/.cpp（src/app 只剩 AppContent/AppFwd/AppWindow/mathx）
+- src/ui/win：ModPage_ModMeta.cpp（模组清单 mod.lua 解析/启用/计数）、ModPage_Mods.cpp（模组列表/选择/网格/移回收站）、WinHandlers_ModFile.cpp（模组文件树面板）、ModPage_FileOps.cpp（关前确认回填）
+
+改动：
+- WinHandlers_ModPage.h / ModPage_Types.h：摘除 ContentRegistry/FaceTextures/IsoIcon include 与 modIdsFor/kernCount/modSelfCount/cardsForTab/isoThumbForBlock/drawBlockItemIcon 声明
+- ModPage_Geom.cpp：删模组内容网格整段（modIdsFor/kernCount/modSelfCount/cardsForTab/isoThumbForBlock/drawBlockItemIcon 及 IsoThumbSlot 缓存，保留 modInfoRect/modEnableBtnRect/modEditBtnRect + 标签条/归一模型）
+- ModPage_ItemRender.cpp：分组条条数改 0；卡片源只留 cardsForWiTab（页面库）；内容卡片缩略图去掉 isoThumbForBlock 分支，统一画占位轮廓
+- ModPage_Interact_Click.cpp：删内容条目删除分支（content::removeBlock/removeItem/removeBlock3D）；点内容卡片/新建内容改为提示「模组内容编辑已删除」
+- WinHandlers_PageOps.cpp：duplicateContent 改惰性空实现；内容菜单复制/删除改提示「（模组内容编辑已删除）」（复制 ID 保留）
+- WinHandlers_Graphics_Model.cpp：删 ContentRegistry include 与「效果」区（改一行提示），modEffectOn/setModEffectDir 改空转
+- 新增 src/ui/win/ModRemovedCompat.cpp：原 ModPage_ModMeta/Mods/WinHandlers_ModFile/ModPage_FileOps 导出的 33 个函数按原签名给惰性空实现（页面库/布局页里旧调用点不改调用结构，保证链接通过、功能为空）
+- tools/check_rules_whitelist.txt：删 WinHandlers_ModFile.cpp 一行（49→48）
+
+验证：
+- Release 重编 EXIT=0，0 error / 0 warning；check_rules PASS（违规 0，白名单 48 行）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION。
+- PNG 资源核对：assets 下 *.png = 508 个，与清理前一致未动。
+- 残留 grep（content::|ContentRegistry|LuaHost|renderIsoIcon|isoThumb|renderModEdit|modEditSet|findBlock|saveBlock|loadBlockFrom 等）：仅剩注释与无关同名（readItems 等）。
+- 保留说明：deps/lua-5.4 + lua54 库 + ControlMeta_Lua.cpp / ModPage_LuaDoc.cpp 保留（可视化编辑页的 controls.lua 控件元数据与页面表 pages/*.lua 解析所需）；WinHandlers_ModFile 等旧函数名仅作为兼容空实现存在。
+- 未编译 Debug；未 commit、未 push。

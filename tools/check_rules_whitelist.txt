@@ -18,12 +18,10 @@ no-static-var|src/ui/win/WinHandlers_Keypad.cpp|小键盘跨窗目标框绑定�
 no-static-var|src/ui/win/WinHandlers_UIFloat.cpp|字体预热 once 标记
 no-static-var|src/ui/win/WinHandlers_WideHint.cpp|宽屏提示 once 标记
 no-static-var|src/ui/win/Basic_Debug.cpp|显式 service：全局调试日志缓冲（所有调试窗共享，环形 256 条，logs() 单例）
-no-static-var|src/ui/win/WinHandlers_LuaWindow.cpp|宿主启动时绑定的脚本回调 sink（进程级单例回调）
 no-static-var|src/ui/win/WinHandlers_UIPage.cpp|待打开页 id + 宿主启动绑定的 onClick 回调 sink（跨窗单向握手/进程级回调）
 no-static-var|src/ui/win/WinHandlers_FileConfirm.cpp|确认窗待确认上下文（打开前写入、确认窗关闭时消费的跨窗单向握手）
 
 # ---- no-static-var：thread_local 临时缓冲（每帧 clear 复用，不跨窗保存状态）----
-no-static-var|src/ui/win/ModEdit_Common.cpp|thread_local 顶点/索引绘制缓冲（每帧 clear 复用，避免分配）
 no-static-var|src/ui/win/ModPage_Tpl_Layers.cpp|thread_local 字形批量顶点/索引缓冲（每帧 clear 复用）
 no-static-var|src/ui/win/ModPage_Tpl_LayerDraw.cpp|thread_local 分段文本临时容器（指针只活到 drawCtl 结束，每帧重建）
 no-static-var|src/ui/win/ElemPropPanel_Body2.cpp|thread_local 下拉选项临时容器（每帧 clear 复用）
@@ -37,7 +35,6 @@ no-bare-new|src/ui/screen/SpaceView3d.cpp|Space 私有状态由 SpaceType::init 
 no-bare-new|src/ui/screen/SpaceProps.cpp|Space 私有状态由 SpaceType::init 工厂分配/shutdown 释放（§6 允许：screen 系统实现内部）
 no-bare-new|src/ui/screen/ScreenDemo.cpp|Screen 宿主视图随 AppContent init/shutdown 分配释放（§6 允许：screen 系统实现内部）
 # ---- 同行函数内 static 单例（P1 复核补漏：自检已能识别；均为显式 service / 跨窗握手上下文，非窗口私有 UI 态）----
-no-static-var|src/ui/win/WinHandlers_ModFile.cpp|显式 service 单例：modfile::Store（跨页签共享；收编原 12 个散落 static；窗口私有态 P2.4 迁 Space 时归位）
 no-static-var|src/ui/win/WinHandlers_FileDoc.cpp|显式 service 单例：filedoc::Store（跨标签共享；收编原 8 个散落 static；窗口私有态 P2.4 迁 Space 时归位）
 no-static-var|src/ui/win/WinHandlers_ColorPicker.cpp|显式 service 单例：picker::PendingBind（打开拾色器前的跨窗握手上下文，窗口创建前写入）
 no-static-var|src/ui/win/WinHandlers_DevSetting.cpp|显式 service 单例：optState() 设置页选项态（收编原散落 static；跨标签共享的页面设置上下文）

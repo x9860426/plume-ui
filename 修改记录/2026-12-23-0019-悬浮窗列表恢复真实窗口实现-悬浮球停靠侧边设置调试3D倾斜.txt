@@ -1,0 +1,23 @@
+一句话：上一轮在 WINDOW_CONFIGS 只挂了空壳 handler_tpl_panel，导致点开全是同一套空白模板 → 现从备份原样还原 5 个真实窗口实现并接回真实配置/注册（悬浮球球面菜单与停靠条、侧边设置、调试、3D倾斜页面），警告 warning 本来就在。
+
+改动：
+- 从 备份\Plume-UI-engine-20261221-v1.1.0\src\ui\win 原样拷回 5 个实现文件：
+  - WinHandlers_BallDemo.cpp（悬浮球测试窗：预览球 + 说明，系统派发收球/展开）
+  - Basic_Dock.cpp（停靠 LR/TB：透明窗自绘侧栏按钮 + 内容面板 + 拖动条「拖动我·轻点展开」）
+  - Basic_SideSet.cpp（侧边设置：左标签栏 + 右内容 + 底部按钮）
+  - Basic_Debug.cpp（调试：性能/状态/输入/日志/违规 5 标签）
+  - WinHandlers_TiltPage.cpp（3D 倾斜页面：页面投影 + 逆变换命中）
+- WindowConfig.h：把我加的 6 条空壳配置换回备份原始条目（真实 flags/handlerName/尺寸/圆角/阴影）：
+  - side_settings → handler_side_settings（NO_TITLE_BAR|SIDE_TABS，480×380，230/60）
+  - dock_lr / dock_tb → handler_dock（TRANSPARENT|NO_TITLE_BAR|DOCK_HORIZONTAL/VERTICAL|HAS_CLOSE，420×340，0/0 阴影）
+  - debug → handler_debug（RESIZABLE|HAS_COLLAPSE|HAS_FIX_SIZE|HAS_FLOAT_BALL|MULTI_INSTANCE，300×280，32 标题栏，动态标题）
+  - ball_demo「悬浮球」→ handler_ball_demo（RESIZABLE|HAS_FLOAT_BALL|HAS_FIX_SIZE，380×300）
+  - tilt_page → handler_tilt_page（TRANSPARENT|NO_TITLE_BAR|SIDE_TABS，520×460，ANCHOR_CENTER）
+- WinHandlers.h：补回 renderDock/clickDock/hoverDock、renderDebug/clickDebug/hoverDebug/AddDebugLog、renderSideSettings/clickSideSettings/hoverSideSettings、renderBallDemo/clickBallDemo/hoverBallDemo、tiltpage::{render,update,click,hover,drag,release}TiltPage 原型
+- HandlerRegistry.cpp：删掉空壳 handler_tpl_panel，改为按备份逐个用 WinHandler 赋值注册真实 handler_dock / handler_debug / handler_side_settings / handler_ball_demo / handler_tilt_page
+
+验证：
+- Release 重编 0 error / 0 warning（新文件走 BUSINESS_WIN_SOURCES GLOB 自动入编）；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION。
+- 未编译 Debug；未 commit、未 push。
+
+备注：可视化编辑页【模板】面板的 kWindowPresets（上一轮加的 7 项底板+窗口按钮）保留不动。

@@ -1,0 +1,25 @@
+一句话：新建系统派发「虚拟光标」系统（src/ui/cursor/VirtualCursor.h/.cpp，vcursor:: 进程唯一 service，三状态枚举 VMode，本轮只实现「限制临时」）；顺带收尾上一批「分割线新模式」（白底+留白圆角面板+外缘留白右键新建分割+预览）与触屏拖分割线两处反馈修复（按热区即刻起拖、触点离场补 PointerUp）。
+
+改动：
+- 新增 src/ui/cursor/VirtualCursor.h / .cpp（进 ui_engine；CMakeLists.txt 加 "${SRC}/ui/cursor/*.cpp" glob 一行；白名单 no-static-var 1 条：vcursor::svc()）：
+  · VMode 三态：kVModeLimited（限制临时，已实现）/ kVModePersistent（常驻模拟，预留）/ kVModeTakeover（完全接管，预留；setMode 非限制临时直接拒绝并打日志）。
+  · 限制临时：触屏模式（有触点）才显示；空白处滑动 = 虚拟光标图标跟手位移（相对拖）；右下角三个临时按钮 左/右/中（kBtnSizeDp 54 / kBtnGapDp 10 / kBtnMarginDp 16）；左/右键 = 在光标位置模拟左/右键按住·抬起；中键是「一个」按钮：按住后按触点坐标 y 差（kMidWheelPerPx = 1格/36逻辑像素）换算滚轮值；触点全抬起 → 隐藏并释放虚拟按键、解除接管。
+  · render：fillCircle/drawCircle 画按钮（主题 menuBg/menuSelBg/menuText/menuSelText/accent），fillPolygon + drawLine 画经典箭头光标（kCursorDp 20，尖端在 pos）。
+- src/core/Input.h / .cpp：新增唯一指针覆盖口 `void Input::overridePointer(const Vec2& pos, const bool held[3], float wheel);`（替换本帧 mouse_/mouseHeld_/wheelDelta_/pointerTouch_=false，prev 沿用 beginFrame 拷贝的上一帧虚拟按住态，使 mousePressed/mouseReleased 与真实鼠标同口径）。
+- src/app/AppWindow.h / .cpp：touchContacts 拆出 rawTouchContacts；vcursor::consumesTouch() 时公开 touchContacts 返回 0（原始触点只喂虚拟光标，g_touch/内容页/Screen 宿主不再直接吃这套触摸）；AppWindow::frame 两行接入：pumpEvents() 之后调 vcursor::frame(input_, rawTouchContacts(...), ctx.scale, ctx.winW, ctx.winH)，tip::frame 之后调 vcursor::render(device_, scale)。
+- tests/ui_core_test.cpp：新增 TEST_CASE("vcursor limited/temp") 12 断言（显示/接管/落点/滑动跟手/左键按下抬起在光标处/中键上滑36px→滚轮+1/全抬起隐藏并释放）。
+
+上一批（本轮同批收尾，见 0405/0422 修改记录）：
+- 分割线新模式（Screen.splitEditMode，默认关=需申请开启，ScreenDemo 置 true）：白底 + Area 四边内缩 kAreaGapDp(4dp) 留白圆角面板（surfaceAlt + kAreaRadiusDp 10dp，逐 Area 裁剪同步内缩）；外缘留白带 kEdgeNewSplitDp(12dp) 右键 → screen_edge_menu「垂直分割/水平分割」（screenEdgeMenuOpen，WindowConfig 200×52，复用 handler_screen_menu）；分割线右键 screen_menu（5 项，已存在）；选中分割/合并进预览（高亮 + 预览线 + 切割%胶囊），左键确认 / 右键取消；合并走 screenMergeSide（吞并整侧子树）/ 互换走 screenSwapSplitSides（子树对调 + 比例取补），undoMergeSide / undoSwapSplitSides 快照撤销。
+- 触屏拖分割线：去掉「长按 0.5s 才起拖」，按分割线热区即刻起拖（与鼠标同口径；删除 pendingSplit 相关 tick/move/up 分支；kLongPressSec 仅保留常量）。
+- 触点离场补 Up：最后一根手指抬起那帧 hasTouch=false 会让触点轨道收不到 PointerUp（触屏拖分割线松手不落布局 / 预览线残留），把「触点离场补 PointerUp」循环移到 if (!floatOnTop) 内独立于 hasTouch。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）。
+- ui_core_test：5 用例 / 48 断言全过（含 vcursor 新增 12 断言）。
+- 冒烟：`--content screen_demo` 5 秒 alive=True responding=True、无 [E]、无 VIOLATION。
+- 未编译 Debug（默认不编，提醒维护者）；未肉眼验收触屏手感；未 commit、未 push。
+
+备注：
+- 平台 系统派发清单.md 回填「虚拟光标」「分割线新模式」两行；项目根 引擎模块清单.md 回填虚拟光标行（§1 + §2 登记）。
+- 虚拟光标「常驻模拟」「完全接管」仅留枚举与入口，未实现；按用户口径后续再做。

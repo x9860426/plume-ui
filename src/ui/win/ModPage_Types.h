@@ -1,5 +1,5 @@
 #pragma once
-// ModPage_Types.h：模组编辑器常量 + 类型（ModMeta / ModRow / ModGrid / State / ModSave / ModRead / visitLayer 模板）
+// ModPage_Types.h：模组编辑器常量 + 类型（State / ModSave / ModRead / visitLayer 模板）
 // 自包含：自带 include 并用 namespace ui { namespace modpage { } } 包裹，可单独 include。
 // WinHandlers_ModPage.h 在自身 include 之后 include 本文件，再在同一命名空间续写 CardItem 等。
 #include "WinHandlers.h"
@@ -22,10 +22,7 @@
 #include "../Font.h"
 #include "ImageSystem.h"
 #include "UiEngineContext.h"
-#include "app/ContentRegistry.h"
 #include "app/AppContent.h"   // ui::showToast：页内提示的唯一出口（TipSink 转发到这里）
-#include "app/FaceTextures.h"
-#include "app/IsoIcon.h"
 #include "core/Assets.h"
 #include "core/Log.h"          // UI_LOG_INFO/WARN（.mod 往返自检结果落日志）
 #include "core/CrashReporter.h"
@@ -163,28 +160,6 @@ constexpr float kItemCardGap = 12.0f;
 constexpr float kItemLblH    = 20.0f;   // 卡片下方名字行高（×scale）
 
 constexpr int   kItemTabs    = 5;      // 与 61 同构：标准方块 / 道具 / 3D方块 / 特色方块 / 生物
-// 开发引擎自己的页签（用户 2026-12-09：「单独编辑模组，不要把 UI 写到标准方块…那里，
-// 3 个增加到 4 个」）：模组 / 标准方块 / 道具 / 3D方块。第 0 个是模组设置页，后三个是内容类。
-constexpr int   kModTabs     = 4;
-
-constexpr int   kItemCards   = 0;       // 测试卡已删除：容器里只留【+ 新建】
-
-constexpr float kItemWSRowH    = 24.0f;   // 下拉按钮高（×scale）：落在标题行里，比标题行 26 矮 2
-
-constexpr float kItemWSItemH   = 24.0f;   // 下拉每一项高（×scale）
-
-constexpr float kItemWSRowPx   = 13.0f;   // 字号（×scale）
-
-constexpr float kItemWSListGap = 4.0f;    // 按钮 ↔ 列表间距（×scale）
-
-constexpr float kItemWSBtnW    = 144.0f;  // 下拉按钮宽（×scale）：右上角一枚，贴内容区右边
-constexpr float kItemWSListW   = 240.0f;  // 展开列表宽（×scale）：比按钮宽，右端与按钮对齐向左伸
-
-// 模组页右上角「模组新建 / 内核修改」切换（只在 baseWS>0 时出现；画在标题行右端）
-constexpr float kItemGroupH    = 22.0f;   // 按钮高（×scale），与标题行 26 居中后上下各留 2
-constexpr float kItemGroupW    = 92.0f;   // 单枚按钮宽（×scale）
-constexpr float kItemGroupGap  = 8.0f;    // 两枚按钮间距（×scale）
-constexpr float kItemGroupPx   = 12.5f;   // 按钮字号（×scale）
 constexpr float kItemBadgePx   = 11.0f;   // 卡片角标字号（×scale）
 
 constexpr float kBandBtn    = 22.0f;    // 方块钮边长（×scale）
@@ -331,28 +306,6 @@ constexpr const char* kStateFile = "engine/ui_state/mod_page.state";
 constexpr float kChipDragSlop = 6.0f;   // 标签拖拽阈值（×scale；小于它算点击，不算拖）
 
 // ---- 类型（含 State）与模板 ----
-// 模组清单（mod.lua 的 name/version/type/desc；可视化信息面板用，2026-12-09）
-struct ModMeta {
-    std::string id, name, version, type, desc;
-    std::string cover;               // mod.lua 的 cover：相对模组目录的图片名（16:9 预览图）
-    bool ok = false;                 // mod.lua 读到才算 ok
-};
-// 【模组】页（左侧条【模组】钮）一张卡片的数据：目录名 + mod.lua 四项 + 启用 + 条目条数。
-// 与 ModMeta 分开：ModMeta 只描述「当前工作区那一个」（带缓存），这里是「磁盘上全部」的快照。
-struct ModRow {
-    std::string dir, name, version, type, desc;
-    std::string cover;               // mod.lua 里的预览图文件名（空 = 无图）
-    bool on = false;                 // 启用名单里有它
-    int  selfN = 0, coverN = 0;      // 自有（内核没有的 id）/ 覆盖（内核有同名）
-};
-// 【模组】页卡片网格几何（渲染 / 命中 / 悬停三处共用一份）
-struct ModGrid {
-    Rect  box;                       // 可滚动内容区（屏幕绝对坐标）
-    float cardW = 0, cardH = 0;
-    float coverH = 0;                // 卡内 16:9 预览图高度
-    float stepY = 0, gap = 0;
-    int   perRow = 1;
-};
 struct State {
     float w[kRegionCount]   = { 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };  // 宽度权重
     bool  vis[kRegionCount] = { false, false, true };   // 默认只显示区域3（用户口径：1、2 隐藏）
@@ -362,61 +315,12 @@ struct State {
     bool  defaultTabsInit = false;   // 首次渲染铺默认标签（区域3 = 文件管理编辑）
     int   baseTab = 0;      // 内容类目（0=标准方块 1=道具 2=3D方块 3=特色方块 4=生物，仅内核框架用到 3/4）
     int   hoverBaseTab = -1;
-    // 开发引擎专用：左栏第 0 枚页签是「模组」设置页（用户 2026-12-09：单独编辑模组，
-    // 不要再把模组 UI 塞进内容类目）。true 时内容区画模组信息，不画卡片网格。
-    bool  baseModPage = false;
-    // 工作区（0=内核框架 1..N=「编辑模组」下的模组目录）。
-    // 用户口径 2026-11-22：左栏类型标签上方一个「下拉按钮」，选项只有「内核」+「正在编辑的模组名」，
-    // **不要**下载模组 / 第三方那两档。
-    int   baseWS = 0;
-    bool  wsDropOpen = false;              // 下拉是否展开
-    bool  hoverWSBtn = false;              // 悬停在下拉按钮上
-    int   hoverWS = -1;                    // 下拉里悬停的项（-1=无）
-    std::vector<std::string> wsMods;       // 「编辑模组」下的真实目录名（每次展开下拉时刷新）
-    // 模组页右侧分组（内核框架页不显示、不参与）：
-    //   0 = 模组新建（只列这个模组自己的条目，角标「新增」）
-    //   1 = 内核修改（列内核全部条目，有同名 lua 的角标「已覆盖」，否则「未覆盖」）
-    // 切工作区一律回 0；不随 mod_page.state 持久化（每次进页从「模组新建」看起）
-    int   baseGroup = 0;
-    int   hoverBaseGroup = -1;
     // 道具/3D方块的多选（2026-12-09 用户：「道具添加多选择」）：
     // 只在「内核框架」开；进模式后卡片左上出现勾选框，标题右侧出「删除选中(N)」「完成」。
     // 切标签 / 切工作区一律退出并清空（选择是按当前标签页的内容 id 记的）。
     bool  baseMulti = false;
     std::vector<std::string> baseSel;
     int   baseBarHover = -1;        // 道具工具条悬停：0=多选 1=删除选中 2=完成
-    // 当前（工作区, 标签）下模组目录里的 id 缓存：磁盘只扫这一次，
-    // 换工作区 / 换标签即失效。渲染、角标、条数都读这一份，不每帧 listDir。
-    int   modCacheWs = -1;
-    int   modCacheTab = -1;
-    // 内容版本号：新建/保存/删除一个条目后 content::contentRev() 会变，缓存跟着作废。
-    // 只靠 ws/tab 做键的话，刚新建出来的方块要等切标签才在列表里出现。
-    unsigned long long modCacheRev = 0;
-    std::vector<std::string> modIds;
-    // ---- 模组可视化信息面板（左栏，baseWS>0 才画；全部不持久化）----
-    // 清单缓存：换工作区自动重读（键 = baseWS）；改名/改简介后置 -1 强制重读
-    int     modMetaWs = -1;
-    ModMeta modMetaCache;
-    // 启用状态缓存（userdata/mods/_enabled.txt 单源；键 = baseWS）
-    int     modOnWs = -1;
-    bool    modOn = false;
-    // 跨类目条数缓存（自有 / 覆盖；删条目、切工作区时置 -1 重扫）
-    int     modCntWs = -1;
-    int     modCntSelf = 0;
-    int     modCntCover = 0;
-    int     modInfoHover = -1;       // 0=启用钮 1=改名 2=简介
-    // ---- 【模组】页（itemMode==3）：磁盘上全部模组的清单 + 选择 ----
-    // 只在「进页 / 操作完」时重扫（modsRescan），不每帧扫盘，也不随 .state 持久化。
-    std::vector<ModRow>      modRows;
-    std::vector<Rect>        modCardRects;    // 上一帧每张卡的矩形（命中用；渲染时填）
-    std::vector<std::string> modCardDirs;     // 与 modCardRects 一一对应
-    std::vector<std::string> modSel;          // 选中集合（目录名；单选时只有 1 个）
-    bool modMulti = false;                    // 多选模式：卡片左上出勾选框，工具条出批量钮
-    int  modHover = -1;                       // 悬停的卡片下标
-    int  modHoverPart = -1;                   // 0=卡片 1=勾选框 2=更多钮
-    int  modBarHover = -1;                    // 工具条悬停钮号（见 modBarBtnRect）
-    bool modCoverHover = false;               // 模组设置卡的 16:9 预览图悬停
-    std::string modCoverPath;                 // 设置卡预览图的相对路径（modMeta 重读时算好，渲染直接用）
     int   drag = -1;        // 正在拖的竖分割线（= 线左侧的列号）
     int   hover = -1;
     int   hoverBand = -1;   // 0=【1】1=【2】2=关闭
@@ -520,7 +424,6 @@ struct State {
     std::string savedSnap;       // 上次写盘内容（无变化不写）
     // 详细编辑页开没开：它**不是独立窗口**（用户口径「我要求一个悬浮窗」），
     // 就是本窗内部的一页，开着时整页让给编辑页、只保留左侧控制条。
-    bool  editOpen = false;
     // 层级设置下拉：**不是窗**（用户口径「不创建悬浮窗显示右边，类似下拉按钮打开的选项」），
     // 是布局页右上【层级】钮拉出的一块面板，状态就跟本窗走（一扇窗一个 State 的红线）。
     layerset::State layerDrop;

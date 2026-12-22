@@ -1,0 +1,27 @@
+一句话：screen_demo 页面不再有任何预置布局/UI（不预建 Area、不预建分割线），全部留空给用户设计；分割线全部视觉（真实线 + 拖线虚线预览 + 合并预览）收进系统分割器 SplitterSystem，ScreenSystem 只调用、不再有任何自画线代码
+
+改动：
+- ScreenDemo.cpp/.h：删掉 buildDefaultLayout（3 空 Area + 2 条 splitArea 的预置布局）与全部页面 UI 逻辑；
+  init 只建空 Screen（bounds/scale/myHostId），每帧仍走 screenUpdate/screenRender 系统壳；
+  日志 `[screen] demo ready: blank screen (no areas/splits; page to be designed by user)`。
+- SplitterSystem.h/.cpp（系统分割器唯一视觉实现）：
+  · 原有 drawSplitterVisual（真实线，居中 2dp 细条，三态色）
+  · 新增 drawSplitterPreview(dev, spanRect, vertical, ratio, merge, mergeTarget, pxScale, alpha)：
+    把原 ScreenSystem 里的私有 drawDashedLine / drawDashedRect / 比例百分比文字 /「松开合并」提示框
+    整段搬进系统（kPreviewDashDp/Gap/LineDp、kMergeHintPx 常量同步搬到 SplitterSystem.cpp）
+- ScreenSystem.cpp：删 drawDashedLine / drawDashedRect 本地绘制函数与预览自画代码；
+  screenRender 只调 drawSplitterVisual(...) 与 drawSplitterPreview(...)；screenCollectText 去掉已删按钮文案。
+- ScreenTypes.h：删 kPreviewDashDp / kPreviewGapDp / kPreviewLineDp / kMergeHintPx（已归系统侧常量）。
+
+写代码前读到的系统声明（文件:行 + 签名）：
+- src/ui/win/SplitterSystem.h:75 `void drawSplitterVisual(RenderDevice* dev, const Rect& barRect, bool vertical, int style, float pxScale, float alpha, int state = 0);`
+- src/ui/win/SplitterSystem.h（新增）`void drawSplitterPreview(RenderDevice* dev, const Rect& spanRect, bool vertical, float ratio, bool merge, const Rect& mergeTarget, float pxScale, float alpha = 1.0f);`
+- src/ui/screen/Screen.h:131 `AreaId addArea(Screen& scr, float x, float y, float w, float h, const char* spaceType);`
+- src/ui/screen/Screen.h:132 `AreaId splitArea(Screen& scr, AreaId target, int dir, float ratio, const char* spaceType);`
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS（违规 0 条）；ui_core_test 4/4、36 断言全过。
+- `--content screen_demo` 冒烟 4 秒：alive=True responding=True、无 [VIOLATION]、无 [E]、无 crash.log；
+  日志 `[screen] demo ready: blank screen (no areas/splits; page to be designed by user)`。
+- 全工程 grep：Screen/ScreenDemo 下已无 drawDashedLine / drawDashedRect / 自画分割线代码。
+- 未肉眼验收；未 commit、未 push。

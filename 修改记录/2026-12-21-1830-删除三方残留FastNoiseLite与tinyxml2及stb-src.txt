@@ -1,0 +1,19 @@
+一句话：删除三处无引用的第三方残留——`src/third_party/FastNoiseLite.h`、`deps/tinyxml2/`、`deps/stb-src/`，并清理 CMakeLists 与文档中的对应条目；Release 全量重编 0 error / 本工程 0 warning，单测与 check_rules 通过，verify.ps1 同基线（核心 6 PASS + 8 项陈旧 FAIL）。
+
+原因：用户指令「残留删除掉」；FastNoiseLite 为体素地形时代遗留（全项目零 include）；tinyxml2 编译但全项目零调用；stb-src 里实际用到的 stb_image.h / stb_image_write.h 与 deps/stb 内容逐行一致（仅换行符不同），include 顺序原先指向 stb-src，删后走 deps/stb 同内容。
+
+改动：
+- 删除 `src/third_party/`（仅 FastNoiseLite.h，3,141 行）；删除 `deps/tinyxml2/`（tinyxml2.cpp/.h）；删除 `deps/stb-src/`（完整 stb 仓库，实际只用 2 个头，其余 19 个头无用）。
+- `CMakeLists.txt`：删 `add_library(tinyxml2 ...)` + 其 include 目录；include 列表删 `${DEPS}/stb-src`、`${DEPS}/tinyxml2`；`ui_engine` 链接列表删 `tinyxml2`。
+- 文档同步：`轮子盘点表.md`（项目根 + 平台副本）两处去掉 tinyxml2 / FastNoiseLite；`发布用/README.md` deps 行去掉 tinyxml2。
+- 未改任何 C++ 源码，未改公共 API → 不升版本号（仍 1.1.0）。
+
+验证：
+- 备份：`F:\0-Plume-UI\备份\Plume-UI-删除残留-20261221.zip`（0.5MB，含三处被删目录）。
+- 全量 clean 重编（`cmake --build 0-Release --clean-first -- -j8`，日志 `0-Release/build_prune_residuals.log`）：exit 0、0 error、32 warning 全为 Lua luaconf.h 基线，本工程 0 warning。
+- `check_rules.ps1`：违规 0 条，exit 0。
+- `ui_core_test.exe`：4/4 用例、36/36 断言；`texttag_test.exe`：44/44 断言。
+- `verify.ps1`（日志 `0-Release/verify_prune.log`）：核心 6 项 PASS（产物比源码新 / 存活 / Responding / 日志无 [E] / 切后端 GL→VK / 世界+切后端不崩），8 项为剥离游戏后的已知陈旧 FAIL。
+- 残留 grep：源码 / CMake / 非历史文档中 tinyxml2、FastNoiseLite、stb-src 零残留。
+
+遗留：未编 Debug；未肉眼验收；未 commit/push 到 GitHub（用户未要求）；`deps/vcpkg_installed` 中未接的包（entt/libpng/AL 等）未动。

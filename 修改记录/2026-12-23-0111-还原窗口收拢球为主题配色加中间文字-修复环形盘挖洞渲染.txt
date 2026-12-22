@@ -1,0 +1,13 @@
+一句话：上一轮把「悬浮窗收拢球」误改成黑圆三横线（那是 OrbMenu 全局球的样子）→ 已还原窗口收拢球为系统主题配色球 + 中间文字（LayerStack::renderBall 默认）；同时修 OrbMenu 展开环盘画错的原因：旧版 SDF 模式 9 已被新版白板「圆角正 n 边形」占用，旧 fillRadialDiscWithHole 调 mode 9 画出的不是圆环盘。
+
+改动：
+- WinHandlers_BallDemo.cpp：从备份原样恢复（预览球读 g_uiCtx.ballStyle，accent 配色 + 样式名文字），不再自画黑圆三横线。
+- WinHandlers.h：删 void ballDemoBall(...) 原型。
+- HandlerRegistry.cpp：handler_ball_demo 去掉 h.ball = ballDemoBall，收起球回到 LayerStack::renderBall 默认绘制（accent 主题色球 + 球体高光/描边 + 中间标签文字）。
+- Element.cpp：删掉此前加到这里的 fillRadialDiscWithHole（同时避免文件超 1000 行）；Element.h 保留声明。
+- OrbMenuSystem.cpp：文件末尾实现 fillRadialDiscWithHole（圆盘挖偏心洞）改为 96 段三角条带网格（外圆 × 洞圆，内圆超界自动夹回盘内），不走 SDF 模式 9；环形盘、光钮、图标、动画即可按旧版正确显示。
+- （保留）OrbMenu 全局悬浮球：黑圆 + 三横线，点击展开环形菜单（动画圆圈一堆图标），设置→game_settings 窗；WindowManager 的 handleInput/update/render 接入与 Esc 收起保持。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；默认主界面冒烟 4 秒 alive=True、无 [E]/VIOLATION；exe 时间戳 2026-12-23 01:11。
+- 未编译 Debug；未 commit、未 push。

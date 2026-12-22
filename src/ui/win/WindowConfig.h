@@ -155,14 +155,6 @@ struct WindowConfig {
 inline const WindowConfig WINDOW_CONFIGS[] = {
     // ---- 开发级 LAYER_DEV（一般 Lua / 硬编码工具窗，当前大部分悬浮窗） ----
 
-    // 主题工作室（原 FW_COLOR_CUSTOM；参考 fullRadius=12、阴影+2/+20、遮罩特判0）
-    { "theme_studio", "主题工作室",
-      WIN_DRAGGABLE | WIN_RESIZABLE | WIN_FLOATING | WIN_HAS_CLOSE |
-      WIN_HAS_PIN_TOP | WIN_HAS_FIX_SIZE | WIN_HAS_FLOAT_BALL,
-      480, 460, 300, 300, CLOSE_BUTTON_ONLY, 0, "handler_theme_studio", 0,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f },
-
     // 颜色选择器（原 FW_COLOR_PICKER；参考 minW/H=140/180 可缩很小、遮罩特判0）
     // 高度 470（原值）：三页签版式 —— 页签 24 + 内容区 + 底部当前色/之前色，
     // 主题色不再往页面下沿挤（它自己占「系统配色」一整页）
@@ -172,41 +164,13 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f },
 
-    // 图片编辑器（模态，可整窗拖动，全屏遮罩，点击外部不关闭）
-    { "image_editor", "图片编辑",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      620, 500, 620, 500, CLOSE_MODAL, 0, "handler_image_editor", 140,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
+    
     // 数字键盘（与调色板同构：独立悬浮窗 + 显示区 + 按键）
     { "keypad_numeric", "数字键盘",
       WIN_DRAGGABLE | WIN_RESIZABLE | WIN_FLOATING | WIN_HAS_CLOSE,
       320, 380, 200, 260, CLOSE_BUTTON_ONLY, 0, "handler_keypad_numeric", 0,
       {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f },
-
-    // 身份证输入器（0-9 / X / 退格；上限 18 位）
-    { "keypad_idcard", "身份证输入器",
-      WIN_DRAGGABLE | WIN_RESIZABLE | WIN_FLOATING | WIN_HAS_CLOSE,
-      320, 320, 200, 240, CLOSE_BUTTON_ONLY, 0, "handler_keypad_idcard", 0,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f },
-
-    // 设置面板（原 FW_SETTINGS；参考无标题栏，表单+底部确定/取消，整窗可拖）
-    { "settings", "设置",
-      WIN_DRAGGABLE | WIN_RESIZABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      420, 360, 300, 250, CLOSE_BUTTON_ONLY, 0, "handler_settings", 80,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 230.0f, 60.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-
-    // 关于窗口（handler_about：与设置共用布局，变体由处理器名分派）
-    { "about", "关于",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      420, 360, 300, 250, CLOSE_BUTTON_ONLY, 0, "handler_about", 80,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 230.0f, 60.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
 
     // 警告窗口（原 FW_WARNING，全局最上层；参考阴影+3/+30、标题14px）
     { "warning", "警告",
@@ -260,37 +224,7 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
 
-    // 运行时页面窗（handler_ui_page）：脚本 ui.page(id) 打开，读 assets/ui/pages/<id>.lua。
-    // 与背包(inv)同口径：WIN_TRANSPARENT + 无标题栏 → 系统不画阴影/底板/标题栏/边框，
-    // 页面表里有什么元素就画什么，不额外套底；点窗外关闭（无 ✕，页面自己的 winbtns 由页面表决定）。
-    // 只读展示：布局/绘制/命中与编辑器同源（wiLayoutResolve + wiDrawLayerContent）。
-    { "ui_page", "页面",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR,
-      960, 540, 320, 240, CLOSE_OUTSIDE_CLICK, 0, "handler_ui_page", 0,
-      {12,12,12,12}, LAYER_GLOBAL, false, 0.0f, false, 0.0f, 0.0f,
-      0.0f, 0.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-    // 文件操作上下文菜单（右键弹出）。申请 ANCHOR_FREE 的理由：必须弹在右键点处，
-    // 不能按九宫格摆；落点由打开方走 pendingOpenAt 在建窗时钉死（主手册 §5.4）。
-    // WIN_TRANSPARENT：系统不画底板，菜单底（可调的模组页背景色）与黑/白文字由通用菜单 ctxmenu 自绘，
-    // 这样用户把「背景色」调成白时菜单就是白底黑字，不会出现系统白底板 + 白字看不清。
-    // 注意：flags 里**不要**写 CLOSE_OUTSIDE_CLICK —— 它是 ClosePolicy 枚举值（=1），
-    // 位或进 flags 会变成 WIN_RESIZABLE（1<<1 之外的 1 号位），菜单会长出缩放手柄。
-    { "file_menu", "文件操作",
-      WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR | WIN_CONTEXT_MENU,
-      240, 312, 240, 312, CLOSE_OUTSIDE_CLICK, 0, "handler_file_menu", 60,
-      {8,8,8,8}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_FREE, nullptr },
-
-    // 同一个 handler 的第二份配置：右键落在**目录**上时少三项（没有「在 N 分割区域打开」）。
-    // 用户口径：「如果是按文件夹右击：新建文件夹 新建文件 删除 重命名 复制 粘贴 打开
-    //   复制相对路径 复制绝对路径」= 9 项。行高与 file_menu 一致（234/9 = 312/12 = 26）。
-    { "file_menu_dir", "文件夹操作",
-      WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR | WIN_CONTEXT_MENU,
-      240, 234, 240, 234, CLOSE_OUTSIDE_CLICK, 0, "handler_file_menu", 60,
-      {8,8,8,8}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_FREE, nullptr },
-
+    
     // 页面卡片右键菜单（handler_page_menu）：7 项（ID 只读行 / 打开布局 / 重命名 / 复制一份 / 复制 ID / 多选 / 删除）。
     // 与 file_menu 同一套 ctxmenu 画法与命中；7 × 26 = 182 高。
     // ANCHOR_FREE 同理：必须弹在右键点处，落点走 pendingOpenAt。
@@ -300,15 +234,32 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       {8,8,8,8}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_FREE, nullptr },
 
-    // 侧边设置（原 FW_SETTINGS_SIDE 480×380；参考无标题栏，CLOSE_OUTSIDE_CLICK→遮罩80）
+    // 分割线右键菜单（handler_screen_menu）：5 项（垂直分割 / 水平分割 / 向右·向下合并 / 向左·向上合并 / 互换区域）。
+    // 与 page_menu 同一套 ctxmenu 画法与命中；5 × 26 = 130 高；弹在右键点处（pendingOpenAt）。
+    { "screen_menu", "区域操作",
+      WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR | WIN_CONTEXT_MENU,
+      200, 130, 200, 130, CLOSE_OUTSIDE_CLICK, 0, "handler_screen_menu", 60,
+      {8,8,8,8}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
+      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_FREE, nullptr },
+
+    // 分割线新模式·外缘留白右键「新建分割」菜单（复用 handler_screen_menu / ctxmenu）：2 项（垂直分割 / 水平分割）；
+    // 2 × 26 = 52 高；弹在右键点处（pendingOpenAt）；仅 Screen.splitEditMode 开启时可达。
+    { "screen_edge_menu", "新建分割",
+      WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR | WIN_CONTEXT_MENU,
+      200, 52, 200, 52, CLOSE_OUTSIDE_CLICK, 0, "handler_screen_menu", 60,
+      {8,8,8,8}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
+      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_FREE, nullptr },
+
+    // ---- 模板窗（原样还原真实窗口：停靠/侧边设置/调试/悬浮球/3D倾斜页面 + 警告）----
+
+    // 侧边设置（handler_side_settings）
     { "side_settings", "侧边设置",
       WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_SIDE_TABS,
       480, 380, 300, 250, CLOSE_OUTSIDE_CLICK, 0, "handler_side_settings", 80,
       {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 230.0f, 60.0f,
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f },
 
-    // 水平停靠窗口（原 FW_DOCK LR；透明窗：侧栏按钮+内容面板全自绘 420×340）
-    // 关闭按钮走主线统一按钮系统（矢量X），不再模块自绘
+    // 水平停靠窗口（handler_dock：透明窗，侧栏按钮+内容面板全自绘 420×340）
     { "dock_lr", "停靠-LR",
       WIN_DRAGGABLE | WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR |
       WIN_DOCK_HORIZONTAL | WIN_HAS_CLOSE,
@@ -316,7 +267,7 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       {14,14,14,14}, LAYER_DEV, false, 36.0f, false, 0.0f, 0.0f,
       0.0f, 0.0f, 240.0f, 14.0f, 22.0f },
 
-    // 垂直停靠窗口（原 FW_DOCK TB）
+    // 垂直停靠窗口（handler_dock）
     { "dock_tb", "停靠-TB",
       WIN_DRAGGABLE | WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR |
       WIN_DOCK_VERTICAL | WIN_HAS_CLOSE,
@@ -324,7 +275,7 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       {14,14,14,14}, LAYER_DEV, false, 36.0f, false, 0.0f, 0.0f,
       0.0f, 0.0f, 240.0f, 14.0f, 22.0f },
 
-    // 调试窗口（原 FW_DEBUG 可多实例；参考标题栏32高@245、标题13px、按钮20px、圆角8）
+    // 调试窗口（handler_debug，可多实例）
     { "debug", "调试",
       WIN_DRAGGABLE | WIN_RESIZABLE | WIN_FLOATING | WIN_HAS_CLOSE |
       WIN_HAS_COLLAPSE | WIN_HAS_FIX_SIZE | WIN_HAS_FLOAT_BALL | WIN_MULTI_INSTANCE,
@@ -332,29 +283,21 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       {8,8,8,8}, LAYER_DEV, false, 32.0f, true, 240.0f, 100.0f,
       2.0f, 15.0f, 245.0f, 13.0f, 20.0f },
 
-    // 分割器测试窗口（SplitterSystem 系统派发验收：垂直条 + 嵌套水平条）
-    { "splitter_demo", "分割器测试",
-      WIN_DRAGGABLE | WIN_RESIZABLE | WIN_FLOATING | WIN_HAS_CLOSE | WIN_HAS_FIX_SIZE,
-      420, 320, 280, 220, CLOSE_BUTTON_ONLY, 0, "handler_splitter", 0,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f },
-
-    // 沙盘测试窗口（SandboxSystem 系统派发验收：pan+zoom 无限画布）
-    { "sandbox_demo", "沙盘测试",
-      WIN_DRAGGABLE | WIN_RESIZABLE | WIN_FLOATING | WIN_HAS_CLOSE | WIN_HAS_FIX_SIZE,
-      460, 360, 300, 240, CLOSE_BUTTON_ONLY, 0, "handler_sandbox", 0,
-      {8,8,8,8}, LAYER_DEV, false, 32.0f, false, 235.0f, 100.0f,
-      2.0f, 16.0f, 240.0f, 13.0f, 20.0f },
-
-    // 悬浮球测试窗口（LayerStack 悬浮球系统派发验收：自带悬浮球按钮，
-    // 可把窗口收成球；点击球再展开——「UI模板」页悬浮球点击即打开本窗）
-    { "ball_demo", "悬浮球测试",
+    // 悬浮球（原 ball_demo；窗口自带悬浮球按钮，可收成球 / 点击球展开）
+    { "ball_demo", "悬浮球",
       WIN_DRAGGABLE | WIN_RESIZABLE | WIN_FLOATING | WIN_HAS_CLOSE |
       WIN_HAS_FLOAT_BALL | WIN_HAS_FIX_SIZE,
       380, 300, 260, 200, CLOSE_BUTTON_ONLY, 0, "handler_ball_demo", 0,
       {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f },
 
+    // 3D 倾斜页面（handler_tilt_page）
+    { "tilt_page", "3D 倾斜页面",
+      WIN_DRAGGABLE | WIN_TRANSPARENT | WIN_FLOATING | WIN_NO_TITLE_BAR |
+      WIN_SIDE_TABS,
+      520, 460, 420, 400, CLOSE_BUTTON_ONLY, 0, "handler_tilt_page", 0,
+      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
+      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
 
     // 调试设置（F2；与「设置」同款侧边导航大窗 713×486，三页只读诊断）
     // 第四代这里是 kDebugVariant 的 430×320 小窗，用户口径要「跟设置差不多」，故取设置窗尺寸。
@@ -367,64 +310,6 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       // 「切好像不更新」）。LAYER_GLOBAL 是层序最高的层，点击直达内容。
       {12,12,12,12}, LAYER_GLOBAL, false, 36.0f, false, 230.0f, 60.0f,
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER, u8"F2 开关；ESC 也可关" },
-    { "base_copyright", "版权",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      520, 380, 400, 300, CLOSE_OUTSIDE_CLICK, 0, "handler_text_card", 120,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-    // 支持（底页「更多」的支持按钮打开；QQ/邮箱 + 微信/支付宝二维码）
-    { "base_support", "支持",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      520, 470, 400, 400, CLOSE_OUTSIDE_CLICK, 0, "handler_text_card", 120,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-    // 公告（启动页右上角「公告」打开；暂无内容 → 只留标题卡片，高度收紧）
-    { "base_notice", "公告",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      520, 150, 420, 150, CLOSE_OUTSIDE_CLICK, 0, "handler_text_card", 120,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-    // 下载（启动页右上角「下载」打开；渠道 + 安装说明）
-    { "base_download", "下载",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      560, 380, 420, 320, CLOSE_OUTSIDE_CLICK, 0, "handler_text_card", 120,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-    // 开源协议（启动页「我已阅读并同意」入口打开；文字卡片，12 行）
-    { "base_license", "开源协议",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      560, 500, 420, 360, CLOSE_OUTSIDE_CLICK, 0, "handler_text_card", 120,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-    // 言论规范（与开源协议同一行入口打开；文字卡片，10 行）
-    { "base_speech", "言论规范",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      560, 440, 420, 340, CLOSE_OUTSIDE_CLICK, 0, "handler_text_card", 120,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-    // UI 引擎设置（底页「更多」的引擎设置按钮打开）
-    // 窗口 chrome（标题栏 + 带底色/悬停的矢量 X）全部交引擎统一系统绘制
-    { "ui_engine_settings", "UI引擎设置",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_HAS_CLOSE | WIN_MODAL,
-      760, 470, 480, 360, CLOSE_OUTSIDE_CLICK, 0, "handler_ui_engine", 120,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
-    // 3D 倾斜页面（2D 模拟 3D；参考引擎 Plume-UI 移植）
-    // 拖拽倾倒 / 方向键倾倒 / 松手回弹；逻辑更新走 handler update(win, dt)（宿主 dt）。
-    { "tilt_page", "3D 倾斜页面",
-      WIN_DRAGGABLE | WIN_TRANSPARENT | WIN_FLOATING | WIN_NO_TITLE_BAR |
-      WIN_SIDE_TABS,
-      520, 460, 420, 400, CLOSE_BUTTON_ONLY, 0, "handler_tilt_page", 0,
-      {12,12,12,12}, LAYER_DEV, false, 36.0f, false, 235.0f, 100.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
-
     // HUD 布局编辑器（hud_layout）随体素世界的 hud:hotbar 一并剥离（Plume-UI 移植）。
 
     };

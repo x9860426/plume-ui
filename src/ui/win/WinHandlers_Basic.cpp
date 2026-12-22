@@ -2,12 +2,6 @@
 // 基础窗口处理器 — 框架文件（各模块已拆分到独立 .cpp）
 //   WinHandlers_Basic.cpp     : form::drawLabel（共享原语）
 //   Basic_Warning.cpp         : 警告窗口
-//   Basic_Settings.cpp        : 设置/关于窗口
-//   Basic_SideSet.cpp         : 侧边设置窗口
-//   Basic_Dock.cpp            : 停靠窗口
-//   Basic_Debug.cpp           : 调试窗口
-//   Basic_Card.cpp            : 文字卡片窗口
-//   Basic_Engine.cpp          : UI引擎设置窗口
 // 内部共享声明：WinHandlers_Basic_Internal.h
 // ============================================================
 #include "WinHandlers.h"

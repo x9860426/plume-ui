@@ -50,9 +50,16 @@ public:
     void toggleMaximize();                 // 最大化 ⇄ 还原
     bool isMaximized() const;              // 当前是否最大化（自绘 □ 双态用）
 
-    // ---- 应用窗口圆角（自绘模式 SetWindowRgn 落地；系统边框模式无效）----
-    // >0 = 圆角像素半径；<=0 = 直角（清空区域）。跨平台：非 Windows no-op。
+    // ---- 应用窗口圆角（自绘模式；系统边框模式无效）----
+    // >0 = 圆角像素半径；<=0 = 直角。Win11 走 DWM 圆角偏好（抗锯齿圆角），
+    // Win10 及更早落回 SetWindowRgn 区域裁圆。跨平台：非 Windows no-op。
     void setRoundCorner(int radiusPx);
+
+    // ---- 窗口逐像素透明（present 帧缓冲 alpha 交 DWM 合成；GL 引擎圆角遮罩用）----
+    // on=true：DwmEnableBlurBehindWindow 让 DWM 按帧缓冲 alpha 与桌面逐像素合成；
+    // on=false：关掉（系统边框/直角时恢复不透明窗口）。
+    // 由 AppWindow 帧内与圆角遮罩同源开关；非 Windows 平台 no-op。
+    void setTranslucent(bool on);
     bool isFullscreen() const;             // 当前是否全屏（圆角须在全屏时让位）
 
     // ---- 自绘边角缩放的光标反馈（位掩码：1=左 2=右 4=上 8=下；0=默认箭头）----
@@ -254,6 +261,10 @@ private:
     void imeSyncAttach_();            // 摘/挂 IME 上下文的唯一实现（外部禁用 + 文本焦点 两条件联合）
     void imeApplyPos();               // 把 imePos 写给组合窗/候选窗（ImmSetCompositionWindow / ImmSetCandidateWindow）
     void imeEmitPreedit(const std::string& utf8, int caretByte);   // 推 ImePreedit 事件（组合串更新/清空）
+    // ---- 窗口圆角状态（见 setRoundCorner：Win11 走 DWM 圆角偏好，Win10 走 SetWindowRgn 区域）----
+    bool rgnActive_ = false;          // 当前窗口上挂着 SetWindowRgn 区域（Win10 路径；有区域 DWM 就不给圆角）
+    int  dwmCornerPref_ = -1;         // 已下发的 DWMWA_WINDOW_CORNER_PREFERENCE 值（-1 = 未下发；幂等比对）
+    bool translucent_ = false;        // 窗口逐像素透明（DwmEnableBlurBehindWindow）当前是否开着
 #endif
 };
 

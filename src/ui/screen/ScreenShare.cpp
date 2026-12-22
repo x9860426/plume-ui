@@ -28,6 +28,10 @@ struct ScreenService {
     std::vector<SharedHost> hosts;           // 共享宿主登记（悬浮窗等）
     int nextInstId = 1;                      // SpaceInstance id 分配器
     bool rendering = false;                  // screenRender 进行中（期间改布局 = 违规，见 screenSetRendering）
+    // 分割线右键菜单目标（进程唯一 ctxmenu 窗一次只开一枚：打开时锁定 Screen + 分割线）
+    Screen* menuScr = nullptr;
+    int     menuSplit = -1;
+    int     menuArea = -1;        // 外缘留白菜单命中的目标区域（-1 = 无）
 };
 
 // 显式 service 单例：共享模式开关 / 宿主登记表 / 实例 id（进程唯一；见《UI骨架规范》§2）
@@ -114,10 +118,11 @@ void initAreaSpace(Area& a) {
     a.inst = nullptr;
     a.state = nullptr;
     if (!a.space) {
+        if (a.spaceType.empty()) return;        // 空页（spaceType 留空）：不建 Space、不报违规
         // 运行期违规自检：填了未登记的 spaceType → 程序提醒（日志 + 屏幕红条 + F2 违规页）
         UI_VIOLATION("SCREEN_UNKNOWN_SPACE",
                      u8"Area(type=\"%s\") 用了未注册的 Space：先 SpaceRegistry.cpp registerBuiltinSpaces() 里 REGISTER_SPACE 再引用",
-                     a.spaceType.empty() ? "(空)" : a.spaceType.c_str());
+                     a.spaceType.c_str());
         return;
     }
     SpaceInstance* inst = new SpaceInstance();  // 实例工厂（§6 允许：screen 系统实现内部）
@@ -287,6 +292,18 @@ void setSharedMode(bool on) {
 }
 
 bool sharedMode() { return svc().sharedMode; }
+
+// ---- 分割线右键菜单目标（ctxmenu 进程唯一一份项表，选中回调只回传 op → 目标存 service）----
+void screenMenuSetTarget(Screen* scr, int splitId, int areaId) {
+    ScreenService& s = svc();
+    s.menuScr = scr;
+    s.menuSplit = (scr && splitId >= 0) ? splitId : -1;
+    s.menuArea = (scr && areaId >= 0) ? areaId : -1;
+}
+
+Screen* screenMenuTargetScreen() { return svc().menuScr; }
+int     screenMenuTargetSplit() { return svc().menuSplit; }
+int     screenMenuTargetArea() { return svc().menuArea; }
 
 void screenShareLog(const Screen& scr, const char* tag) {
     UI_LOG_INFO("[screen] %s: host=%d areas=%d edges=%d verts=%d sharedMode=%d focus=%d hover=%d",

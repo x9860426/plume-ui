@@ -1,0 +1,12 @@
+一句话：修复退出时崩溃（0xC0000005 READ 0x250）——screenMenuForget 在 App 析构阶段访问 g_layerStack，此时 currentApp() 已为空，宏展开空指针取 layerStack 成员；加 currentApp() 非空守卫。
+
+定位：
+- 0-Release\errors\crash-20261222-193138.log（19:31:38，另有 17:57:52 同型）：SEH 0xC0000005 READ target=0x250。
+- objdump -t 符号表 + RVA 解析：崩溃帧 rva 0x31E8F0 = LayerStack::findWindowByConfig +0x10；调用者 #07 rva 0x30B166 = screenMenuForget +0x66；#08 = screenDemoShutdown；#09 = AppWindow::~AppWindow；#10 = AppManager::destroyApp。
+- 原因：g_layerStack 宏 = ui::appLayerStack() = currentApp()->layerStack；App 摘除后 currentApp() 返回 nullptr，->layerStack 偏移 0x250 读取即崩。触发条件：分割线菜单开过（menuScr 指向该 Screen），退出时 screenShutdown → screenMenuForget → mine==true → 调 g_layerStack.findWindowByConfig。
+
+改动（ScreenSystem.cpp screenMenuForget）：收窗两行包进 if (currentApp()) { ... }；清菜单目标与 screenPlaceCancel 照常执行。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True；exe 时间戳 19:36:19。
+- 未编译 Debug；未 commit、未 push。

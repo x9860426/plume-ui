@@ -70,9 +70,9 @@ TEST_CASE("screen") {
     scr.def.id = "unit";
     scr.bounds = Rect(0.0f, 0.0f, 1000.0f, 600.0f);
     scr.scale = 1.0f;
-    const AreaId a0 = addArea(scr, 0.0f, 0.0f, 1000.0f, 600.0f, "view.3d");
+    const AreaId a0 = addArea(scr, 0.0f, 0.0f, 1000.0f, 600.0f, "");
     CHECK_OK(a0 >= 0 && (int)scr.areas.size() == 1, "screen: addArea -> 1 area");
-    const AreaId a1 = splitArea(scr, a0, DIR_VERTICAL, 0.72f, "props");
+    const AreaId a1 = splitArea(scr, a0, DIR_VERTICAL, 0.72f, "");
     CHECK_OK(a1 != kAreaNone && (int)scr.areas.size() == 2 && (int)scr.def.splits.size() == 1,
                   "screen: splitArea -> 2 areas 1 split");
     const Area* pa0 = findArea(scr, a0);
@@ -112,8 +112,8 @@ TEST_CASE("screen") {
     CHECK_OK(loadScreenLayout(loaded, rel), "screen: loadScreenLayout ok");
     CHECK_OK((int)loaded.areas.size() == 2 && (int)loaded.def.splits.size() == 1 &&
                   loaded.def.id == "unit" && loaded.def.version == kScreenLayoutVersion &&
-                  loaded.areas[0].spaceType == "view.3d" && loaded.areas[1].spaceType == "props",
-                  "screen: save/load roundtrip keeps areas/splits/types");
+                  loaded.areas[0].spaceType.empty() && loaded.areas[1].spaceType.empty(),
+                  "screen: save/load roundtrip keeps areas/splits (blank spaceType)");
     const Area* la0 = findArea(loaded, a0);
     const Area* la1 = findArea(loaded, a1);
     CHECK_OK(la0 && la1 && approx(la0->rect.size.x, 800.0f * 0.72f, 0.5f) && approx(la1->rect.size.x, 800.0f * 0.28f, 0.5f),
@@ -131,8 +131,8 @@ TEST_CASE("screen") {
     oa.id = 0; oa.spaceType = ""; oa.name = "root";
     oldDef.areas.push_back(oa);
     const int nv = migrateScreen(oldDef, 0);
-    CHECK_OK(nv == kScreenLayoutVersion && oldDef.areas[0].spaceType == "view.3d",
-                  "screen: migrateScreen v0 -> v1 fills default spaceType");
+    CHECK_OK(nv == kScreenLayoutVersion && oldDef.areas[0].spaceType.empty(),
+                  "screen: migrateScreen v0 -> v1 keeps blank spaceType");
 
     screenShutdown(scr);
     screenShutdown(loaded);

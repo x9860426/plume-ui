@@ -1,0 +1,10 @@
+一句话：修复底部圆圈×取消按钮按了没反应——① 命中从外接方框改为圆形判定（圆心距 ≤ 半径）；② 按钮可见时（触屏模式）光标左键点进圆圈×也取消（原来光标路径只删剩右键，点到圆圈被当成点区域）。
+
+改动（ScreenSystem.cpp 选区域态分支）：
+- inClose 改圆形命中：dx*dx+dy*dy ≤ r²（r = kPlaceCloseDp/2），圆心 = 按钮矩形中心。
+- 光标路径新增：!floatOnTop && scr.placeTouchMode && in.mousePressed(0) && inClose(m) → cancel("cancel button")，排在 areaAt/确认之前。
+- 触屏路径保持不变：按下首帧落在圆圈内 → cancel("close button (touch)")；日志可查 [screen] split pick cancel: ...。
+
+验证：
+- 编译前关闭 1 个运行中 Plume-UI 实例；Release 重编 EXIT=0；check_rules PASS；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True；exe 时间戳 19:09:44。
+- 未编译 Debug；未 commit、未 push。

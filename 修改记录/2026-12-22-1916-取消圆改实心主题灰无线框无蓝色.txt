@@ -1,0 +1,7 @@
+一句话：触屏取消按钮改为「实心主题灰圆 + 圆心×」，去掉 accent 蓝色描边线框。
+
+改动（ScreenSystem.cpp drawSplitPlace）：删掉取消按钮的 drawBorder（原主题 accent 蓝描边）；只保留实心圆 surfaceAlt(tc) + 圆心 ×（tc.title，kPlaceCrossW 3.0）。命中仍按圆形判定不变。
+
+验证：
+- 编译前关闭 1 个运行中 Plume-UI 实例；Release 重编 EXIT=0；check_rules PASS；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True；exe 时间戳 19:16:15。
+- 未编译 Debug；未 commit、未 push。

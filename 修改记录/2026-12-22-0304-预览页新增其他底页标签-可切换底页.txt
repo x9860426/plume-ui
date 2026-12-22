@@ -1,0 +1,20 @@
+一句话：启动预览页新增第三个标签「其他底页」，枚举 AppContent 注册表里除 main 外的全部底页，点卡直接切换到该底页
+
+改动（src/ui/MainPreview.cpp / MainPreview.h）：
+- 标签由 2 个扩为 3 个：全部悬浮窗 / 快捷模板 / 其他底页（kTabBases=2，region id "mainprev_bases"，
+  标题「其他底页 · 点按进入」）。
+- 新增 collectBases()：读 AppContent 注册表 listAppContents()（不写死清单），排除 "main"；
+  当前 4 个：ime_test / screen_demo / start / test。
+- 新增 renderBasesGrid()：平铺卡片网格（复用 winGridOf 列数/卡片高，标题 = 底页名，
+  副行「应用底页 · 点按进入」，悬停高亮）；cellIndexAt() 增加底页网格同源命中；
+  触摸滑动/滚轮/滚动条沿用现有 RegionSystem 逻辑。
+- openCell()：在底页标签点卡 → app->requestContentSwitch(name)，并打日志
+  `[preview] switch content: <name>`；模板标签点卡不动作；悬浮窗标签点卡逻辑不变。
+- 标题右侧计数按标签显示（底页数 / 模板数 / 悬浮窗数）；collectText 预热新增底页名与文案。
+- init 日志追加 bases=%d。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS（违规 0 条）。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；
+  日志 `[preview] main page ready: tabs=3 windows(all=14) templates=24 bases=4`。
+- 未肉眼验收；未 commit、未 push。

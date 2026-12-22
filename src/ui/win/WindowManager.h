@@ -26,6 +26,7 @@
 #include "LayerStack.h"
 #include "TextInputSystem.h"
 #include "UiEngineContext.h"
+#include "OrbMenuSystem.h"
 
 #include <chrono>
 
@@ -72,6 +73,9 @@ public:
     // 页面与悬浮窗处理器同协议接入（requestFocus / focused / caretOn）；
     // 字符流在 handleInput 帧首由系统统一消费，外部无需转发
     TextInputSystem& textInput() { return textInput_; }
+    // ---- 环形菜单悬浮球（全局悬浮层：黑色三横线球 / 点击展开环形菜单） ----
+    // 默认禁用（测试入口：--orbopen 启用并展开）；禁用时 handleInput/update/render 全短路
+    OrbMenuSystem& orbMenu() { return orbMenu_; }
 
     // ---- 交互状态查询（调试/主界面判断点击是否被悬浮窗系统消费） ----
     bool consumedThisFrame() const { return mouseConsumed_; }
@@ -166,6 +170,7 @@ private:
     Vec2 pressPos_{0, 0};
     bool longPressFired_ = false;
     TextInputSystem textInput_; // 统一文本输入系统（每应用一份；焦点/字符流/光标单源）
+    OrbMenuSystem   orbMenu_;   // 环形菜单悬浮球（每应用一份；物理/动画/命中/绘制单源）
 
     // ---- 帧驱动幂等标记（宿主每帧帧首经 beginHostFrame 复位） ----
     bool inputDrivenThisFrame_ = false;

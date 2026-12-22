@@ -9,9 +9,6 @@
 namespace ui {
 namespace screen {
 
-extern const SpaceType kSpaceView3d;   // "view.3d"  ：3D 视口（拖动旋转 / 滚轮缩放）
-extern const SpaceType kSpaceProps;    // "props"    ：属性面板（可点开关行）
-extern const SpaceType kSpaceTestText; // "text.test"：子应用测试页（原 AppContent "test" 旧页迁来）
 extern const SpaceType kSpaceImeTest;  // "ime.test" ：IME 中文输入测试页（P3.2 手工验收：--content ime_test）
 
 } // namespace screen

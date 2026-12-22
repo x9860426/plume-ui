@@ -1,0 +1,36 @@
+一句话：引擎边框（窗口模式=引擎边框）的标题栏底板/底边分隔线/兜底矢量图标由 drawRect 硬边改走 SDF 软边（矢量图抗锯齿）
+
+原因：用户反馈「就是引擎边框没有走矢量图抗锯齿修复」。
+核对 AppWindow.cpp 的引擎边框（自绘 chrome）绘制：其中 4 处使用 drawRect（纯顶点四边形、硬边、不跟
+「矢量图抗锯齿」开关 uAAOn）——顶栏底板、底边 1px 分隔线、min/close 兜底矢量图标；其余（hover 底、
+max 图标、标题文字/图标）本来就走 SDF/字体/图片管线。
+
+改动（均在 src/app/AppWindow.cpp · namespace appbar）：
+- AppWindow::drawAppTitleBar · 顶栏底板：drawRect(g.bar) → fillRectAA(g.bar)（SDF 模式 1 半径 0 软边）
+- AppWindow::drawAppTitleBar · 底边分隔线：drawRect(Rect(0, barH-1, lw, 1)) → fillRectAA(同矩形)
+- appbar::glyphMin：drawRect → fillRectAA
+- appbar::glyphClose：7×2 个 drawRect 方块点拼 X → 两条 drawLine（SDF 模式 6、平端点、软边 AA），
+  线宽 = r.size.y*0.09（= 原 dot*2），端点 ±half（= 0.17*r.h），观感等宽
+- （glyphMax 原本就是 drawRoundedBorder，SDF 不变）
+
+写代码前读（文件:行 + 签名）：
+- src/ui/Element.h:11 `void drawRect(RenderDevice* dev, const Rect& r, const Color& c);`
+- src/ui/Element.h:12 `void fillRectAA(RenderDevice* dev, const Rect& r, const Color& c);   // 同上但软边 AA（SDF 半径 0）`
+- src/ui/Element.h:45 `void drawLine(RenderDevice* dev, float x1, float y1, float x2, float y2, float thickness, const Color& c);`
+- src/ui/Element.h:28 `void drawRoundedBorder(RenderDevice* dev, const Rect& r, const Color& c, float thickness, float radius);`
+- src/ui/Element.cpp:255-270 fillRectAA 实现：setSDFParams(1, rect, 0,0,0,0,0) + 外扩 aaW=2 的 quad
+- src/ui/Element.cpp:796-804 drawLine 实现：sdfQuad(mode 6)
+
+验证：
+- Release 重编（cmake --build 0-Release）：exit 0、零警告（重编 AppWindow.cpp，warning 0 行）；check_rules PASS 违规 0 条。
+  日志：0-Release\build_engine_frame_sdfaa.log
+- `--framemode 1`（引擎边框）启动 5 秒：alive=True responding=True、[E] 0 行、无 crash.log
+- verify.ps1（0-Release\verify_engine_frame_sdfaa.log）：进程存活 / 窗口响应 / 日志无 [E] / 切后端 GL→VK /
+  世界+切后端不崩 PASS；8 项 FAIL 为已知基线（见 引擎模块清单.md §3）。
+- 未肉眼验收；Debug 未编译。
+
+遗留 / 待确认：
+- 无边框窗口「外圈圆角」目前是 Window::setRoundCorner → Win32 SetWindowRgn(CreateRoundRectRgn) 硬裁，
+  OS 区域是 1bit 的，天然没有抗锯齿（也不受「矢量图抗锯齿」开关影响）；要圆角抗锯齿得另立方案
+  （DWM 圆角 / 透明帧缓冲 + SDF 圆角遮罩），本次未动。用户若指的是这一处再定。
+- 用户发问时给了 4 选项的澄清题 120 秒未回，按「引擎边框自绘 chrome 没走 SDF 软边」这一支先修。

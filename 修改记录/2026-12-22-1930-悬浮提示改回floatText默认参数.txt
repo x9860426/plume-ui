@@ -1,0 +1,7 @@
+一句话：分割选区域态的提示改回 ui::floatText 默认调用（不传 FloatTextSpec）：默认 25% 线落位、不停留即上移 20%、3 秒走完、1~3 秒淡出、字号 20。
+
+改动（ScreenSystem.cpp screenMenuPick 分割项）：删掉自拼 FloatTextSpec（holdSec/risePct/riseSec/fadeDelaySec/fadeSec/fontPx），改为 floatText(文案) 单参调用；文案仍按触屏/光标区分：触屏「点一个区域直接对半分割（底部 × 取消）」，光标「点一个区域直接对半分割（右键取消）」。
+
+验证：
+- 编译前关闭 1 个运行中 Plume-UI 实例；Release 重编 EXIT=0；check_rules PASS；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True；exe 时间戳 19:30:03。
+- 未编译 Debug；未 commit、未 push。

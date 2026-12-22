@@ -1,0 +1,23 @@
+一句话：按用户点名整包删除 6 个悬浮窗（关于 / 开源协议 / 言论规范 / UI引擎设置 / 屏幕比例提示 / 新建模组）及其全部相关代码，不是隐藏
+
+删除清单：
+- 关于 about：WindowConfig.h 条目录除；HandlerRegistry handler_about 注册删；Basic_Settings.cpp 删 About 变体
+  （Layout.aboutTitle/aboutLine1/aboutLine2、Variant 枚举与 switch、renderAbout）；WinHandlers.h renderAbout 声明删。
+- 开源协议 base_license / 言论规范 base_speech：WindowConfig.h 两条目删；Basic_Card.cpp 删 CARD_LICENSE / CARD_SPEECH
+  正文数组与 kTextCards 对应两行；StartPage 整段协议同意行相关代码删（kAgree* 常量、AgreeLink 表、agreeBox_/agreeRow_/
+  agreeSeg_/agreeLinkHits_/agreed_/hoverAgree*/agreeFontPx_/layoutMeasureW_/agreeShake_/agreeHintT_、agreeRowWidth、
+  toggleAgree、布局/交互/绘制/collectText 分支与未同意抖动提示；进入按钮恒为强调可用态，enterGame 去掉 agreed_ 拦截）。
+- UI引擎设置 ui_engine_settings：WindowConfig.h 条目删；HandlerRegistry handler_ui_engine 注册删；WinHandlers.h 声明删；
+  删除文件 src/ui/win/Basic_Engine.cpp。
+- 屏幕比例提示 wide_hint：BusinessConfig 配置与 handler_wide_hint 注册删；WinHandlers.h widehint 命名空间声明删；
+  AppWindow.cpp frameBegin 的 widehint::maybePrompt 调用删；删除文件 src/ui/win/WinHandlers_WideHint.cpp。
+- 新建模组 mod_create：BusinessConfig 配置与 handler_mod_create 注册删；WinHandlers.h modcreate 命名空间声明删；
+  删除文件 src/ui/win/WinHandlers_ModCreate.cpp；ModPage_Api.cpp 右键新建卡打开删、ModPage_Interact_Click.cpp
+  点击新建卡打开删（新建卡仍占位，点/右键不再开窗）；ModPage_Card.cpp 删 modCreate()/modSuggestDir() 及
+  WinHandlers_ModPage.h 对应声明；4 个 ModPage_Interact* 文件注释去掉 modcreate 字样。
+- 附带：主预览页悬浮窗卡片文字改走 wctl::drawTextLeftFit（宽高双向自适应，不越出卡片）。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS；grep 已无上述名称残留（仅剩已清理的注释）。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；日志 `[preview] main page ready: tabs=3 windows(all=29 demo=3) templates=24`（33→29，正好少 6 个）。
+- 未肉眼验收；未 commit、未 push。

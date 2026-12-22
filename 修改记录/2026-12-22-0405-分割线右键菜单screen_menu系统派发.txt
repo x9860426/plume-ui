@@ -1,0 +1,19 @@
+一句话：分割线右键菜单走 Screen 系统派发（通用 ctxmenu 窗 screen_menu）：右键命中分割线弹「垂直分割 / 水平分割 / 向右·向下合并 / 向左·向上合并 / 互换区域」；分割选中后光标在 Area 上移动自动高亮 + 预览线 + 切割百分比，左键确认 / 右键取消；合并选中后高亮将被并入的整侧 + 分割线亮起，左键确认 / 右键取消；互换区域选中即执行。
+
+改动：
+- src/ui/screen/ScreenTypes.h：ScreenMenuOp 枚举（kScreenOpSplitVertical/Horizontal/MergeSecond/MergeFirst/Swap）；kCtxPctPx / kCtxPctPadDp / kCtxHlBorderDp 预览视觉常量。
+- src/ui/screen/Screen.h：Screen 追加 ctxOp/ctxSplit/ctxArea/ctxRatio/ctxMouse 操作态字段；声明 splitClampRatio、screenMergeSide、screenSwapSplitSides、screenMenuOpen、screenMenuPick、screenCtxCancel、screenMenuForget、screenMenuSetTarget/TargetScreen/TargetSplit、screenMenuRender/Click/Hover。
+- src/ui/screen/ScreenShare.cpp：ScreenService 持有菜单目标 menuScr/menuSplit（进程唯一 ctxmenu 一次只开一枚）；screenMenuSetTarget / screenMenuTargetScreen / screenMenuTargetSplit。
+- src/ui/screen/Screen.cpp：树→def 序列化（serSubtree 前序）、findSplitNodeIdx、rewriteScreenFromSerialized（按序差集释放被删 Area + 通知宿主 + 重建 BSP/布局）；splitClampRatio；screenMergeSide（吞并一侧整棵子树）、screenSwapSplitSides（子树对调 + 比例取补 1-r）；screenShutdown 清 ctx 态并调 screenMenuForget。
+- src/ui/screen/ScreenUndo.h/.cpp：undoMergeSide / undoSwapSplitSides（前后 ScreenDef 快照入栈，同 undoMerge 口径，push 前清栈）。
+- src/ui/screen/ScreenSystem.cpp：预览态更新 updateCtxPreview、确认 applyCtxOp、预览绘制 drawCtxPreview（分割高亮+预览线+%胶囊；合并待并侧高亮+分割线亮起）；screenMenuOpen（落点钉死、夹视口，先收掉已开的 screen_menu/page_menu）；screenMenuPick；screenMenuForget；screenMenuRender/Click/Hover 转发 ctxmenu；screenUpdate 开头接预览态分支 + 右键命中分割线开菜单；screenRender 末尾画预览层。
+- src/ui/win/WindowConfig.h：新增 "screen_menu" 悬浮窗配置（WIN_CONTEXT_MENU，200×130，5 行）。
+- src/ui/win/HandlerRegistry.cpp：注册 "handler_screen_menu"（screenMenuRender/Click/Hover）。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条，白名单压掉 63 条）。
+- 冒烟：`--content screen_demo` 5 秒 alive=True responding=True、无 [E]、无 crash.log；窗口内 3 Area/2 分割线正常。
+- 未肉眼逐项验收菜单交互；未 commit、未 push。
+
+备注：
+- 本批方案后续由维护者自行设计；代码暂留盘内，未回滚；系统派发清单 / 引擎模块清单暂未回填，待设计定稿再补。

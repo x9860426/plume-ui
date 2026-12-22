@@ -14,7 +14,9 @@
 namespace ui {
 
 // 分割条统一样式常量（逻辑像素，使用处乘 scale）
-static constexpr float kBarThickness = 4.0f;    // 视觉条厚度
+// 2026-12-22：分割线只做「中间一条细分割」——视觉厚度收窄到 2dp，不占版面；
+// 热区仍由调用方 barRect 声明（Screen 24dp 触屏热区不变）。
+static constexpr float kBarThickness = 2.0f;    // 视觉条厚度（细）
 static constexpr float kBarEndInset  = 2.0f;    // 视觉条端部内缩（避热区边缘）
 // 线型细节（都在 drawSplitterVisual 一处用）
 static constexpr float kThinW      = 1.5f;      // 细线：线宽

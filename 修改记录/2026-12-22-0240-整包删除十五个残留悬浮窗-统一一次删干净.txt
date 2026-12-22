@@ -1,0 +1,42 @@
+一句话：把已确认的 15 个残留悬浮窗整包删除（配置表条目 + handler 注册 + 声明 + 实现文件 + 全部入口调用），不隐藏、不留半套；预览页同步去掉已空的「演示悬浮窗」标签
+
+删除的 15 个窗口：
+theme_studio 主题工作室 / settings 旧设置窗 / keypad_idcard 身份证输入器 / side_settings 侧边设置 /
+dock_lr 停靠-LR / dock_tb 停靠-TB / debug 调试小窗 / splitter_demo 分割器测试 / sandbox_demo 沙盘测试 /
+ball_demo 悬浮球测试 / ui_page 运行时页面 / tilt_page 3D 倾斜页面 / dev_panel 开发工具条 /
+view_panel 查看面板 / mod_new 新建浮窗（三入口全禁用占位壳）
+保留：12 模板 + 11 功能 + 1 工具（debug_settings F2）；静态配置表 29 → 17。
+
+改动：
+- WindowConfig.h：删 12 个静态条目（theme_studio / settings / keypad_idcard / ui_page / side_settings /
+  dock_lr / dock_tb / debug / splitter_demo / sandbox_demo / ball_demo / tilt_page）。
+- HandlerRegistry.cpp：删 handler_ui_page / handler_settings / handler_dock / handler_debug /
+  handler_theme_studio / handler_side_settings / handler_keypad_idcard / handler_splitter /
+  handler_sandbox / handler_ball_demo / handler_tilt_page 注册。
+- WinHandlers_BusinessConfig.cpp：删 dev_panel / view_panel / mod_new 的配置注册与 handler；
+  保留 game_settings / theme_data / font_data / mod_page / ui_float（+ screen_float）。
+- WinHandlers.h：删对应渲染/点击/悬停/拖拽等全部声明；bindKeypadTarget 改签名
+  `void bindKeypadTarget(EditText* t, int ownerKind, int ownerId)`；删 modPageSetAddTarget 声明；
+  补回 `modPageAddItem(int,int)` / `modItemLabel(int)` 声明（实现移到保留的 ModPage_Api.cpp）。
+- 删除实现文件 16 个（src/ui/win）：Basic_Settings.cpp、Basic_Dock.cpp、Basic_Debug.cpp、
+  Basic_SideSet.cpp、WinHandlers_ThemeStudio.cpp、ThemeStudio_Paint.cpp/.h、ThemeStudio_Internal.h、
+  WinHandlers_Splitter.cpp、WinHandlers_Sandbox.cpp、WinHandlers_BallDemo.cpp、WinHandlers_TiltPage.cpp、
+  WinHandlers_DevPanel.cpp、WinHandlers_ViewPanel.cpp、WinHandlers_ModNew.cpp、WinHandlers_UIPage.cpp。
+- ThemeItems.cpp：文末补旧颜色项接口包装（ColorItemMember/Count/Name/Value/Group*），转发 theme::*，
+  避免调色板/属性面板/TextTag 缺符号（原实现在已删的 ThemeStudio 文件里）。
+- WinHandlers_Keypad.cpp：整体重写为仅数字键盘（10 数 + . - 退格；去 idcard 分支/ID_KEYS/appendId 等）；
+  WinHandlers_Graphics_Render.cpp 调用改新签名。
+- UiHotkeys.cpp：closeTopWindow 去掉 dev_panel ESC 跳过逻辑。
+- LuaHost.h/.cpp：删 ui.page API（l_ui_page / ui.page 注册 / openUiPage / bindUiPage / openPage_）。
+- ModPage：删工具栏【演示】按钮表行、kWIEditActDemo 枚举及分支、openLayersWindow 声明；
+  横栏【+】不再打开 mod_new（命中仅吞点击）；g_addTarget / modPageSetAddTarget 一并删；
+  modItemLabel(int) 移入 ModPage_Api.cpp（0=设置 1=AI 2=文件管理编辑 3=文件 default=条目）。
+- MainPreview.h/.cpp：演示悬浮窗（3 个 *_demo 窗）已全删，标签页由 3 个收为 2 个
+  （全部悬浮窗 / 快捷模板）；去掉 isDemoConfig / WC_DEMO / demoOnly 筛选与空组，空列表文案改「暂无悬浮窗」。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS（违规 0 条）。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；
+  日志 `[preview] main page ready: tabs=2 windows(all=17) templates=24`。
+- 全工程 grep 已删窗口 id：仅剩 Theme.h 的英文测试文案与 game_settings 热键的 "settings" 别名（非窗口 id）。
+- 未肉眼验收；未 commit、未 push。

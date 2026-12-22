@@ -1,0 +1,11 @@
+一句话：为 GitHub 开源发布产出 LICENSE v1.0（去 DRAFT、补禁止冒充原创条款）与按 1.1.0 重写的 README（放项目根 `发布用/`，供用户复制到 GitHub）。
+
+原因：用户确认「不冒充原创、不单卖引擎，其余都同意」，并同意出改好的 LICENSE 与 README。
+
+改动（仅新增文档，不动代码）：
+- `发布用/LICENSE`：Source-Available v1.0；删去 DRAFT/律师模板句；新增定义「原创声明」+ 条件 3d（不得声称或暗示本引擎由你开发或为你原创，可注明“使用了 Plume UI”）；其余授权/限制/免责条款沿用原 v0.1。
+- `发布用/README.md`：按 1.1.0 实际重写（特性、目录结构、文档索引、Windows 构建、字体说明、运行参数、测试自检、当前状态、授权说明）；替换 GitHub 上描述旧原型的过时段落。
+
+验证：未改动源码，不用编译；内容与仓库实况（src/core/Version.h=1.1.0、CMakeLists C++20、Plume-UI.exe、deps 布局、assets/fonts/README.txt）逐条核对。
+
+遗留：待用户手动复制到 GitHub 仓库根替换 LICENSE 与 README.md；未 commit/push。

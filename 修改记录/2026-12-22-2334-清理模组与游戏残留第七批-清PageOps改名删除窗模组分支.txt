@@ -1,0 +1,22 @@
+一句话：第七批——清理 WinHandlers_PageOps.cpp 里改名窗（page_rename）与删除窗（page_delete）的旧模组分支，文件从 569→486 行。
+
+改动（均在 WinHandlers.h 的 pageops 命名空间内，页面的改名/删除/菜单链路不变）：
+- 删全局 g_renameField / g_renameMod / g_renameAny / g_deleteModDirs，RenameState 去掉 field 成员（保留 g_deleteIds）
+- submitRename：删模组名称/简介提交分支，只留 wiPagesRename 页面改名
+- doDelete：删 g_deleteModDirs 删模组分枝，直接 wiPagesDeleteByIds + 清 g_deleteIds
+- updatePageRename：初始化条件改 (!st.inited || st.id != g_renameId)；删 field>=0 初始化与模组存活校验，只留 wiPageFind 校验
+- renderPageRename：title/hint/placeholder 固定为「重命名页面 / 给这个页面起个新名字： / 页面名称」
+- deleteNameText / deleteCount / renderPageDelete：删模组分支与「删除模组」文案，固定页面口径
+- clickPageDelete：删 g_deleteModDirs.clear()
+
+插曲：脚本首次跳过全局区把 g_deleteIds 也带走了、且 deleteNameText 留下一个多余右括号 → 已补回 g_deleteIds 声明并删除多余 `}`，重编通过。
+
+验证：
+- Release 重编 0 error / 0 warning；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION；assets PNG 508 个未动。
+- 未编译 Debug；未 commit、未 push。
+
+历史记录说明：本文件为第七批（第六批之后的续清），修改记录文件编号 2026-12-22-2334。
+
+还剩（UI 结构，不属于残留代码）：
+- 可视化编辑页的「工作区下拉」（baseWS / wsMods / wsDropOpen / hoverWS / wsLabel / itemWS*）与「模组新建组」下拉（baseGroup）仍在，对应控件仍渲染「内核框架」这一个选项；如需连这个控件一起去掉另说。
+- 内容卡片三点菜单 openItemMenu（道具/3D方块）仍存活（菜单项保留复制 ID，复制一份/删除提示「模组内容编辑已删除」）。

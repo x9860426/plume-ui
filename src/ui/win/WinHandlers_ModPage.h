@@ -39,10 +39,7 @@
 #include "../Font.h"
 #include "ImageSystem.h"
 #include "UiEngineContext.h"
-#include "app/ContentRegistry.h"
 #include "app/AppContent.h"   // ui::showToast：页内提示的唯一出口（TipSink 转发到这里）
-#include "app/FaceTextures.h"
-#include "app/IsoIcon.h"
 #include "core/Assets.h"
 #include "core/Log.h"          // UI_LOG_INFO/WARN（.mod 往返自检结果落日志）
 #include "core/CrashReporter.h"
@@ -95,8 +92,7 @@ enum WIEditAction {
     kWIEditActVector,       // 【矢量图】→ 同一块下拉，但只显示矢量图形（独立类型）
     kWIEditActText,         // 【文本】→ 直接落一块文本（字体/颜色/间距等走属性面板）
     kWIEditActInteract,     // 【交互】→ 交互模板选择面板（开关/滑动条/…）
-    kWIEditActTpl,          // 【模板】→ 窗口模板面板（设置/关于/登录…整套层级）
-    kWIEditActDemo          // 【演示】→ 以悬浮窗预览当前页（运行时同源绘制，含未保存改动）
+    kWIEditActTpl           // 【模板】→ 窗口模板面板（设置/关于/登录…整套层级）
 };
 
 struct WIEditBtnDef {
@@ -156,7 +152,6 @@ extern Color g_wiTqPickColor;
 extern float g_boxFillA;
 extern Color g_boxColor;
 extern Color g_fgColor;
-extern int g_addTarget;
 
 // ---- 函数原型（modpage 区；默认参数已剥离，留在定义处）----
 std::string wiSystemFontRel();
@@ -188,87 +183,10 @@ std::string serializeState(const State& st);
 void applyStateText(State& st, const std::string& txt);
 void loadStateFromDisk(State& st);
 void saveStateToDisk(State& st);
-std::vector<CardItem> cardsForTab(State& st);
-// 当前工作区的模组目录（相对 exe；ws<=0 / 越界 → 空串）
-std::string wsModRel(const State& st, int ws);
-// 目录里的 *.lua → id（去扩展名；_ 开头的模板/注册表不参与）；判「已覆盖」用 hasLuaId
-void listLuaIds(const std::string& rel, std::vector<std::string>& out);
-bool hasLuaId(const std::string& rel, const std::string& id);
-// 标签 → 模组目录里的子目录名（与内核 engine/* 一一对应）
-const char* modSubDir(int tab);
-// 任意模组目录的相对路径（userdata/mods/<dir>）与预览图绝对路径（无图/不存在 → 空串）
-std::string modsDirRel(const std::string& dir);
-std::string modCoverAbs(const std::string& dir, const std::string& coverName);
-// 模组自有条目的 lua 相对路径（删「模组新建」组时只动这个文件）
-std::string modItemRel(const State& st, const std::string& id);
 // ---- 模组可视化信息面板（数据 + 几何单源；实现 = ModPage_State.cpp）----
-const ModMeta& modMeta(State& st);                       // 清单（带缓存）
-bool modMetaSet(State& st, const char* key, const std::string& value, std::string& err);
-bool modEnabled(State& st);                              // 启用状态（带缓存）
-void modSetEnabled(State& st, bool on);                  // 写 _enabled.txt + 更新缓存
-void modCounts(State& st, int& selfN, int& coverN);      // 跨类目条数（带缓存）
-const char* modTypeLabel(const std::string& type);       // texture→材质包 等
-Rect modInfoRect(const Rect& side);                      // 面板整块（放不下返回零矩形）
-Rect modEnableBtnRect(const Rect& side);                 // 启用/停用 钮
-Rect modEditBtnRect(const Rect& side, int i);            // 0=改名 1=简介
 // 该工作区 + 当前标签下，模组目录里的 lua id（带缓存，换工作区/标签才重扫）
-const std::vector<std::string>& modIdsFor(State& st);
 // 分组两条的条数：0=模组自有 1=内核（标题上显示用）
-int modSelfCount(State& st);
-int kernCount(int tab);
 
-// ---- 【模组】页：磁盘全部模组 + 目录级操作（全部按「目录名」寻址，不认 baseWS）----
-// 为什么要另一套：信息面板那组（modMeta / modEnabled / modCounts）都读「当前工作区」，
-// 页面要一次管理所有模组、还能改别人，所以这里每个参数都带 dir，避免两套语义混用。
-void modsRescan(State& st);                                             // 重扫磁盘（同时刷新 wsMods、修 baseWS）
-ModMeta modMetaOfDir(const std::string& dir);                           // 读某个目录的 mod.lua（不缓存）
-bool modMetaSetDir(const std::string& dir, const char* key,
-                   const std::string& value, std::string& err);         // 写 name / desc
-bool modEnabledOfDir(const std::string& dir);                           // 启用名单里有它？
-void modSetEnabledDir(const std::string& dir, bool on);                 // 写 _enabled.txt
-// 把某个模组目录设为当前工作区（等价于工作区下拉里选它），成功返回 true
-bool modSetWorkspace(State& st, const std::string& dir);
-bool modMoveToTrash(const std::string& dir, std::string& err);          // 移到 userdata/mods/_trash
-int  modMoveManyToTrash(const std::vector<std::string>& dirs);          // 批量，返回成功数
-// 选择（单选 = 只放 1 个；多选 = 增删）
-bool modSelHas(const State& st, const std::string& dir);
-void modSelToggle(State& st, const std::string& dir);
-void modSelOnly(State& st, const std::string& dir);
-void modSelClear(State& st);
-int  modSelCount(const State& st);
-std::vector<std::string> modSelDirs(const State& st);
-// 网格 / 工具条几何（渲染、命中、悬停共用）
-ModGrid modGrid(const Rect& area);
-Rect modCardRect(const ModGrid& g, int i);
-// 卡内分区（渲染 / 命中同源）：16:9 预览图区、左按钮（启用/停用）、右按钮（设为工作区）
-Rect modCardCoverRect(const Rect& card);
-Rect modCardToggleRect(const Rect& card);
-Rect modCardWsRect(const Rect& card);
-// 卡内「⋯」落点：名称行最右侧（不压在预览图上，免得垫暗底发黑）
-Rect modCardMoreRect(const Rect& card);
-int  modBarCount(const State& st);                                      // 1（多选）或 5（全选/启用/停用/删除/完成）
-Rect modBarBtnRect(const Rect& area, const State& st, int i);
-// 命中：屏幕点 → 卡片下标 + 部位（0 卡片 1 勾选框 2 更多钮）；不中返回 -1
-int  modCardHit(const State& st, const Vec2& m, int& part);
-
-// ---- 模组 16:9 预览图（暂时测试版：点图 → 系统选图 → 复制进模组目录 → 写 mod.lua 的 cover）----
-// 图名带序号（cover_1.png、cover_2.png…）：ImageSystem 按「路径」缓存纹理，
-// 同名覆盖会一直显示旧图，换名字最省事、也不用给图像系统加失效接口。
-Rect modCoverRect(const Rect& cont);                                   // 模组设置卡里的 16:9 槽
-const std::string& modCoverRel(State& st);                              // 当前工作区预览图的相对路径（无图 = 空）
-bool modCoverSet(const std::string& dir, const std::string& srcPath,
-                 std::string& err);                                    // 复制选中的图 + 写 cover 字段
-
-// ---- 新建模组（可视化）：建目录 + 写 mod.lua + 加启用名单 ----
-// dir 为空 = 按名称自动生成；返回实际目录名（失败返回空，err 里有原因）
-std::string modCreate(const std::string& name, const std::string& dir,
-                      const std::string& type, const std::string& version,
-                      const std::string& desc, const std::string& coverSrc,
-                      std::string& err);
-std::string modSuggestDir(const std::string& name);                    // 名称 → 目录名（ASCII 化，避重）
-// 分组条几何（渲染 / 命中 / 悬停三处共用，单源）
-Rect itemGroupRowRect(const Rect& a);
-Rect itemGroupBtnRect(const Rect& a, int i);
 // 内容卡片右上角的「⋯」更多钮（方块 / 道具 / 3D方块；渲染、命中、悬停三处共用）
 Rect itemCardMoreRect(const Rect& card);
 // 内容卡片左上角的勾选框（多选模式才画；与【页面】卡片同一落点）
@@ -288,12 +206,9 @@ float itemBarReservePx(const State& st);
 // overlays = 吃不吃「启用模组」的贴图叠加层：
 //   开发引擎里要吃（内核修改组看到的就是世界里的图 = 包对内核的覆盖结果）；
 //   内核框架页不吃（那是底层本体，显示/修改都不许被包串味）。
-uint32_t isoThumbForBlock(RenderDevice* dev, const std::string& id, int size,
-                          const std::string& scope = std::string(), bool overlays = false);
 // 格子里的方块图标（背包 / 快捷栏 / 创造背包共用）：方块一律按当前贴图现场生成，
 // 并且吃「启用模组」的覆盖（= 世界里的样子）。道具 / 3D 方块返回 false，
 // 让调用方照旧画各自的 png。
-bool drawBlockItemIcon(RenderDevice* dev, const std::string& id, const Rect& dst, float alpha);
 float visSum(const State& st);
 void normalize(State& st);
 bool itemHasPage(int itemId);
@@ -305,10 +220,7 @@ int syncActive(State& st, int r);
 int shownItem(const State& st, int r);
 void openDocTab(State& st, int i, const std::string& path);
 void removeItemAt(State& st, int i, int k);
-void resolveDocClose(State& st);
 void closeDocTabsFor(State& st, const std::string& path);
-void resolveFileDelete(State& st);
-void resolveFileOp(State& st, WindowInstance& win);
 float contentLeft(const WindowInstance& win);
 float regionLeft(const WindowInstance& win, const State& st, int idx);
 float regionRight(const WindowInstance& win, const State& st, int idx);
@@ -329,19 +241,13 @@ bool chipRect(const WindowInstance& win, const State& st, int region, int idx, R
 void resolveChipDrop(const WindowInstance& win, const State& st, const Vec2& m, int& outR, int& outI);
 void moveChip(State& st, int srcR, int srcI, int dstR, int dstI);
 void drawSlotPill(RenderDevice* dev, float x, float y0, float y1, bool hot, const Color& fg, float alpha);
-std::vector<std::string> wsModNames();
-std::string wsLabel(const State& st);
-std::string wsFullName(const State& st);
-Rect itemWSDropRect(const Rect& a);
-Rect itemWSListRect(const Rect& a, int n);
-Rect itemWSItemRect(const Rect& a, int i);
 Rect itemArea(const WindowInstance& win);
 Rect itemSideRect(const Rect& a);
 Rect itemTabRect(const Rect& a, int i);
-// 页签表：内核框架 5 个内容类目；开发引擎 4 个（模组 / 标准方块 / 道具 / 3D方块）。
+// 页签表：5 个内容类目（标准方块 / 道具 / 3D方块 / 特色方块 / 生物）
 // 渲染、命中、标题三处都读这三个函数，避免"第几个页签对应哪一类"分叉。
 int         baseTabCount(const State& st);
-int         baseTabAt(const State& st, int i);        // -1 = 模组设置页
+int         baseTabAt(const State& st, int i);
 const char* baseTabLabel(const State& st, int i);
 Rect itemContRect(const Rect& a);
 Rect wiEditPageRect(const WindowInstance& win);
@@ -392,7 +298,6 @@ float wiArtKy();                           // 画板 y 轴「世界/设计」比
 void wiSetArtSize(const Vec2& sz);
 // 编辑器「演示」：把当前页的内存层表交给 ui_page 悬浮窗预览（不保存、不读磁盘）。
 // 关闭规则随 ui_page：页面自己有 winbtns 且 close 显示 → 点关闭钮；没有 → 点窗外关闭。
-void openLayersWindow(const std::vector<State::WILayer>& layers, int designW, int designH);
 void wiResolveAllLayers(State& st);
 float wiLayerScaleNow(const State::WILayer& L); // 元素实际设计→世界比例，文字也用它
 Vec2 wiArtSizeNow();                       // 当前画板尺寸（跟随窗口时会变）

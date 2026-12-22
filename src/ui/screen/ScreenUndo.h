@@ -17,6 +17,9 @@ void   undoMaximize(Screen& scr, AreaId id);          // 最大化/还原切换�
 bool   undoMerge(Screen& scr, AreaId id);             // 合并 Area（可撤销，快照命令）
 AreaId undoSplit(Screen& scr, AreaId target, int dir, float ratio, const char* spaceType);
 bool   undoSetSplitRatio(Screen& scr, int splitId, float ratio);
+// 右键菜单原语（合并一侧整棵子树 / 互换分割线两侧）：快照撤销（ScreenLayoutCmd，同 undoMerge）
+bool   undoMergeSide(Screen& scr, int splitId, bool absorbSecond);
+bool   undoSwapSplitSides(Screen& scr, int splitId);
 void   clearUndo();                                   // 清空全局 undo 栈（宿主切页/Screen 销毁）
 
 } // namespace screen

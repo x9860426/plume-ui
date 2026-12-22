@@ -33,6 +33,76 @@
   #include <imm.h>        // ImmAssociateContext：控制玩家时摘掉 IME 上下文
 #endif
 
+#ifdef _WIN32
+// ---- Win11 DWM 圆角偏好（抗锯齿圆角）----
+// 为什么不用 SetWindowRgn：窗口区域是 1-bit 二值蒙版，圆角弧线只能整像素台阶地切
+// → 锯齿；而且 MS 文档写明「挂了 Window regions 的窗口 DWM 拒绝再给圆角」。
+// Win11（build 22000+）改用 DWMWA_WINDOW_CORNER_PREFERENCE：由 DWM 画抗锯齿圆角
+// （与系统窗口同一条渲染），无边框 WS_POPUP 窗口按文档可 opt-in（菜单弹窗同例）。
+static bool win11DwmCorners() {
+    static int cached = -1;
+    if (cached < 0) {
+        cached = 0;
+        typedef LONG (WINAPI *RtlGetVersionFn)(OSVERSIONINFOW*);
+        if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
+            auto fn = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
+            if (fn) {
+                OSVERSIONINFOW vi;
+                std::memset(&vi, 0, sizeof(vi));
+                vi.dwOSVersionInfoSize = sizeof(vi);
+                if (fn(&vi) == 0 && vi.dwMajorVersion >= 10 && vi.dwBuildNumber >= 22000) cached = 1;
+            }
+        }
+    }
+    return cached == 1;
+}
+// DWMWINDOWATTRIBUTE.DWMWA_WINDOW_CORNER_PREFERENCE = 33（MinGW 头未必带新枚举，直接写值）
+// DWM_WINDOW_CORNER_PREFERENCE：0 默认 / 1 不圆 / 2 圆角 / 3 小圆角
+enum : int { kDwmCornerDefault = 0, kDwmCornerNone = 1, kDwmCornerRound = 2, kDwmCornerSmall = 3 };
+static HRESULT dwmSetCornerPref(HWND hwnd, int pref) {
+    typedef HRESULT (WINAPI *DwmSetWindowAttributeFn)(HWND, DWORD, LPCVOID, DWORD);
+    static DwmSetWindowAttributeFn fn = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll"))
+            fn = reinterpret_cast<DwmSetWindowAttributeFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+    }
+    if (!fn) return (HRESULT)0x80004005L;   // E_FAIL：dwmapi 不可用 → 调用方落回区域裁圆
+    return fn(hwnd, 33u, &pref, sizeof(pref));
+}
+// ---- 窗口逐像素透明：DwmEnableBlurBehindWindow（与 GLFW 透明帧缓冲同一条路）----
+// 打开后 DWM 把窗口帧缓冲的 alpha 当覆盖率与桌面合成（Win8+ 无窗纱模糊，纯逐像素
+// 透明）——引擎在 present 里按 SDF 圆角覆盖率预乘 alpha，圆角弧线即矢量抗锯齿。
+// 结构体与 dwmapi.h 的 DWM_BLURBEHIND 逐字段一致（头文件未必带，自己声明免依赖）。
+struct UiDwmBlurBehind { DWORD dwFlags; BOOL fEnable; HRGN hRgnBlur; BOOL fTransitionOnMaximized; };
+static BOOL uiDwmEnableBlur(HWND hwnd, bool on) {
+    typedef HRESULT (WINAPI *DwmEnableBlurBehindWindowFn)(HWND, const UiDwmBlurBehind*);
+    static DwmEnableBlurBehindWindowFn fn = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll"))
+            fn = reinterpret_cast<DwmEnableBlurBehindWindowFn>(GetProcAddress(dwm, "DwmEnableBlurBehindWindow"));
+    }
+    if (!fn) return FALSE;
+    UiDwmBlurBehind bb;
+    std::memset(&bb, 0, sizeof(bb));
+    if (on) {
+        HRGN region = CreateRectRgn(0, 0, -1, -1);   // 整窗（-1,-1）= 全客户区逐像素透明
+        bb.dwFlags = 0x1 /*DWM_BB_ENABLE*/ | 0x2 /*DWM_BB_BLURREGION*/;
+        bb.fEnable = TRUE;
+        bb.hRgnBlur = region;
+        HRESULT hr = fn(hwnd, &bb);
+        DeleteObject(region);
+        return SUCCEEDED(hr);
+    }
+    bb.dwFlags = 0x1 /*DWM_BB_ENABLE*/;
+    bb.fEnable = FALSE;
+    return SUCCEEDED(fn(hwnd, &bb));
+}
+#endif
+
 namespace ui {
 
 // ---- 自绘标题栏「原生拖动」WndProc 钩子 ----
@@ -210,10 +280,27 @@ void Window::setDecorated(bool decorated) {
     if (!glfw_) return;
     // 已是目标形态：幂等返回（frameMode 每帧比对，不能每帧重发样式）
     if (customFrame_ == !decorated) return;
-    // 回系统边框前先清自绘圆角区域：SetWindowRgn 残留会让系统边框被裁掉角。
+    // 回系统边框前先清自绘圆角：SetWindowRgn 残留会让系统边框被裁掉角。
     // 先更新 customFrame_ 再改样式——改样式期间系统可能同步派 WM_NCHITTEST，
     // 命中裁定必须与新形态一致（否则标题栏按钮/拖动会用旧形态的几何）。
-    if (decorated) setRoundCorner(0);
+    if (decorated) {
+        setTranslucent(false);   // 回系统边框：关掉逐像素透明（圆角交还系统）
+#ifdef _WIN32
+        // Win11：DWM 圆角偏好交还「系统默认」——带系统边框的窗口由系统自己圆角，
+        // 留着自绘偏好（不圆）会把系统窗口按成直角。同时确保没有残留区域。
+        if (win11DwmCorners()) {
+            if (HWND hwnd = glfwGetWin32Window(glfw_)) {
+                if (dwmSetCornerPref(hwnd, kDwmCornerDefault) == 0) dwmCornerPref_ = kDwmCornerDefault;
+                if (rgnActive_) { SetWindowRgn(hwnd, nullptr, TRUE); rgnActive_ = false; }
+            }
+        } else
+#endif
+        setRoundCorner(0);
+    } else {
+#ifdef _WIN32
+        dwmCornerPref_ = -1;   // 回到自绘形态：偏好缓存作废，下帧 applyRoundCorner 按圆润值重下发
+#endif
+    }
     customFrame_ = !decorated;
     glfwSetWindowAttrib(glfw_, GLFW_DECORATED,
                         decorated ? GLFW_TRUE : GLFW_FALSE);
@@ -275,17 +362,30 @@ bool Window::isFullscreen() const {
     return glfw_ ? glfwGetWindowMonitor(glfw_) != nullptr : false;
 }
 
-// 应用窗口圆角（自绘模式）：无边框窗口的外角按 radiusPx 裁圆。
-// radiusPx<=0 = 直角（清空窗口区域，恢复系统默认矩形）。
-// 区域按窗口坐标 → 尺寸变化后须重下发（调用方在 resize 后重发）。
+// 应用窗口圆角（自绘模式）：无边框窗口的外角按 radiusPx 圆角。
+// radiusPx<=0 = 直角（不圆角）。
+// Win11：走 DWM 圆角偏好（系统抗锯齿圆角，无台阶锯齿）；不再挂 SetWindowRgn 区域
+//        （1-bit 区域硬裁 = 之前引擎边框圆角锯齿的根因；且挂了区域 DWM 就不给圆角了）。
+//        圆润值离散化：<=0 不圆 / <=8px 小圆角 / 其余圆角（DWM 只提供这两档）。
+// Win10 及更早（或 DWM 偏好下发失败）：仍落回 SetWindowRgn 区域裁圆（无 AA，但可用）。
 // 成功后区域所有权交系统（勿自行 DeleteObject）；非 Windows 平台 no-op。
 void Window::setRoundCorner(int radiusPx) {
 #ifdef _WIN32
     if (!glfw_) return;
     HWND hwnd = glfwGetWin32Window(glfw_);
     if (!hwnd) return;
+    if (win11DwmCorners()) {
+        // 清残留区域（有 WindowRgn 的窗口 DWM 拒绝给圆角），之后全走 DWM 偏好
+        if (rgnActive_) { SetWindowRgn(hwnd, nullptr, TRUE); rgnActive_ = false; }
+        int pref = (radiusPx <= 0) ? kDwmCornerNone
+                 : (radiusPx <= 8 ? kDwmCornerSmall : kDwmCornerRound);
+        if (pref == dwmCornerPref_) return;   // 幂等：同偏好不重发
+        if (dwmSetCornerPref(hwnd, pref) == 0) { dwmCornerPref_ = pref; return; }
+        // DWM 圆角偏好不可用（dwmapi 缺失/被策略禁用）→ 落回区域裁圆兜底
+    }
     if (radiusPx <= 0) {
         SetWindowRgn(hwnd, nullptr, TRUE);   // 直角
+        rgnActive_ = false;
         return;
     }
     int ww = 0, wh = 0;
@@ -294,8 +394,23 @@ void Window::setRoundCorner(int radiusPx) {
     HRGN rgn = CreateRoundRectRgn(0, 0, ww + 1, wh + 1, radiusPx * 2, radiusPx * 2);
     if (!rgn) return;
     SetWindowRgn(hwnd, rgn, TRUE);
+    rgnActive_ = true;
 #else
     (void)radiusPx;
+#endif
+}
+
+// 窗口逐像素透明开关（GL 引擎圆角遮罩的配套）：开 = DWM 按帧缓冲 alpha 合成；
+// 关 = 还原普通不透明窗口。幂等；Windows 失败时下次再试（状态不更新）。
+void Window::setTranslucent(bool on) {
+#ifdef _WIN32
+    if (!glfw_) return;
+    if (translucent_ == on) return;
+    HWND hwnd = glfwGetWin32Window(glfw_);
+    if (!hwnd) return;
+    if (uiDwmEnableBlur(hwnd, on)) translucent_ = on;
+#else
+    (void)on;
 #endif
 }
 

@@ -1,0 +1,17 @@
+一句话：启动页悬浮窗列表点行即可打开对应悬浮窗（已开则置顶）；整体尺寸收紧变紧凑
+
+改动（src/ui/MainPreview.cpp）：
+- 点行打开：update 里列表区按下时先判滚动条（g_regions.handlePress 命中则拖滚动条），否则按当前区域滚动偏移
+  反算行号（新增 rowIndexAt，同一份行高/间距常量），命中行卡 → g_winMgr.openWindow(cfg->id) 打开该悬浮窗
+  （配置驱动，不写死窗名），日志 `[preview] open window: <id> -> id=N`。
+- 行悬停高亮：State 增 hoverRow，行卡底用 surfaceCardHover(c)，移出列表即清。
+- 尺寸收紧（之前偏大）：
+  页面留白 16→12dp；标题 15→13px / 行高 28→22dp；切换选项 126×30→96×24dp（间距 8→6dp）；
+  悬浮窗行卡 74→46dp 高、间距 8→5dp、内边距 12→8dp，标题 13.5→11.5px，副文字 10.5→9px，
+  原来三行合并为两行（第 2 行 = id·尺寸·拖缩·关闭方式 [· 介绍]）；
+  模板卡最小宽 200→170dp、高 140→118dp、间距 12→10dp、内边距 10→8dp、名字行 22→18dp。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；日志 `[preview] main page ready: tabs=3 windows(all=33 demo=3) templates=24`。
+- 点行打开为代码路径验证（未肉眼点验）；未 commit、未 push。

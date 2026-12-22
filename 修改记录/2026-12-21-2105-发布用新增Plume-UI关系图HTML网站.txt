@@ -1,0 +1,14 @@
+一句话：新增单文件网站 `发布用/Plume-UI-关系图.html` 并发布为在线页面（app_17me35tnh2q），用“蓝色模块 + 黑包白连线”的神经网络式关系图，让不写代码的人看懂引擎怎么跑、加功能要连哪几根线。
+
+原因：用户不会代码、引擎由 AI 按模块组织生成，需要“图片网络式”关系链来理解运行链路；明确要求模块为蓝色、连接线黑包白、复杂度接近神经网络，并确认“先写”。
+
+内容（仅新增文件，不动任何源码）：
+- 单文件自包含 HTML（原生 JS/CSS，无外部依赖），含两张可缩放/拖拽的关系图：
+  1. 运行图：CMake→Plume-UI.exe→main.cpp→UiMain.cpp→AppWindow::frame→事件/KeyRouter→①内容层→②顶栏→③悬浮窗层→LayerStack→WindowConfig→HandlerRegistry→WinHandler→StyleTpl/wctl→系统派发×8→RenderDevice→焦点/Tip→④HUD→present；另含 Screen/Space 骨架、Font/Theme、ThreadScheduler、ViolationSystem。
+  2. 装配图：注册悬浮窗 ①配置表加行→②handlerName→③g_handlers.registerHandler→④render/click/hover→⑤模板号→⑥系统通道 8 入口→⑦g_layerStack.pendingOpen→窗口出现；另含 StyleTpl 12 个控件族小胶囊、Screen/Space 分屏四步、构建运行与 F2 排错。
+- 交互：▶ 播放沿连线走光点（一帧 20 步 / 悬浮窗怎么被找到）、上一步/下一步/键盘←→与空格；“我想做…”快捷按钮（下拉/输入框/滚动/热键/图片/提示/撤销/文案）；点击任意节点右侧大白话 + 代码位置 + 代码片段 + 相邻节点跳转；搜索框；面板折叠；复位/缩放。
+- 事实核对：WindowConfig.h:155、HandlerRegistry.cpp、StyleTpl.h、AppWindow.cpp:1447–1519、LayerStack.h:121、UiEngineContext.h:50 的 `#define g_layerStack (::ui::appLayerStack())`、Pages_Sandbox.cpp:169 的 pendingOpen 写法。
+
+验证：node --check 通过；Edge 无头截图核对两张图版面（节点无重叠、连线黑包白、文字未截断后调整过字号/文案/高度）；lark-cli apps +deploy 发布成功（release status=finished），online_url 已用 present_files 交付。
+
+遗留：无。后续要改文案/加节点，直接改同一 HTML 后带 --app-id app_17me35tnh2q 复发即可。

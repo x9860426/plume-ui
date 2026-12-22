@@ -217,8 +217,9 @@ private:
     AppWindow(int id, int w, int h, const char* title, Backend backend,
               int parentId, bool allowSuspendWindows, int frameMode);
 
-    // ---- 应用级自绘标题栏（frameMode=1 时生效；单一实现，零页面改动） ----
-    float appBarH() const;                     // 当前逻辑像素高度（0 = 系统边框模式）
+    // ---- 应用级自绘标题栏（frameMode=2 引擎边框时生效；单一实现，零页面改动） ----
+    float appChromeScale() const;              // 顶栏布局缩放单源（与 MainUI 同基准）
+    float appBarH() const;                     // 当前逻辑像素高度（按声明形态计算，0 = 未显示顶栏）
     void  drawAppTitleBar(RenderDevice* dev);  // 底板 + - 口 X + 标题文字
     bool  handleAppChrome();                   // 命中/拖动/双击最大化（先于内容消费）
     // 自绘标题栏原生命中裁定（挂到 Window::setHitTest，经 WM_NCHITTEST 生效）：
@@ -229,7 +230,8 @@ private:
     void initDevice();      // VK 尝试 → GL 回退
     void initFonts();       // 三档字体（fontScale = 逻辑高/720）
     // 外壳形态帧边界同步（唯一消费点）：ctx.frameMode() 变化 →
-    // Window::setDecorated 运行期改装饰 + 重算标题栏占位/圆角状态。
+    // Window::setDecorated 运行期改装饰；同时按声明形态重算顶栏占位高，
+    // 占位变化时统一通知内容层重排（三档形态中途互切都走这一条路）。
     // 不销毁窗口、不重建 GL 上下文（嵌入式世界持有宿主窗口与 GL 资源）。
     void syncWindowFrame();
     // 画质帧边界同步（唯一消费点）：画质单源 → 离屏光栅像素尺寸。
@@ -330,8 +332,11 @@ private:
     // WM_NCHITTEST 返 HTCAPTION），不再自写拖动状态机（原 barDragging_* /
     // lastBarClickT_ 已移除）。
 
-    // ---- 应用窗口圆角（自绘模式 SetWindowRgn；值/宽高/最大化态 变化才重下发）----
+    // ---- 应用窗口圆角（自绘模式；值/宽高/最大化/后端 变化才重下发）----
+    // GL = 引擎 SDF 圆角遮罩（device->setWindowCornerMask + 逐像素透明窗口）；
+    // VK = 平台层 Window::setRoundCorner 兜底；lastRoundSdf_ = 上次是否走 SDF 遮罩
     int lastRoundPx_ = -1, lastRoundW_ = -1, lastRoundH_ = -1;
+    bool lastRoundSdf_ = false;
 
     // ---- 自绘边框缩放（frameMode=1；无系统边框后由引擎接管 8 向缩放）----
     int   barResizeDir_ = 0;                 // 位掩码 1左 2右 4上 8下（0=未在缩放）

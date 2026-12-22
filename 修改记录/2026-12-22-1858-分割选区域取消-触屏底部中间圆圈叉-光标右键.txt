@@ -1,0 +1,18 @@
+一句话：分割选区域态的取消按输入模式分流——触屏模式在屏幕底部中间绘制圆圈 × 取消按钮，按住它即取消；光标模式不画按钮，只认鼠标右键取消。
+
+改动：
+- ScreenTypes.h：删 kPlaceClosePadDp；新增 kPlaceCancelBottomDp{ 26dp }（触屏取消按钮距底边、水平居中）；kPlaceCloseDp 28→34dp；kPlaceCrossW 2.0→2.2；注释改为触屏/光标双模式取消口径。
+- Screen.h：新增字段 placeTouchMode（true=触屏模式画底部圆圈×；false=光标模式右键取消不画）；注释同步。
+- Screen.cpp：screenShutdown 复位 placeTouchMode。
+- ScreenSystem.cpp：
+  - splitPlaceCloseRect：改为屏幕 bounds 底部中间（水平居中、距底 kPlaceCancelBottomDp）的圆形按钮矩形，渲染/命中同口径。
+  - clearSplitPlace 复位 placeTouchMode。
+  - drawSplitPlace：触屏模式才画圆圈 ×（bg2 半透明底 + danger 描边 + title 色 ×）；光标模式只画指针所在区域高亮，不画按钮。
+  - screenUpdate 选区域态：每帧按 hasTouch||placeTouch 置 placeTouchMode；触屏按下落圆圈内→取消，抬指→拆高亮区；光标模式删掉按钮命中判断，右键取消 + 左键点区域对半拆。
+- 平台 系统派发清单.md「分割线新模式」行同步取消口径。
+
+验证：
+- 期间检测到运行中的 Plume-UI 实例（PID 17748）占用 exe 导致链接失败，已结束该实例后重编。
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）；ui_core_test 4 用例 / 36 断言全过。
+- 冒烟 --content screen_demo 5 秒 alive=True。
+- 未编译 Debug；未 commit、未 push。

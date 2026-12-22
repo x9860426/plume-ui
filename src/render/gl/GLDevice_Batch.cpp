@@ -260,7 +260,7 @@ void GLDevice::replay(const FramePacket& p) {
         case FramePacket::Cmd::EndFrame:
             break;   // 合批在录制侧完成，无尾批残留
         case FramePacket::Cmd::Present:
-            blitToScreen(c.fsaa != 0, c.fstr);  // 离屏 → 默认帧缓冲（开关/强度来自录制侧快照）
+            blitToScreen(c.fsaa != 0, c.fstr, c.cmR, c.cmW, c.cmH);  // 离屏 → 默认帧缓冲（开关/强度/圆角遮罩来自录制侧快照）
             captureSnapshotGL();            // 渲染线程消费截图请求（blit 后=最终画面）
             glfwSwapBuffers(win);
             glTraceP("SWAP");

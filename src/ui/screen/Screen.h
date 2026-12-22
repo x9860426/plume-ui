@@ -20,6 +20,7 @@
 namespace ui {
 class RenderDevice;
 class Input;
+struct WindowInstance;
 }
 
 namespace ui {
@@ -82,7 +83,7 @@ struct PointerTrack {
     Vec2  pos;
     Vec2  downPos;
     float downTime = 0.0f;
-    int   pendingSplit = -1;            // 触屏：按在分割线热区，等长按计时起拖
+    int   pendingSplit = -1;            // 保留字段（分割线触屏拖拽已改为按下即起拖，不再挂起）
     bool  longPressed = false;
     int   captureArea = kAreaNone;      // 按下命中的 Area（drag/release 成对送回）
     int   captureSplit = -1;            // 按下/长按命中的分割线（改比例 / 拖到边合并）
@@ -122,6 +123,16 @@ struct Screen {
     bool  previewMerge = false;   // 预览「拖到边 → 松开合并」
     int   previewMergeArea = kAreaNone; // 预览将被吸收的 Area
     int   myHostId = 0;           // 宿主 id（0 = 底内容层；>0 = 悬浮窗实例 id；写进 PointerEvent.host）
+    // ---- 分割选区域态（垂直/水平分割 选中后进入：选一个区域直接对半 50% 拆；合并/互换仍是选中即触发）----
+    int    placeOp = 0;           // kScreenOpSplitVertical / kScreenOpSplitHorizontal（0 = 无）
+    AreaId placeArea = kAreaNone; // 当前指针/触点高亮的区域（点击/抬指拆它；kAreaNone = 不在任何区）
+    bool   placeTouch = false;    // 触屏路径：有效触点按住中（抬起 = 确认高亮区）
+    bool   placeBlock = false;    // 进入首帧：等菜单/按钮那一下松开后再接输入（防顺手确认）
+    bool   placeTouchMode = false; // true = 触屏模式（底部中间绘制圆圈×取消按钮）；false = 光标模式（右键取消，不画按钮）
+    bool   touchDevice = false;   // 本 Screen 见过触摸输入（触点表非空 / 指针来自触摸）→ 视为触屏设备，松手后也保留
+    // ---- 分割线新模式（工作/开发用；默认关，需申请开启）----
+    // 开启后：整页白底 + Area 内缩留白圆角面板 + 外缘留白右键新建分割 / 分割线右键合并·互换（Screen 系统统一画/派发）
+    bool  splitEditMode = false;  // 仅屏幕演示页 / 经申请开启的工作模式置 true；普通内容页保持 false
 };
 
 // ---- 生命周期 ----
@@ -184,6 +195,27 @@ bool screenUpdate(Screen& scr, Input& in, float scale, float dt,
                   const Vec2* touchPos = nullptr, const unsigned long long* touchIds = nullptr, int touchCount = 0);
 void screenRender(Screen& scr, RenderDevice* dev, float scale);
 void screenCollectText(Screen& scr, std::string& out);
+
+// ---- 分割线操作菜单（系统派发；操作码 = ScreenMenuOp）----
+// 合并/互换：选中即直接触发；垂直/水平分割：选中进入选区域态（移动/按住高亮指针所在区域，点击/抬指直接对半 50% 拆该区；关闭按钮或右键取消）
+// 合并只并线两侧贴线的两个区域（不整侧吞并）；拆分固定对半 kSplitDefaultRatio(50%)
+bool  screenMergeSide(Screen& scr, int splitId, bool absorbSecond);  // 贴线两区域合并：absorbSecond=true 第二侧并入第一侧（向右/向下合并），false 第一侧并入第二侧
+bool  screenSwapSplitSides(Screen& scr, int splitId);                // 互换分割线两侧（子树对调 + 比例取补 1-r）
+void  screenMenuOpen(Screen& scr, int splitId, const Vec2& at);      // 右键命中分割线 → 弹通用 ctxmenu 窗 screen_menu
+void  screenMenuPick(int op);                                        // ctxmenu 选中回调（系统内部接；op = ScreenMenuOp；合并/互换直接执行，分割进入选区域态）
+void  screenPlaceCancel(Screen& scr);                                // 退出分割选区域态（取消；关闭按钮 / 右键 / 切页）
+void  screenMenuForget(Screen& scr);                                 // 宿主销毁：清菜单目标 + 收菜单窗 + 退选区域态（screenShutdown 调）
+void  screenMenuSetTarget(Screen* scr, int splitId, int areaId = kAreaNone); // 菜单目标（进程唯一 ctxmenu，ScreenShare.cpp 的 service 持有；areaId 给外缘菜单用）
+Screen* screenMenuTargetScreen();
+int   screenMenuTargetSplit();
+int   screenMenuTargetArea();
+// 分割线新模式（splitEditMode）：面板矩形（Area 四边内缩 kAreaGapDp；渲染/裁剪/命中同一口径）+ 外缘留白右键新建分割菜单
+Rect  screenPanelRect(const Area& a, float scale);
+void  screenEdgeMenuOpen(Screen& scr, AreaId areaId, const Vec2& at);
+// screen_menu 处理器（ctxmenu 转发；挂 HandlerRegistry "handler_screen_menu"）
+void  screenMenuRender(RenderDevice* dev, WindowInstance& win, float alpha);
+bool  screenMenuClick(WindowInstance& win, const Vec2& m);
+void  screenMenuHover(WindowInstance& win, const Vec2& m);
 
 // ---- 键盘焦点链（P2 Area 级 API — 兼容保留，勿在新代码使用）----
 // P3.1 起键盘焦点由统一焦点管理器 ui::focus（src/ui/focus/FocusManager.h）接管：控件级遍历 + 跨悬浮窗 + 焦点环；

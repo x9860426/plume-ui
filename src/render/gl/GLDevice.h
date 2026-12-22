@@ -65,6 +65,10 @@ public:
     bool aaEnabled() const override { return aaOn_ > 0.5f; }
     // 全屏抗锯齿（FSAA）：present 前整帧一趟 FXAA（见 RenderDevice.h 契约注释）
     void setFSAA(bool on, float strength) override { fsaaOn_ = on; fsaaStrength_ = strength; }
+    // 窗口外角 SDF 圆角遮罩（present 上屏时乘覆盖率 + 预乘 alpha；见 RenderDevice.h 契约注释）
+    void setWindowCornerMask(float radius, float winW, float winH) override {
+        cornerR_ = radius; cornerWinW_ = winW; cornerWinH_ = winH;
+    }
     // 渲染目标尺寸（逻辑尺寸 / 光栅像素尺寸分离，见 RenderDevice.h 契约注释）
     void setTargetSize(int w, int h) override;
     void setPixelSize(int w, int h)  override;
@@ -176,7 +180,9 @@ private:
     void ensureOffscreenMSAA();
     // 离屏画面 blit 到默认帧缓冲（MSAA resolve + 缩放；调用方须持上下文）
     // fsaa=true 时改走「resolve 到纹理 → 全屏 FXAA 一趟 → 上屏」（同一趟顺带做缩放）
-    void blitToScreen(bool fsaa, float strength);
+    // cornerR>0（且 cornerW/H>0）时同一趟再乘窗口外角 SDF 圆角覆盖率并预乘 alpha
+    // （FSAA 关/强度 0 也会走这趟程序路——只做遮罩；参数由 Present 命令快照传入）
+    void blitToScreen(bool fsaa, float strength, float cornerR, float cornerW, float cornerH);
     bool ensureFsaaProgram();        // FSAA 专用程序（懒编译，持上下文线程调用）
     // 单层全屏 FSAA：把「铺满画布」的纹理按 FXAA 写进当前目标（仅游戏画面模式用）
     bool drawTextureFSAA(uint32_t texId, int texW, int texH, float strength) override;
@@ -190,6 +196,11 @@ private:
     int      locFsaaTex_   = -1;
     int      locFsaaTexel_ = -1;
     int      locFsaaStr_   = -1;
+    int      locFsaaWin_    = -1;   // uWinSize：窗口逻辑尺寸（圆角遮罩坐标空间）
+    int      locFsaaCorner_ = -1;   // uCornerR：窗口外角圆角半径（<=0 = 不遮罩）
+    int      locFsaaAA_     = -1;   // uCornerAA：遮罩过渡宽（同空间 = 1 物理像素）
+    // 窗口外角圆角遮罩参数（AppWindow 帧边界下发；Present 命令快照进帧包）
+    float    cornerR_ = 0.0f, cornerWinW_ = 0.0f, cornerWinH_ = 0.0f;
     std::atomic<bool> shotReq_{ false };
     char shotTag_[64] = { 0 };
 

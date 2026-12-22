@@ -75,6 +75,7 @@ struct UiContext {
     int   ballStyle = 0;              // 悬浮球绘制（内部 0基渲染值：0=默认圆形 1=方形（圆角随 radiusScale）2..3=「特别绘制」2 模板）
                                       // 3..4 = 「特别绘制」2 模板（游戏ID 3..4：玻璃/渐变）
                                       // 游戏ID：0=跟随 1=系统默认（圆形）2=方形 3..4 对应上列；见 StyleTpl.h ball
+    int   orbStyle = 0;               // 环形菜单悬浮球绘制（内部 0 基：0=系统默认甜甜圈；见 StyleTpl.h orb）
     int   scrollbarStyle = 2;         // 滚动条绘制模板（默认胶囊·无按钮；内部 0 基渲染值：0=系统默认细轨 1=胶囊·带上下按钮 2=胶囊·无按钮；
                                       // 游戏ID：0=系统跟随 1=系统默认 2=胶囊带按钮 3=胶囊无按钮，见 StyleTpl.h scrollbar；
                                       // RegionSystem 按此单源取轨道宽度/按钮，并据此为内容自动让位 contentW）
@@ -153,11 +154,14 @@ struct UiContext {
     int dualModeMark = 0;
 
     // ---- 应用窗口圆润值（其他页「应用窗口」区滑条；自绘模式下落地）----
-    // 0 = 直角，1 = 默认（= WINDOW_ROUND_BASE 逻辑像素），2 = 极圆。
-    // AppWindow 帧内用 Window::setRoundCorner(值×基准×物理/逻辑比) 把无边框
-    // 窗口外角按此裁圆；随应用快照迁移（切换/重启后保持）。
+    // 0 = 直角，1 = 默认（= WINDOW_ROUND_BASE 逻辑像素 = 16px），WINDOW_ROUND_MAX = 极圆（128px）。
+    // AppWindow 帧内把无边框窗口外角按此圆角（×基准×物理/逻辑比）：
+    //   GL 后端 = 引擎 SDF 圆角遮罩（present 乘 alpha + DWM 逐像素合成）→ 任意半径都带矢量抗锯齿；
+    //   VK 后端 = 平台层窗圆角兜底（Win11 DWM 圆角偏好 / Win10 区域）。
+    // 随应用快照迁移（切换/重启后保持）。
     float windowRound = 1.0f;
     static constexpr float WINDOW_ROUND_BASE = 16.0f;  // 圆润值 1.0 对应的逻辑像素半径
+    static constexpr float WINDOW_ROUND_MAX  = 8.0f;   // 滑条上限（8.0 × 16 = 128px）
 
     // ---- 全屏（F11）隐藏顶部 UI（其他页「应用窗口」区开关）----
     // 开启后：F11 全屏状态下自绘标题栏（- □ X）让位为 0 → 内容铺满整屏，

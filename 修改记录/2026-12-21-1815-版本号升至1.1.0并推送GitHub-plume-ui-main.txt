@@ -1,0 +1,23 @@
+一句话：引擎版本号 1.0.0→1.1.0（2026-12-21），重编验证启动日志 `[engine] Plume UI 1.1.0 (2026-12-21)`，并把 Plume-UI+ 当前引擎推送到 https://github.com/x9860426/plume-ui main（commit 94e0740，34b440f..94e0740）
+
+原因：用户指令「改版本号，然后推送 https://github.com/x9860426/plume-ui」
+
+改动：
+- `src/core/Version.h`：`PLUME_UI_VERSION "1.1.0"` / `PLUME_UI_VERSION_DATE "2026-12-21"`（注释示例同步）。SemVer 判定：向后兼容新增能力（P0~P4、两层防线、FreeType、doctest）= minor 升版。
+- `引擎版本.md`：当前版本 1.1.0 / 基线日期 2026-12-21 / 启动日志示例更新；版本记录新增 `- 1.1.0（2026-12-21）`（P0~P4 + 两层防线 + A/B 换生态 + 弃用保留 + 推送说明）。
+- 平台 `规范/按需/项目/说明.md`「UI 引擎版本 / 状态」表：Plume-UI+ 行版本 1.0.0→1.1.0（2026-12-21，已推送 GitHub x9860426/plume-ui main）。Vastbox/minixlu 本地无 `src/core/Version.h`（不是完整引擎副本），未同步。
+- GitHub 推送（在克隆工作区 `F:\0-Plume-UI\_push_tmp` 操作，不动旧本地仓库 `其他\Plume-UI-`）：以 Plume-UI+ 1.1.0 全量替换旧扁平原型引擎的代码/资源（git rm 旧 src/shaders/cmake/third_party/assets/themes）；复制新树：src、deps（含 freetype-src/doctest/vcpkg_installed 等）、assets（***字体大文件 *.ttf/*.otf 不进 Git**，沿用旧仓 README 口径，assets/fonts/README.txt+system.txt 进）、themes、res、scripts、tests、tools、extlib、修改记录、全部规范/方案/清单 md、verify.ps1、CMakeLists/CMakePresets/.gitignore/.clang-format；保留旧仓 README.md、LICENSE、docs/、历史文档/ 及旧文档 md。
+- 仓库 `.gitignore` 追加 `assets/fonts/*.ttf`、`assets/fonts/*.otf`；README.md 最小更新（C++17→C++20；当前版本 1.1.0 状态与新增能力说明；字体系统 stb_truetype→FreeType 2.13.3+回退链）。
+- 提交：commit `94e0740` "Release 1.1.0: P0-P4 engine completion, two-line defense, FreeType font rasterizer, doctest tests"（author x9860426 <x9860426@users.noreply.github.com>；staged 2993 文件，新增 2869 / 修改 90 / 删除 26 / 改名 8）；push `34b440f..94e0740 main -> main` exit 0。
+
+验证：
+- `cmake --build 0-Release -- -j8`：exit 0、0 error、本工程 0 warning；构建前置 check_rules `PASS：违规清零`。
+- `ui_core_test.exe`：`assertions: 36 | 36 passed` exit 0。
+- 启动 `Plume-UI.exe --gl`（3s alive=True）：日志 `[I][info ] [engine] Plume UI 1.1.0 (2026-12-21)`。
+- GitHub 远端复核：`get_file_contents src/core/Version.h @ main` 返回 1.1.0（commit 94e0740）。
+- 清理：临时克隆目录 `F:\0-Plume-UI\_push_tmp` 用完删除。
+- 未做：未打 git tag（用户未要求）；未同步 Vastbox/minixlu（本地无引擎副本）；字体大文件未进 Git（同旧仓口径，clone 后需自备 assets/fonts）。
+
+备份：本地源码快照 F:\0-Plume-UI\备份\Plume-UI-engine-20261221-v1.1.0（不含 0-Release，src 哈希一致）
+
+遗留：README 其余章节（旧版功能描述/build DEPS_CACHE 段）未全面重写，仅做最小更新；C/D 仍挂想法 [019]；首次 verify 偶发崩溃观察项仍在

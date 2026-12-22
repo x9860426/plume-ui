@@ -1,0 +1,19 @@
+一句话：还原窗口模板预设表（可视化编辑页【模板】面板）7 个模板：悬浮球/停靠-LR/警告/停靠-TB/侧边设置/调试/3D倾斜页面，按新口径只含「基础底板 + 右上角窗口选项（窗口功能按钮：最大/最小/关闭）」，不带任何演示/测试 UI。
+
+改动：
+- ModPage_Tpl_WinTpl.cpp：kWindowPresets 由空表恢复为 7 项：
+  - 悬浮球 float_ball 380×300
+  - 停靠-LR dock_lr 420×340
+  - 警告 warning 360×220
+  - 停靠-TB dock_tb 420×340
+  - 侧边设置 side_settings 480×380
+  - 调试 debug 300×280
+  - 3D倾斜页面 tilt_page 520×460
+  每项控件表只有 1 块：kind=3 交互、tpl=wctl::CTL_WINBTNS、名「窗口按钮」、96×28，贴在右上角（x=W-108、y=10）。
+- 底板由 wiCreateWindowPreset 自动建（白底圆角 kWPBase），沿用模板面板/预览/待定放置原有逻辑，未改交互。
+
+验证：
+- Release 重编 0 error / 0 warning；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION。
+- 未编译 Debug；未 commit、未 push。
+
+说明：旧演示窗 handler（ball_demo/tilt_page/dock/debug/side_settings 运行时代码）在之前清理中已删，此次只还原「模板」数据（画板可编辑图层预设）；如需运行时演示窗本体另说。

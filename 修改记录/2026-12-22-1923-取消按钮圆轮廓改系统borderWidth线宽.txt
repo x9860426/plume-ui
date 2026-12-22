@@ -1,0 +1,7 @@
+一句话：取消按钮（是按钮）补按钮轮廓圈：线宽走系统单源 g_uiCtx.borderWidth()（thicknessUser × scale），颜色用主题中性色 tc.title@0.45，不用蓝色；系统阴影保留。
+
+改动（ScreenSystem.cpp drawSplitPlace）：drawRoundedRect 实心圆之后加 drawRoundedBorder(dev, cb, Color(tc.title.r, tc.title.g, tc.title.b, 0.45f), g_uiCtx.borderWidth(), rad)；其余不变（56dp、阴影 drawShadow、× 主题 title 色、圆形命中）。
+
+验证：
+- 编译前关闭 1 个运行中 Plume-UI 实例；Release 重编 EXIT=0；check_rules PASS；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True；exe 时间戳 19:23:01。
+- 未编译 Debug；未 commit、未 push。

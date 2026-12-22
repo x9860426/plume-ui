@@ -2,37 +2,19 @@
 // 模组页与布局页的悬停判定（只读指针位置、只写 hover 字段）。
 // 内容原样搬迁，逻辑与外观零变化；共享声明见 WinHandlers_ModPage.h。
 #include "WinHandlers_ModPage.h"
-#include "WinHandlers.h"                    // modcreate / pageops 的入口声明
+#include "WinHandlers.h"                    // pageops 的入口声明
 #include "platform/iface/IFileDialog.hpp"   // 设置卡 16:9 预览图：系统选图
 
 namespace ui {
 
-static void hoverModMode(WindowInstance& win, const Vec2& m) {
-    using namespace modpage;
-    State& st = win.getState<State>();
-    st.modHover = -1;
-    st.modHoverPart = -1;
-    st.modBarHover = -1;
-    const Rect area = itemArea(win);
-    const int nb = modBarCount(st);
-    for (int i = 0; i < nb; i++)
-        if (modBarBtnRect(area, st, i).contains(m)) { st.modBarHover = i; return; }
-    int part = 0;
-    const int idx = modCardHit(st, m, part);
-    if (idx >= 0) { st.modHover = idx; st.modHoverPart = part; }
-}
+// hoverModMode（模组页卡片悬停）已随模组清单删除
 
 void hoverModPage(WindowInstance& win, const Vec2& m) {
     using namespace modpage;
     State& st = win.getState<State>();
 
-    // 【模组】页的悬停每帧先清：鼠标移到条上时卡片高亮要跟着灭（下面条内命中会 early return）
-    st.modHover = -1;
-    st.modHoverPart = -1;
-    st.modBarHover = -1;
-
-    // 编辑页开着：条以外的悬停交给编辑页（条上的悬停仍走本页通用逻辑）
-    if (st.editOpen && m.x >= bandWidth()) { hoverModEdit(win, m); return; }
+    // （模组页悬停已删除）
+    //：鼠标移到条上时卡片高亮要跟着灭（下面条内命中会 early return）
 
     // 「正在显示的标签页面」：只更新它自己的导航悬停（横栏照旧由后面的通用逻辑处理）
     if (st.itemMode == 0) {
@@ -54,7 +36,6 @@ void hoverModPage(WindowInstance& win, const Vec2& m) {
                                   std::max(0.0f, box.size.y - headH - inS)));
             ModItem& it = st.items[i][ai];
             if (it.id == 0) hoverDevSettingPanel(inner, m, it.hover);
-            else if (it.id == 2) hoverModFilePanel(win, inner, m, it, ai);
             else if (it.id == 3) hoverFileDocPanel(win, inner, m, it, ai);
         }
     }
@@ -71,8 +52,7 @@ void hoverModPage(WindowInstance& win, const Vec2& m) {
         bandBtnRect(win, i, r);
         if (r.contains(m)) { st.hoverBand = i; return; }
     }
-    // 【模组】页：只更新卡片 / 工具条悬停
-    if (st.itemMode == 3) { hoverModMode(win, m); return; }
+    // 【模组】页（itemMode==3）悬停已删除
 
     if (st.itemMode == 1 || st.itemMode == 2) {   // 道具 / 页面：工作区下拉 + 类型标签悬停
         const bool asWrite = (st.itemMode == 2);
@@ -98,21 +78,6 @@ void hoverModPage(WindowInstance& win, const Vec2& m) {
             if (st.wiEditBtnHover < 0) g_sandboxes.updateHover(win, m);
             return;
         }
-        // 工作区下拉的悬停：展开时先判列表项，否则只判按钮
-        st.hoverWSBtn = false;
-        st.hoverWS = -1;
-        if (st.wsDropOpen) {
-            const int n = asWrite ? 1 : 1 + (int)st.wsMods.size();
-            for (int i = 0; i < n; i++)
-                if (itemWSItemRect(area, i).contains(m)) { st.hoverWS = i; return; }
-            return;
-        }
-        st.hoverWSBtn = !asWrite && itemWSDropRect(area).contains(m);
-        st.hoverBaseGroup = -1;
-        if (!asWrite && st.baseWS > 0 && !st.baseModPage) {
-            for (int i = 0; i < 2; i++)
-                if (itemGroupBtnRect(area, i).contains(m)) { st.hoverBaseGroup = i; return; }
-        }
         // 道具工具条的悬停（多选 / 删除选中 / 完成）
         st.baseBarHover = -1;
         if (!asWrite && baseBarVisible(st)) {
@@ -120,21 +85,7 @@ void hoverModPage(WindowInstance& win, const Vec2& m) {
             if (bar.hasMulti && bar.multi.contains(m))  { st.baseBarHover = 0; return; }
             if (bar.hasDel   && bar.del.contains(m))    { st.baseBarHover = 1; return; }
             if (bar.hasDone  && bar.done.contains(m))   { st.baseBarHover = 2; return; }
-        }
-        // 模组设置页按钮的悬停（启用 / 改名 / 简介；几何在内容区）
-        st.modInfoHover = -1;
-        if (!asWrite && st.baseWS > 0 && st.baseModPage) {
-            const Rect cont = itemContRect(area);
-            const Rect en = modEnableBtnRect(cont);
-            if (en.size.x > 1.0f && en.contains(m)) { st.modInfoHover = 0; return; }
-            for (int i = 0; i < 2; i++) {
-                const Rect b = modEditBtnRect(cont, i);
-                if (b.size.x > 1.0f && b.contains(m)) { st.modInfoHover = 1 + i; return; }
-            }
-            const Rect cv = modCoverRect(cont);
-            st.modCoverHover = (cv.size.x > 1.0f && cv.contains(m));
-        }
-        st.hoverBaseTab = -1;
+        }        st.hoverBaseTab = -1;
         st.hoverWiSel = -1;
         st.wiPageBarHover = -1;
         st.wiPageHover = -1;

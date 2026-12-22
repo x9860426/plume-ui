@@ -1,0 +1,20 @@
+一句话：Screen 分割线改调系统分割器唯一视觉（drawSplitterVisual），删掉 Screen 自画线/抓手的第二套；系统分割条视觉收窄为居中 2dp 细条，不占版面
+
+改动：
+- SplitterSystem.cpp（系统派发分割线）：
+  · kBarThickness 4.0 → 2.0dp：分割线在声明热区正中画一条细条（热区仍由调用方声明，Screen 24dp 触屏热区不变）
+  · 保留唯一视觉入口 drawSplitterVisual（胶囊/细线/双线/点状/渐变 + 三态色），改风格仍只改这一处
+- ScreenSystem.cpp：
+  · include ../win/SplitterSystem.h
+  · screenRender 分割线段删掉自写 drawRect 细线 + drawRoundedRect 抓手（4×36dp 药丸），改为
+    drawSplitterVisual(dev, n.bar, n.dir == DIR_VERTICAL, -1, scr.scale, 1.0f, state)
+    （style=-1 跟随 g_uiCtx.splitterStyle；state 0/1/2 = 常态/hover/拖拽）
+  · 拖线虚线预览 / 合并虚线框保持系统原逻辑不动
+- ScreenTypes.h：删仅 Screen 自画在用的 kSplitLineDp / kSplitHotLineDp / kSplitGrabWDp / kSplitGrabLDp（无状态删除）；
+  kSplitHitDp 24dp 热区保留
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS（违规 0 条）。
+- 默认启动冒烟 4 秒：alive=True responding=True、无 [E]；`--content screen_demo` 4 秒：alive=True responding=True、
+  无 [E]、无 crash.log（日志 `[screen] demo primary ready ...`）。
+- 未肉眼验收；未 commit、未 push。

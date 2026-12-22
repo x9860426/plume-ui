@@ -1,0 +1,40 @@
+一句话：引擎边框（自绘形态）窗口「外圈圆角」不再用 SetWindowRgn 1-bit 区域硬裁，Win11 改走 DWM 圆角偏好（DWMWA_WINDOW_CORNER_PREFERENCE，系统抗锯齿圆角）
+
+原因：用户反馈「傻逼把项目已经有了矢量图抗锯齿修复啊目前和还是锯齿」——上一单把标题栏底板/底边线/兜底图标
+改走 SDF 软边后仍锯齿。核对后唯一仍是硬边的地方就是窗口外圈圆角：
+Window::setRoundCorner → Win32 SetWindowRgn(CreateRoundRectRgn)：窗口区域是 1-bit 二值蒙版，
+圆角弧线只能整像素台阶切 → 必锯齿；且 MS 文档写明挂了 Window regions 的窗口 DWM 拒绝再给圆角。
+（Win11 build 22631；DWM 文档：无边框 WS_POPUP 弹窗可按文档 opt-in 圆角——菜单弹窗同例。）
+
+改动：
+- src/platform/Window.cpp
+  · 新增文件内静态：win11DwmCorners()（ntdll RtlGetVersion 判 major>=10 && build>=22000，缓存）、
+    dwmSetCornerPref(hwnd, pref)（LoadLibrary dwmapi + GetProcAddress DwmSetWindowAttribute，
+    属性 33 = DWMWA_WINDOW_CORNER_PREFERENCE；0 默认 / 1 不圆 / 2 圆角 / 3 小圆角）
+  · Window::setRoundCorner(int radiusPx)（Window.cpp:341）：
+    Win11 → 先清残留 SetWindowRgn 区域（记 rgnActive_），按半径下发 DWM 偏好
+      （<=0 → 不圆；<=8 → 小圆角；其余 → 圆角；同偏好幂等不重发）；dwmSetCornerPref 失败才落回区域
+    Win10 及更早 / DWM 不可用 → 原 SetWindowRgn 区域兜底不变
+  · Window::setDecorated(bool)（Window.cpp:249）：decorated=true 时 Win11 把偏好交还「系统默认」(0)
+    （留着自绘偏好会把系统边框窗口按成直角），并清区域
+- src/platform/Window.h
+  · setRoundCorner 注释更新；新增私有成员 rgnActive_ / dwmCornerPref_（_WIN32 下）
+- src/app/AppWindow.cpp：applyRoundCorner 注释更新（仅注释）
+
+写代码前读（文件:行 + 签名）：
+- src/platform/Window.h:56 `void setRoundCorner(int radiusPx);`
+- src/platform/Window.cpp:249 `void Window::setDecorated(bool decorated)`
+- src/platform/Window.cpp:341 `void Window::setRoundCorner(int radiusPx)`
+- src/app/AppWindow.cpp:1115 `void AppWindow::applyRoundCorner()`
+
+验证：
+- Release 重编（cmake --build 0-Release）：exit 0、零警告零错误；check_rules PASS 违规 0 条。
+  日志：0-Release\build_engine_frame_dwmcorner.log
+- `--framemode 1` 启动 5 秒：alive=True responding=True、[E] 0 行、无 crash.log
+- verify.ps1（0-Release\verify_engine_frame_dwmcorner.log）：与基线一致（8 项已知 FAIL 不变，
+  存活/响应/日志无 [E]/切后端 GL→VK/世界不崩 等多 PASS）
+- 用户已确认本轮之后「修复了」（圆角锯齿消失）；但随即反馈「32 最大太小，128 把」→ 见下一单。
+
+遗留：
+- DWM 圆角偏好只有离散两档半径（ROUND≈8px / ROUNDSMALL≈4px），做不到 32→128px 的任意半径；
+  用户要 128px → 另起「引擎 SDF 圆角遮罩 + 逐像素透明窗口」一单（2026-12-21-2357 那份）。

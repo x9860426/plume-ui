@@ -1,0 +1,16 @@
+一句话：上一批 OrbMenu 只接上了 render，handleInput 与 update 两处替换因文本不匹配没生效 → 只剩一个球画在屏上、点了没反应；现真正接上输入/更新（最高优先）+ Esc 收起，并把图标改为单击直接执行（设置 → game_settings 窗）。
+
+改动（WindowManager.cpp）：
+- handleInput：textInput_.feedChars(in) 后插入
+  if (orbMenu_.isOpen() && in.keyPressed(256)) orbMenu_.close();
+  if (orbMenu_.handleInput(in)) { mouseConsumed_ = true; return; }
+- frame：appSuspendWindows 分支 updateFade 后补 orbMenu_.update(dt)；正常帧 PollColorPickerBinding() 后补 orbMenu_.update(dt)；renderBalls 后 orbMenu_.render(dev)（原已生效）
+- OrbMenuSystem.cpp activate()：删「非当前项只切换光钮+toast、再点才执行」的二次点击逻辑，点哪个图标直接执行：设置 → pendingOpen(game_settings)；商店/录制/截图/反馈/帮助 target 空 → 弹 toast「已触发：xxx」并收起菜单。
+
+关于「之前悬浮窗悬浮球页面」：
+- 旧版主界面那些页（目录/选项/总览/沙盒/分割器测试 + 悬浮窗按钮墙 Pages_Options/Directory/Overview/Sandbox/Splitter，MainUI/StartPage）在之前清理游戏/模组残留时已删除；当前主界面只剩 MainPreview（全部悬浮窗 / 快捷模板 / 其他底页）。
+- OrbMenu 不是页面而是全局悬浮层（每个应用一份），一直叠在主界面最上层；如需把旧主界面页面还原另说。
+
+验证：
+- Release 重编 EXIT=0；ui_core_test 4 用例 / 36 断言全过；默认主界面冒烟 4 秒 alive=True、无 [E]/VIOLATION。
+- 未编译 Debug；未 commit、未 push。

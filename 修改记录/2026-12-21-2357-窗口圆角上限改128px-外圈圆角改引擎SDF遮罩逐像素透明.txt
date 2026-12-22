@@ -1,0 +1,56 @@
+一句话：窗口「圆润值」滑条上限 32px → 128px；外圈圆角由引擎 SDF 矢量抗锯齿遮罩画（present 时乘圆角矩形覆盖率 + 预乘 alpha，配 DWM 逐像素透明窗口），任意半径 0..128px 都带抗锯齿、不再受系统固定圆角半径限制
+
+原因：用户反馈「修复了但是 32 最大太小，128 把」。上一单（2343）Win11 DWM 圆角偏好只有离散两档
+（ROUND≈8px / ROUNDSMALL≈4px），半径不可任意调大；要 128px 大圆角 + 抗锯齿只能引擎自己按 SDF 画覆盖率
+（透明帧缓冲让桌面从圆角外透出）。
+
+改动：
+A) 滑条上限 0..8（×16px 基准 = 128px；默认值 1.0=16px 不变）
+- src/ui/win/UiContext.h:163 新增 `static constexpr float WINDOW_ROUND_MAX = 8.0f;`
+- src/ui/page/Pages_Options.cpp: 滑条行程 = windowRound / WINDOW_ROUND_MAX（原 *0.5）；
+  拖动/点击取值 = sliderValueAt(...) * WINDOW_ROUND_MAX（原 *2.0，两处）
+- src/ui/win/Basic_Engine.cpp: 同上三处（draw 行程 / click / drag）
+- src/ui/win/WinHandlers_Graphics_Model.cpp:244  F4 设置「窗口圆润值」slider fmax 2.0 → WINDOW_ROUND_MAX
+
+B) 窗口外角 SDF 圆角遮罩（GL 后端；VK 仍走平台层窗圆角兜底）
+- src/render/RenderDevice.h:76 新增 `virtual void setWindowCornerMask(float radius, float winW, float winH)`（默认 no-op）
+- src/render/gl/GLDevice.h:69   override 存 cornerR_/cornerWinW_/cornerWinH_；:185 blitToScreen 加
+  cornerR/W/H 参数；FSAA 程序新增 uniform 位置 locFsaaWin_/locFsaaCorner_/locFsaaAA_
+- src/render/gl/GLDevice_Fsaa.cpp
+  · kFsaaFS 着色器加 uniform uWinSize/uCornerR/uCornerAA 与 cornerCov()（圆角矩形 SDF 覆盖率，
+    radius 封顶半短边；过渡宽 = 1 物理像素）；输出全部改成预乘 alpha：frag = vec4(rgb*cov, cov)
+    （cov=1 时与原输出逐位一致）
+  · blitToScreen(…, cornerR, cornerW, cornerH)：有遮罩时即使 FSAA 关也走「resolve→全屏三角形」程序路，
+    strength 取 0 时 FXAA 不混合只做遮罩；无遮罩路径原样保留；drawTextureFSAA 置 uCornerR=0
+- src/render/FramePacket.h  Present 命令快照加 cmR/cmW/cmH（录制/回放线程一致）
+- src/render/gl/GLDevice.cpp present() 录制快照 + 直通传参；GLDevice_Batch.cpp replay Present 传 c.cmR/c.cmW/c.cmH
+- src/platform/Window.h:62 / Window.cpp:405 新增 Window::setTranslucent(bool)：
+  DwmEnableBlurBehindWindow（LoadLibrary dwmapi；开 = BLURREGION=(0,0,-1,-1) 整窗逐像素透明，关 = fEnable=FALSE）
+  Window::setDecorated(true)（Window.cpp:279）先 setTranslucent(false)
+- src/app/AppWindow.cpp:1116 applyRoundCorner() 重写：
+  GL 后端 → device->setWindowCornerMask(rpx, wpx, hpx) + window->setTranslucent(rpx>0) + window->setRoundCorner(0)
+  VK 后端 → setWindowCornerMask(0…) + setTranslucent(false) + window->setRoundCorner(rpx)（Win11 DWM 偏好 / Win10 区域兜底）
+  syncWindowFrame()：回系统边框(want==0)时清 device 遮罩；缓存重置加 lastRoundSdf_
+- src/app/AppWindow.h 新增成员 lastRoundSdf_
+
+写代码前读（文件:行 + 签名）：
+- src/render/RenderDevice.h:69 `virtual void setFSAA(bool on, float strength)`
+- src/render/gl/GLDevice.h:179(改前) `void blitToScreen(bool fsaa, float strength);`
+- src/render/gl/GLDevice_Fsaa.cpp:142(改前) `void GLDevice::blitToScreen(bool fsaa, float strength)`
+- src/render/gl/GLDevice.cpp:466 `void GLDevice::present()`
+- src/render/gl/GLDevice_Batch.cpp:242 `void GLDevice::replay(const FramePacket& p)`
+- src/platform/Window.h:56 `void setRoundCorner(int radiusPx);`
+- src/app/AppWindow.cpp:1116(改前1115) `void AppWindow::applyRoundCorner()`
+
+验证：
+- Release 重编：exit 0、零警告零错误；check_rules PASS 违规 0 条。日志 0-Release\build_round128_sdfmask.log
+- `--framemode 1` 启动 6 秒：alive=True responding=True、[E] 0 行、无 crash.log（FSAA 程序编译失败会打 [E]，0 行 = 着色器链路已通）
+- verify.ps1（0-Release\verify_round128_sdfmask.log）：与基线一致（8 项已知 FAIL 不变；存活/响应/日志无 [E]/
+  切后端 GL→VK/世界不崩 PASS）
+- 未肉眼验收（等用户跑：引擎边框模式下拖「圆润值」到 128px 看圆角弧线是否大且顺）。
+
+风险 / 注意：
+- 逐像素透明依赖 DWM：GL 帧缓冲有 alpha（GLFW 默认 ALPHA_BITS=8）。输出按预乘 alpha 写。
+- 若 DWM 圆角遮罩显示异常（整窗透/发黑），回退点：AppWindow::applyRoundCorner 里 sdfMask 改 false 即回到 DWM 偏好兜底。
+- VK 后端暂未做逐像素透明合成（compositeAlpha=OPAQUE）→ VK 下圆角仍是系统 DWM 8px 小圆角（不锯齿，但不能 128）。
+- 截图（captureSnapshotGL 读默认帧缓冲）圆角 1px 过渡带会带预乘 alpha 色，仅角上 1px，不影响。

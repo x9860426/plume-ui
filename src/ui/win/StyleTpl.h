@@ -116,6 +116,16 @@ static const char* const NAMES[] = {
 static const int COUNT = 5;
 } // namespace ball
 
+// ---- 环形菜单悬浮球（OrbMenuSystem；g_uiCtx.orbStyle）----
+namespace orb {
+enum : int { FOLLOW = 0, DEFAULT = 1 };
+enum : int { I_DEFAULT = 0 };
+static const char* const NAMES[] = {
+    u8"系统跟随", u8"系统默认（甜甜圈）"
+};
+static const int COUNT = 2;
+} // namespace orb
+
 // ---- 沙盘（SandboxSystem；形态而非绘制风格）----
 // 用户要求「有线和无限都单独 ID」：有限沙盘 / 无限沙盘 各占一个游戏ID，
 // 报「沙盘 1 号」= 有限、「沙盘 2 号」= 无限，AI 依本表秒懂。

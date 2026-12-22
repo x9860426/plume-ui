@@ -1,0 +1,25 @@
+一句话：彻底删除 start 与 test 两个底页（AppContent 注册、实现文件及专属依赖一并清掉），预览页「其他底页」剩 screen_demo / ime_test 两个
+
+改动：
+- AppContent.cpp：删 startInit/startShutdown/startResize/startUpdate/startRender/startCollectText 与 "start" 注册；
+  删 "test" 注册；删 StartPage.h / ScreenTestHost.h include；现在只注册 main / screen_demo / ime_test。
+- 删除文件：
+  · src/ui/StartPage.cpp / StartPage.h（start 底页本体）
+  · src/ui/account/AccountPanel.cpp/.h、LocalAccount.cpp/.h（仅 StartPage 使用的登录/注册面板与本机账号表，空目录一并删）
+  · src/ui/win/Basic_Card.cpp（base_* 文字卡片实现）
+  · src/ui/screen/ScreenTestHost.cpp/.h（test 底页宿主）
+  · src/ui/screen/SpaceTest.cpp（test 底页专属 Space "text.test"）
+- 连带清理仅 start 底页可达的残留：
+  · WindowConfig.h 删 base_copyright / base_support / base_notice / base_download 四条（静态表 14 → 10）
+  · HandlerRegistry.cpp 删 handler_text_card 注册；WinHandlers.h 删 render/click/hoverTextCard 声明；
+    WinHandlers_Basic.cpp 头注释清掉已不存在的拆分文件
+  · BuiltinSpaces.h 删 kSpaceTestText 声明；SpaceRegistry.cpp 删 REGISTER_SPACE(kSpaceTestText)；
+    SpaceRegistry.h 注释去掉 text.test
+- 未动：main（预览页）、screen_demo、ime_test。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS（违规 0 条）。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；
+  日志 `[preview] main page ready: tabs=3 windows(all=10) templates=24 bases=2`。
+- 全工程 grep：仅剩历史注释提及 StartPage/ScreenTestHost，代码零引用。
+- 未肉眼验收；未 commit、未 push。

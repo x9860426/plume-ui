@@ -1,0 +1,14 @@
+一句话：清掉启动页残留（空白 main 处理器、动画/背景绘制调用、"main" 内容注册），AppWindow 支持「未注册内容 = 空白页」
+
+改动：
+- src/app/AppContent.cpp：删除 mainInit/mainShutdown/mainResize/mainUpdate/mainRender/mainCollectText 整组；删除 registerAppContent "main" 一行；
+  删除 Background.h / DynamicBg.h include；kDefaultAppContent 仍为 "main"（现在未注册 → 空白页）。
+- src/app/AppWindow.cpp：内容处理器未注册/无 init 不再判失败，content_ = nullptr 继续启动（日志 `content 'main' not registered -> blank page`）；
+  applyContentSwitch 允许切到未注册内容（空白页）；applyResize / DPI 变化 / resize 回调 / collectText / update / render / prepareFrame 全部加 content_ 判空；
+  frame() 早退条件只留 closeRequested_（空白页照常清屏 + 顶栏 + 悬浮窗 + HUD + present）。
+- 保留 DynamicBg/Background 模块本体（主题工作室的 drawDynBgPreview / 背景预览仍用）；只删除了启动页对它们的调用。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning、check_rules PASS（0-Release\build_rewrite.log）。
+- 默认启动冒烟 4 秒：alive=True responding=True、[E] 0 行；日志 `content 'main' not registered -> blank page`、`ready: content=main`、`frame mode -> 2`。
+- 未肉眼验收；Debug 未编译；未 commit、未 push。下一步：写新测试预览页。

@@ -44,7 +44,7 @@ struct SpaceType {
 void registerSpace(const SpaceType& type);
 const SpaceType* findSpace(const char* id);
 std::vector<std::string> listSpaceIds();
-void registerBuiltinSpaces();   // 幂等：登记内置 Space（view.3d / props / text.test）
+void registerBuiltinSpaces();   // 幂等：登记内置 Space（view.3d / props / ime.test）
 
 // 加新 Space 就写这一行（放 registerBuiltinSpaces 里）
 #define REGISTER_SPACE(spaceType) ::ui::screen::registerSpace(spaceType)

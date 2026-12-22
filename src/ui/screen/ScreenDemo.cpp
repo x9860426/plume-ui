@@ -1,13 +1,14 @@
-// Screen 骨架 · Demo 内容处理器（"screen_demo"，底内容层主 Screen）
+// Screen 骨架 · screen_demo 底页宿主（AppContent "screen_demo"）
 //
-// 流程：内容层（AppWindow::frame → content_->render）→ screenDemoRender → screenRender：
-//   逐 Area dev->setScissorRect(area.rect) → 画 Strip → Space::render → 按钮/焦点环/分割线。
-// 布局：首次启动建默认（左 72% 3D 视口 / 右 28% 属性面板）并写 .layout；
-//       之后启动读回；拖完分割线 / 合并 / 拆分（layoutDirty）松手即存盘。
-// 共享：本 Screen 登记为「主 Screen」（setPrimaryScreen），悬浮窗 "screen_float" 在共享模式开时与其同类型 Area 共用实例。
+// 页面 = 一套 Screen：3 个空 Area + 2 条竖分割线（1/3 等宽）。
+//   · 布局只用系统 API 声明：addArea(空 spaceType) + splitArea(DIR_VERTICAL, 1/3) + splitArea(DIR_VERTICAL, 0.5)
+//   · 每帧 screenUpdate（统一指针路由：拖分割线改比例 / 双击收拢 / 拖到边合并）→ screenRender
+//   · 分割线视觉唯一实现 = SplitterSystem::drawSplitterVisual（screenRender 内部调用，页面零自画线）
+// 入口：主界面「其他底页 · 点按进入」点 screen_demo 卡（MainPreview openCell → requestContentSwitch）；
+//       或命令行 `--content screen_demo`。
 #include "ScreenDemo.h"
 #include "Screen.h"
-#include "ScreenUndo.h"     // P3.4 宿主销毁前清 undo 栈
+#include "ScreenUndo.h"     // 宿主销毁前清 undo 栈
 #include "BuiltinSpaces.h"
 #include "../../app/AppWindow.h"
 #include "../../core/Input.h"
@@ -20,86 +21,35 @@ namespace ui {
 namespace screen {
 namespace {
 
-constexpr const char* kDemoLayoutRel = "userdata/screens/demo.layout";
-constexpr Dp kDemoHeaderStripDp{ 30.0f };   // 默认布局 props 区 header 条带厚度（dp）
-
 struct DemoHost {
     Screen scr;
-    bool loadedFromFile = false;
-    bool savedOnce = false;
 };
 
 DemoHost* hostOf(AppWindow* app) {
     return static_cast<DemoHost*>(app->contentData());
 }
 
-// 内容层矩形 = 顶栏下方整块（顶栏「占空间」，内容只画在它下面）；P3.6 再扣安全区 inset
+// 内容层矩形 = 顶栏下方整块（扣安全区 inset；Win 全 0 时与原值一致）
 Rect contentBounds(AppWindow* app) {
     int lw = 0, lh = 0;
     app->logicSize(lw, lh);
     const float barH = app->ctx.appTitleBarH;
     const float l = app->ctx.safeL, t = app->ctx.safeT, r = app->ctx.safeR, b = app->ctx.safeB;
-    const float w = std::max(1.0f, (float)lw - l - r);
-    const float h = std::max(1.0f, (float)lh - barH - t - b);
-    return Rect(l, barH + t, w, h);
-}
-// P3.6 安全区参与布局的日志（值变化/宿主重排时打）
-void logSafeInset(AppWindow* app, const Rect& b, const char* tag) {
-    UI_LOG_INFO("[screen] %s safe inset l=%.0f t=%.0f r=%.0f b=%.0f -> bounds (%.0fx%.0f at %.0f,%.0f)",
-                tag, app->ctx.safeL, app->ctx.safeT, app->ctx.safeR, app->ctx.safeB,
-                b.size.x, b.size.y, b.pos.x, b.pos.y);
+    return Rect(l, barH + t, std::max(1.0f, (float)lw - l - r),
+                std::max(1.0f, (float)lh - barH - t - b));
 }
 
 bool sameRect(const Rect& a, const Rect& b) {
-    return a.pos.x == b.pos.x && a.pos.y == b.pos.y &&
-           a.size.x == b.size.x && a.size.y == b.size.y;
+    return a.pos.x == b.pos.x && a.pos.y == b.pos.y && a.size.x == b.size.x && a.size.y == b.size.y;
 }
 
-// 默认布局（设计文档 §8.3 例子同款）：整页给 3D 视口 → 竖切 72% / 28% 给属性面板
+// 默认布局：3 个空 Area + 2 条竖分割线（1/3 等宽）。只调系统布局 API，不自算矩形。
 void buildDefaultLayout(Screen& scr) {
-    scr.def.id = "demo";
+    scr.def.id = "screen_demo";
     const Rect b = scr.bounds;
-    const AreaId a = addArea(scr, b.pos.x, b.pos.y, b.size.x, b.size.y, "view.3d");
-    const AreaId p = splitArea(scr, a, DIR_VERTICAL, 0.72f, "props");
-    StripDef head;
-    head.kind = "header";
-    head.align = 0;
-    head.size = kDemoHeaderStripDp.v;
-    head.title = u8"属性";
-    addStrip(scr, p, head);
-}
-
-void logSummary(const Screen& scr, const char* tag) {
-    const SplitNode* sp = nullptr;
-    for (const SplitNode& n : scr.nodes) {
-        if (n.area < 0) { sp = &n; break; }
-    }
-    UI_LOG_INFO("[screen] %s: id=%s areas=%d splits=%d ratio=%.3f max=%d edges=%d verts=%d",
-                tag, scr.def.id.c_str(), (int)scr.areas.size(), (int)scr.def.splits.size(),
-                sp ? sp->ratio : 0.0f, scr.maximized, (int)scr.edges.size(), (int)scr.verts.size());
-    for (const Area& a : scr.areas) {
-        UI_LOG_INFO("[screen]   area %d '%s' type=%s rect=(%.0f,%.0f,%.0f,%.0f) content=(%.0f,%.0f,%.0f,%.0f) inst=%d refs=%d state=%s",
-                    a.id, a.name.c_str(), a.spaceType.c_str(),
-                    a.rect.pos.x, a.rect.pos.y, a.rect.size.x, a.rect.size.y,
-                    a.content.pos.x, a.content.pos.y, a.content.size.x, a.content.size.y,
-                    a.inst ? a.inst->id : -1, a.inst ? a.inst->refs : 0,
-                    (a.inst && a.inst->state) ? "ok" : "null");
-    }
-    for (const SharedEdge& e : scr.edges) {
-        UI_LOG_INFO("[screen]   shared edge %d: area %d | area %d dir=%c ratio=%.3f v0=(%.0f,%.0f) v1=(%.0f,%.0f)",
-                    e.id, e.areaA, e.areaB, e.dir == DIR_HORIZONTAL ? 'H' : 'V', e.ratio,
-                    (e.v0 >= 0 && e.v0 < (int)scr.verts.size()) ? scr.verts[(size_t)e.v0].x : -1.0f,
-                    (e.v0 >= 0 && e.v0 < (int)scr.verts.size()) ? scr.verts[(size_t)e.v0].y : -1.0f,
-                    (e.v1 >= 0 && e.v1 < (int)scr.verts.size()) ? scr.verts[(size_t)e.v1].x : -1.0f,
-                    (e.v1 >= 0 && e.v1 < (int)scr.verts.size()) ? scr.verts[(size_t)e.v1].y : -1.0f);
-    }
-}
-
-void saveIfDirty(DemoHost& h, const char* tag) {
-    if (!h.scr.layoutDirty) return;
-    h.scr.layoutDirty = false;
-    saveScreenLayout(h.scr, kDemoLayoutRel);
-    logSummary(h.scr, tag);
+    const AreaId a = addArea(scr, b.pos.x, b.pos.y, b.size.x, b.size.y, "");
+    const AreaId r = splitArea(scr, a, DIR_VERTICAL, 1.0f / 3.0f, "");   // 左 1/3 | 右 2/3
+    splitArea(scr, r, DIR_VERTICAL, 0.5f, "");                           // 右 2/3 再对半 → 1/3 | 1/3
 }
 
 } // namespace
@@ -108,29 +58,24 @@ void screenDemoInit(AppWindow* app) {
     registerBuiltinSpaces();
     auto* host = new DemoHost();
     host->scr.myHostId = 0;
+    // 分割线新模式（工作/开发用；Screen.splitEditMode 默认关 = 需申请开启，只有演示页这里置 true）：
+    // 白底 + Area 留白圆角面板 + 外缘留白右键「新建分割」/ 分割线右键合并·互换
+    host->scr.splitEditMode = true;
     host->scr.bounds = contentBounds(app);
     host->scr.scale = app->ctx.scale;
-    if (loadScreenLayout(host->scr, kDemoLayoutRel)) {
-        host->loadedFromFile = true;
-        logSummary(host->scr, "demo layout loaded");
-    } else {
-        buildDefaultLayout(host->scr);
-        layoutScreen(host->scr, host->scr.bounds, host->scr.scale);
-        host->savedOnce = saveScreenLayout(host->scr, kDemoLayoutRel);
-        logSummary(host->scr, "demo default saved");
-    }
+    buildDefaultLayout(host->scr);
+    layoutScreen(host->scr, host->scr.bounds, host->scr.scale);
+    UI_LOG_INFO("[screen] demo ready: areas=%d splits=%d (2 system splitters, blank areas)",
+                (int)host->scr.areas.size(), (int)host->scr.def.splits.size());
     app->setContentData(host);
-    setPrimaryScreen(&host->scr);   // 主 Screen：共享模式的目标（悬浮窗宿主据此绑定）
-    screenShareLog(host->scr, "demo primary ready");
-    logSafeInset(app, host->scr.bounds, "init");   // P3.6 安全区 inset 参与初始布局日志
+    setPrimaryScreen(&host->scr);   // 底内容层主 Screen（共享模式/诊断入口的目标）
 }
 
 void screenDemoShutdown(AppWindow* app) {
     DemoHost* host = hostOf(app);
     if (!host) return;
-    saveIfDirty(*host, "demo layout saved on shutdown");
     if (primaryScreen() == &host->scr) setPrimaryScreen(nullptr);
-    clearUndo();                // P3.4：Screen 销毁前清空命令栈（防悬垂 Screen/Area 指针）
+    clearUndo();                // 宿主销毁前清空 undo 栈（防悬垂 Screen/Area 指针）
     screenShutdown(host->scr);
     delete host;
     app->setContentData(nullptr);
@@ -147,16 +92,11 @@ void screenDemoUpdate(AppWindow* app, Input& in) {
     DemoHost* host = hostOf(app);
     if (!host) return;
     const Rect b = contentBounds(app);
-    if (!sameRect(b, host->scr.bounds)) {
-        logSafeInset(app, b, "bounds change");
-        layoutScreen(host->scr, b, app->ctx.scale);
-    }
-    // 触摸触点表（多指）：每根触点独立 PointerEvent（id 偏移），与鼠标主指针并存
+    if (!sameRect(b, host->scr.bounds)) layoutScreen(host->scr, b, app->ctx.scale);
     Vec2 tp[kTouchMaxContacts];
     unsigned long long ti[kTouchMaxContacts];
-    int tn = app->touchContacts(tp, ti, kTouchMaxContacts);
+    const int tn = app->touchContacts(tp, ti, kTouchMaxContacts);
     screenUpdate(host->scr, in, app->ctx.scale, app->frameDt(), tp, ti, tn);
-    if (in.mouseReleased(0)) saveIfDirty(*host, "demo layout saved after drag");
 }
 
 void screenDemoRender(AppWindow* app, RenderDevice* dev) {

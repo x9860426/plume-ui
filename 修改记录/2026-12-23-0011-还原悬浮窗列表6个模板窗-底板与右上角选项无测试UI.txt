@@ -1,0 +1,19 @@
+一句话：找到真正入口了——截图是主界面 MainPreview 的「悬浮窗列表 · 全部」（数据源 = WINDOW_CONFIGS 静态表 + 动态注册）。在 WindowConfig.h 的 WINDOW_CONFIGS 还原 6 个模板窗（float_ball/dock_lr/dock_tb/side_settings/debug/tilt_page），handler 统一用空处理器 handler_tpl_panel，只显示系统 Chrome 的底板 + 标题栏 + 右上角选项（关闭/折叠/固定/悬浮球等），不带测试 UI；warning 本来还在表里。
+
+改动：
+- src/ui/win/WindowConfig.h（319→365 行）：在 debug_settings 前追加 6 条：
+  - float_ball「悬浮球」380×300：DRAGGABLE|RESIZABLE|FLOATING|HAS_CLOSE|HAS_FLOAT_BALL|HAS_FIX_SIZE
+  - dock_lr「停靠-LR」420×340：DRAGGABLE|FLOATING|HAS_CLOSE|DOCK_HORIZONTAL → 列表归「停靠」
+  - dock_tb「停靠-TB」420×340：DRAGGABLE|FLOATING|HAS_CLOSE|DOCK_VERTICAL → 归「停靠」
+  - side_settings「侧边设置」480×380：DRAGGABLE|FLOATING|HAS_CLOSE
+  - debug「调试」300×280：DRAGGABLE|RESIZABLE|FLOATING|HAS_CLOSE|HAS_COLLAPSE|HAS_FIX_SIZE|HAS_FLOAT_BALL|MULTI_INSTANCE，titleBarH=32，dynamicTitle=true，字 13/钮 20，底 240
+  - tilt_page「3D 倾斜页面」520×460：DRAGGABLE|FLOATING|HAS_CLOSE，ANCHOR_CENTER
+  全部 LAYER_DEV、CLOSE_BUTTON_ONLY、handlerName="handler_tpl_panel"、无遮罩。
+- src/ui/win/HandlerRegistry.cpp：注册 g_handlers.registerHandler("handler_tpl_panel", WinHandler{})（空处理器 = 不画内容、不接点击；底板/标题栏/按钮由 LayerStack chrome 统一画）。
+- 保留上一轮在 ModPage_Tpl_WinTpl.cpp 的 kWindowPresets 7 项（可视化编辑页【模板】面板，同口径只含底板+窗口按钮）。
+
+验证：
+- Release 重编 0 error / 0 warning；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION。
+- 未编译 Debug；未 commit、未 push。
+
+结果：主界面悬浮窗列表由 17 项 → 23 项（工具组多了 悬浮球/侧边设置/调试/3D倾斜页面，新增「停靠」组 2 项；警告 warning 原本就在）。

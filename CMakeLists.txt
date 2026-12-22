@@ -56,9 +56,6 @@ else()
     target_compile_definitions(lua54 PRIVATE LUA_USE_POSIX)
 endif()
 
-add_library(tinyxml2 STATIC "${DEPS}/tinyxml2/tinyxml2.cpp")
-target_include_directories(tinyxml2 PUBLIC "${DEPS}/tinyxml2")
-
 # P0-A 换成熟生态：FreeType 2.13.3（字体光栅，FTL/BSD；deps/freetype-src 源码静态编译进 ui_engine）
 # 只开内置 CFF/TTF/SFNT 驱动：关 zlib/bzip2/png/harfbuzz/brotli 外部依赖（字体文件已是本地内存，不走压缩包/网络）
 set(FT_DISABLE_ZLIB TRUE CACHE BOOL "" FORCE)
@@ -79,13 +76,10 @@ set(UI_ENGINE_INCLUDE_DIRS
     "${SRC}/core"
     "${SRC}/platform"
     "${SRC}/platform/iface"
-    "${SRC}/game"
-    "${DEPS}/stb-src"
     "${DEPS}/stb"
     "${DEPS}/cgltf"
     "${DEPS}/nlohmann_json-src/single_include"
     "${DEPS}/glad/include"
-    "${DEPS}/tinyxml2"
     "${DEPS}/freetype-src/include"
     "${CMAKE_BINARY_DIR}/freetype-build/include"
     "${VCPKG_ROOT}/include")
@@ -124,6 +118,7 @@ set(UI_ENGINE_WIN_SYSTEM_SOURCES
     "${SRC}/ui/win/TextInputSystem.cpp"
     "${SRC}/ui/win/SandboxSystem.cpp"
     "${SRC}/ui/win/TouchSystem.cpp"
+    "${SRC}/ui/win/OrbMenuSystem.cpp"
 
     "${SRC}/ui/win/WindowButtons.cpp"
     "${SRC}/ui/win/KeyRouter.cpp"
@@ -176,11 +171,10 @@ if(TARGET freetype)
     target_link_libraries(ui_engine PUBLIC freetype)   # P0-A：Font.cpp 字体光栅走 FreeType（静态库）
 endif()
 target_link_libraries(ui_engine PUBLIC
-    glad_gl_core lua54 tinyxml2 glfw OpenGL::GL z ${WX_PLATFORM_LIBS})
+    glad_gl_core lua54 glfw OpenGL::GL z ${WX_PLATFORM_LIBS})
 
 file(GLOB_RECURSE BUSINESS_APP_SOURCES CONFIGURE_DEPENDS
-    "${SRC}/app/*.cpp"
-    "${SRC}/game/*.cpp")
+    "${SRC}/app/*.cpp")
 
 file(GLOB BUSINESS_WIN_SOURCES CONFIGURE_DEPENDS
     "${SRC}/ui/win/*.cpp")
@@ -226,9 +220,7 @@ add_custom_target(sync_runtime_assets ALL
             "${CMAKE_CURRENT_SOURCE_DIR}/themes" "${CMAKE_BINARY_DIR}/themes"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/res" "${CMAKE_BINARY_DIR}/res"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/scripts" "${CMAKE_BINARY_DIR}/scripts"
-    COMMENT "同步 assets / themes / res / scripts（每次构建）"
+    COMMENT "同步 assets / themes / res（每次构建）"
     VERBATIM)
 add_dependencies(plume_ui sync_runtime_assets)
 
@@ -262,12 +254,6 @@ target_link_directories(ticker_test PRIVATE "${WX_EXTLIB_DIR}")
 target_link_libraries(ticker_test PRIVATE plume_business)
 set_target_properties(ticker_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${TEST_OUT_DIR}")
 
-# 脚本侧节拍接口自测（LuaHost + core::ticker）：ticker.now/dt/every/after 与脚本自写计数器
-add_executable(lua_beat_test "${CMAKE_CURRENT_SOURCE_DIR}/tools/lua_beat_test.cpp")
-target_include_directories(lua_beat_test PRIVATE "${SRC}" "${SRC}/core")
-target_link_directories(lua_beat_test PRIVATE "${WX_EXTLIB_DIR}")
-target_link_libraries(lua_beat_test PRIVATE plume_business)
-set_target_properties(lua_beat_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${TEST_OUT_DIR}")
 
 # 掉落物液体推力自测：流动水能推走掉落物，推力值与玩家同一个 physLiquidPush
 

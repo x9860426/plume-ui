@@ -53,6 +53,7 @@ struct FramePacket {
         uint8_t pageOn = 0;
         uint8_t fsaa = 0;                              // Present：全屏抗锯齿（FSAA）开关快照
         float fstr = 1.0f;                             // Present：FSAA 强度快照（0..1 混合比例）
+        float cmR = 0.0f, cmW = 0.0f, cmH = 0.0f;      // Present：窗口外角圆角遮罩快照（半径/窗口逻辑宽高；0=无）
         float pInv[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         uint32_t texId = 0; int texW = 0, texH = 0;    // CreateTex
         uint32_t pixOff = 0, pixLen = 0;               // CreateTex 像素池切片

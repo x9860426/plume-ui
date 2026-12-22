@@ -1,0 +1,32 @@
+一句话：按维护者要求清理「游戏/Lua 宿主」与「模组详细编辑页」残留，保留 PNG 资源（assets 未动）与可视化 UI 编辑页（mod_page 开发引擎：页面库 + 布局编辑 + 属性面板 + 沙盒画布 + 图形/字体设置窗）。
+
+已删除（游戏 / Lua 运行时宿主）：
+- src/game/（LuaHost.h/.cpp，玩家/模组脚本宿主）
+- src/ui/win/LuaWindowRegistry.h/.cpp、WinHandlers_LuaWindow.cpp（ui.window.register / handler_lua_window）
+- scripts/（core/20_theme.lua、30_file_edit.lua 脚本层）；CMake 去掉 scripts 同步与 src/game 源/包含目录
+- tools/lua_beat_test.cpp、fluid_probe.cpp、fluid_test.cpp、drop_push_test.cpp、gen_block_textures.py、gen_float_i_1.py、float_i_1.generated.lua；CMake 去掉 lua_beat_test 目标；清 0-Release 的 lua_beat_scripts / lua_beat_test.dir / tests\lua_beat_test.exe
+- HandlerRegistry.cpp 摘除 handler_lua_window 注册；WinHandlers.h 摘除 renderLuaWindow/clickLuaWindow/hoverLuaWindow/setLuaWindowEventSink 声明
+- 说明：lua54 源码库保留（deps/lua-5.4 由备份恢复、CMake 重新接回）——可视化编辑页的控件元数据（controls.lua）与页面表（pages/*.lua）解析仍走 ControlMeta_Lua.cpp / ModPage_LuaDoc.cpp 自带 lua_State，不属游戏宿主
+
+已删除（模组详细编辑页 = 模组/标准方块/道具/3D 编辑）：
+- ModEdit_Common/Doc/Frame/ItemModel/Render/RenderItem/RenderLook.cpp、WinHandlers_ModEdit.h/.cpp
+- 死代码：WinHandlers_Saves.cpp（创建世界存档表单，handler 随体素世界早已剥离、无注册）
+- WinHandlers.h 摘除 renderModEdit/clickModEdit/hoverModEdit/dragModEdit/releaseModEdit/wheelModEdit/updateModEdit/modPageEditClosed/modEditResetPage/modEditSetType/modEditSetWorkspace/modEditSetCard 声明
+- ModPage_Types.h 删字段 editOpen
+- ModPage_Interact_Click.cpp：删左侧条「离开编辑页」分支、删新建/点击内容卡片进编辑页（改为提示「模组内容编辑已删除」）、删 clickModPage 的 editOpen 转发
+- ModPage_Interact_Drag.cpp：删 drag/release/wheel 的 editOpen 转发
+- ModPage_Interact_Hover.cpp：删 hover 的 editOpen 转发
+- ModPage_Interact.cpp：删 update 的 updateModEdit 推进
+- ModPage_Render.cpp：删 renderModEdit 整页接管分支；modPageEditClosed 仅保留清缓存
+- ModPage_Api.cpp：删右键吞掉的 editOpen 判断
+- tools/check_rules_whitelist.txt：删 WinHandlers_LuaWindow.cpp / ModEdit_Common.cpp 两行
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条，白名单 51→49 行）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True。
+- assets/images 等 PNG 资源全程未动。
+- 未编译 Debug；未 commit、未 push。
+
+仍待下一批（模组内容数据，耦合页面库卡片/图标缩略图，需细拆）：
+- src/app：ContentRegistry.*（方块/物品/Block3D/模组效果，约 58KB）、ItemModel.*、GlbPreview.*、FaceTextures.*、HandAnim.h、IsoIcon.*
+- src/ui/win：ModPage_ModMeta.cpp、ModPage_Mods.cpp（模组清单/启停/计数）、WinHandlers_Graphics_Model.cpp 里的「模组参数」设置页、ModPage_Geom/ItemRender/PageOps/Interact_Click 中引用 content::/IsoIcon 的模组条目网格与缩略图、ModPage_Font.cpp/Resolve 等仅为模组条目服务的分支、WinHandlers_ModFile.cpp（模组文件树面板）
+- src/app/AppWindow.cpp 注释里的「游戏画面」字样

@@ -1,0 +1,30 @@
+一句话：功能悬浮球绘制段整段重写——盘面改白、球体改平涂墨黑、图标/光钮按对比配色，去掉发灰的旧调色板
+
+原因：用户反馈「绘制有问题，灰色」，要求绘制也完全重写（不是只重写交互）。
+根因：旧调色板把盘面取 cardBg1（默认亮主题 #E0E0E0 = 灰）再向 text 压 6% → 盘面 #d2d2d2 灰盘；
+      球体取 text(#333) 再叠 20% 页面色径向提亮 → 中心 #5a5a5a 灰球；图标跟着用 text 也是灰。
+
+改动：
+- src/ui/win/OrbMenuSystem.cpp · makeOrbPalette（整块重写）：
+  · plate = surfaceCard(t)（系统卡片面单源：亮主题纯白 #fff / 暗主题 #232528）；plateRim = mix(plate, text, 0.10)
+  · glyph/hover = pickContrast(plate, text, bg1)（亮主题 #333 / 暗主题 #e6e8eb）
+  · puck = accent、puckRim = accent2、puckGlyph = pickContrast(accent, btnText, bg1)
+  · ink = mix(bg1, uiShadowColor(1), 0.92) 墨黑（亮暗主题都不反转）；onInk/gloss = uiInverseColor(1) 白；accent = t.accent
+  · 删旧字段 plateCore/inkLit/ballRim/ballRing/pulse/stroke
+- src/ui/win/OrbMenuSystem.cpp · 绘制整段重写：
+  · renderPlate：fillRadialDiscWithHole 用 pal.plate + plateOpacity；新增盘沿描边只画没被洞咬掉的外圆弧（cosφ 余弦定理求交点半角，drawArc 模式 7）
+  · renderItems：白 PNG × glyph 染色；hover 圆 = glyph 低透明；active 槽位不画（由光钮承载）
+  · renderPuck：accent2 外圈 → accent 本体 → 呼吸白光（gloss）→ active 图标（puckGlyph）
+  · renderBall：drawShadow 投影（仅活跃态）→ 平涂墨黑 fillCircle（去径向提亮/偏高光）→ 顶部极轻白微光(0.05) → 折叠 accent 细环 → 展开态白内环 → 折叠脉冲环 → 三横线→×（同旧动画，白色）
+  · renderCoach / renderToast：补投影；底 ink、边 accent、字 onInk；泡泡位置/淡出逻辑不变
+- src/ui/win/OrbMenuSystem.h · OrbMenuConfig 渲染字段重排：删 ballBorderPx/Alpha、ballLitMix、highlight*、haloScale、plateEdgeAlpha/Mix/Ink；
+  新增 ballShadowAlpha/Blur/Dy、ballRimPx/Alpha、ballGlossAlpha、haloRadiusRatio、plateOpacity、plateRimMix/Px/Alpha（数值仍集中 makeOrbMenuConfig）
+
+验证：
+- Release 增量编译 EXIT=0，0 error 0 warning（0-Release\build_orb_draw.log）；check_rules PASS（违规 0）；
+- 冒烟：默认 4s alive=True resp=True 无 [E]；--orbopen 4s alive=True resp=True，日志 [orb] expand，无 [E]/VIOLATION；ui_core_test 未改动仍 4/36（上轮 ran，本轮未改逻辑）。
+- 未编 Debug；未肉眼验收（观感请用户开 0-Release\Plume-UI.exe / --orbopen 看）；未 commit、未 push。
+
+遗留：
+- 图标颜色：亮主题白盘配 #333（正文色）图标，不是白图标；若用户要的是「深色盘 + 白图标」，改 makeOrbPalette 的 plate/glyph 两行即可（单源）。
+- 洞边/盘沿为三角形网格 + SDF 弧描边；若要求洞边也做 SDF 软边，需要给渲染器新增 SDF 模式（GL/VK 两套着色器 + 重生成头文件），本轮未动。

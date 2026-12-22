@@ -104,75 +104,6 @@ void drawWIPageCard(RenderDevice* dev, modpage::State& st, const Rect& card,
 //   每一段单独看：几何一律从 itemXxxRect() 派生，段里不另算。
 // ============================================================
 
-// 右上角工作区下拉（按钮 + 展开列表）：模组设置页与卡片网格两处都要画，只此一份
-void drawItemWsDrop(RenderDevice* dev, WindowInstance& win, modpage::State& st,
-                         bool asWrite, float alpha) {
-    using namespace modpage;
-    const float s = g_uiCtx.scale;
-    const Color bg = modpage::g_boxColor;
-    const Color fg = modpage::g_fgColor;
-    const Rect area = itemArea(win);
-
-    const Rect wsBtn = itemWSDropRect(area);
-    if (wsBtn.size.x > 40.0f * s && wsBtn.size.y > 8.0f * s) {
-        const bool hov = st.hoverWSBtn;
-        drawRoundedRect(dev, wsBtn,
-                        Color(fg.r, fg.g, fg.b, (st.wsDropOpen ? 0.16f : 0.09f) * alpha),
-                        6.0f * s);
-        drawRoundedBorder(dev, wsBtn,
-                          Color(fg.r, fg.g, fg.b,
-                                (st.wsDropOpen ? 0.30f : (hov ? 0.20f : 0.14f)) * alpha),
-                          1.0f * s, 6.0f * s);
-        // 文案：▼ + 当前工作区名。**只用字体里真有的字形**（预热表：✕⚠▼▲◀•…）；
-        // ▾(U+25BE) / △(U+25B3) 字体里没有，会显示成豆腐块 —— 用户看到的「乱码」就是这个。
-        const std::string label = asWrite ? std::string(u8"▼ 内核框架")
-                                          : (std::string(u8"▼ ") + wsLabel(st));
-        // 文字矩形左右各留 10 内边（用户「太靠边了」）：按钮底框不缩，只缩文字可用区，
-        // 否则 ▼ 三角形贴左描边、中文天头贴右描边，一眼就是没留白。
-        const Rect txtR(Vec2(wsBtn.pos.x + 10.0f * s, wsBtn.pos.y),
-                        Vec2(std::max(0.0f, wsBtn.size.x - 20.0f * s), wsBtn.size.y));
-        wctl::drawTextScaled(dev, g_uiCtx.font, label.c_str(), txtR,
-                             Color(fg.r, fg.g, fg.b, (st.baseWS == 0 ? 0.90f : 1.0f) * alpha),
-                             kItemWSRowPx * s, 0);
-    }
-    // 展开列表：最后画，盖住下面的类型标签与卡片
-    if (st.wsDropOpen) {
-        const int n = asWrite ? 1 : 1 + (int)st.wsMods.size();
-        const Rect list = itemWSListRect(area, n);
-        drawRoundedRect(dev, list, Color(bg.r, bg.g, bg.b, 0.94f * alpha), 8.0f * s);
-        drawRoundedBorder(dev, list, Color(fg.r, fg.g, fg.b, 0.26f * alpha),
-                          1.0f * s, 8.0f * s);
-        for (int i = 0; i < n; i++) {
-            const Rect row = itemWSItemRect(area, i);
-            const bool sel = (st.baseWS == i);
-            if (sel || i == st.hoverWS)
-                drawRoundedRect(dev, Rect(Vec2(row.pos.x + 3.0f * s, row.pos.y),
-                                          Vec2(std::max(0.0f, row.size.x - 6.0f * s),
-                                               row.size.y)),
-                                Color(fg.r, fg.g, fg.b,
-                                      (sel ? 0.16f : 0.10f) * alpha), 4.0f * s);
-            std::string txt;
-            if (i == 0) {
-                txt = std::string(u8"内核框架");
-            } else {
-                const int k = i - 1;
-                txt = (k < (int)st.wsMods.size())
-                          ? std::string(u8"开发引擎：") + st.wsMods[(size_t)k]
-                          : std::string(u8"开发引擎");
-            }
-            // 下拉项文字同样留 12 内边（与按钮的 10 内边同口径，避免展开后文字比按钮更贴边）
-            wctl::drawTextScaled(dev, g_uiCtx.font, txt.c_str(),
-                                 Rect(Vec2(row.pos.x + 12.0f * s, row.pos.y),
-                                      Vec2(std::max(0.0f, row.size.x - 24.0f * s),
-                                           row.size.y)),
-                                 Color(fg.r, fg.g, fg.b,
-                                       (sel ? 1.0f : (i == st.hoverWS ? 0.94f : 0.78f))
-                                           * alpha),
-                                 kItemWSRowPx * s, 0);
-        }
-    }
-}
-
 // 左侧栏：一块淡玻璃 + 页签按钮（【页面】页两枚 / 【道具】页五枚，表由 baseTab* 决定）
 void drawItemSidePane(RenderDevice* dev, WindowInstance& win, modpage::State& st,
                            bool asWrite, float alpha) {
@@ -194,9 +125,8 @@ if (side.size.x > 2.0f * s && side.size.y > 2.0f * s) {
     const int nTab = asWrite ? wiTabCount() : baseTabCount(st);
     for (int i = 0; i < nTab; i++) {
         const Rect t = itemTabRect(area, i);
-        const int  tabAt = asWrite ? i : baseTabAt(st, i);
-        const bool sel = asWrite ? (st.wiSel == i)
-                                 : (tabAt < 0 ? st.baseModPage : (!st.baseModPage && st.baseTab == tabAt));
+        const int  tabAt = i;
+        const bool sel = asWrite ? (st.wiSel == i) : (st.baseTab == tabAt);
         const bool hov = asWrite ? (st.hoverWiSel == i) : (st.hoverBaseTab == i);
         drawRoundedRect(dev, t,
                         Color(fg.r, fg.g, fg.b,
@@ -228,22 +158,16 @@ float drawItemContentHead(RenderDevice* dev, WindowInstance& win, modpage::State
     // 开发引擎的模组设置页 = 「模组 · 编辑模组：xxx」
     const std::string titleTxt = asWrite
         ? (std::string(u8"页面 · ") + wiTabLabel(st.wiSel))
-        : ((st.baseWS > 0 && st.baseModPage)
-               ? (std::string(u8"模组 · ") + wsFullName(st))
-               : (std::string(baseTabLabel(st, st.baseTab +
-                                              (st.baseWS > 0 ? 1 : 0))) + u8" · " + wsFullName(st)));
+        : std::string(baseTabLabel(st, st.baseTab));
     // 模组页右上角要让位给「模组新建 / 内核修改」切换：标题可用宽减掉那一整条
     // 右上角始终有一枚「工作区下拉」，标题同样让位（否则长名压到下拉上）
     // 右侧还有工具条（页面页 = 多选/删除/完成；道具页 = 多选族）时一并让位，
     // 否则标题会和按钮叠在一起（用户 2026-12-09：「多选择重叠文本」）。
-    const float dropReserve = (kItemWSBtnW + 12.0f) * s;
     const float barReserve = itemBarReservePx(st);
-    const float groupReserve = (st.baseWS > 0 && !asWrite && !st.baseModPage)
-        ? (kItemGroupW * 2.0f + kItemGroupGap + 12.0f) * s : 0.0f;
     wctl::drawTextScaled(dev, g_uiCtx.font, titleTxt.c_str(),
                          Rect(Vec2(cont.pos.x + 14.0f * s, cont.pos.y + 12.0f * s),
                               Vec2(std::max(0.0f, cont.size.x - 28.0f * s
-                                                    - dropReserve - barReserve - groupReserve),
+                                                    - barReserve),
                                    titleH)),
                          Color(fg.r, fg.g, fg.b, 0.90f * alpha), 15.0f * s, 0);
     const float sepY = cont.pos.y + 12.0f * s + titleH + 8.0f * s;
@@ -253,115 +177,7 @@ float drawItemContentHead(RenderDevice* dev, WindowInstance& win, modpage::State
     return sepY;
 }
 
-// 模组设置页（开发引擎第 0 枚页签「模组」）：模组自己的信息 / 启停 / 改名 / 封面
-//   返回 true = 这一页画完了（调用方直接收尾，不再画网格）
-bool drawModInfoPage(RenderDevice* dev, WindowInstance& win, modpage::State& st,
-                            const Rect& cont, bool asWrite, float alpha) {
-    using namespace modpage;
-    const float s = g_uiCtx.scale;
-    const Color fg = modpage::g_fgColor;
-    const ThemeColors& c = currentColors();
-
-    // ---- 模组设置页（开发引擎第 0 枚页签「模组」）----
-    // 用户 2026-12-09：「单独编辑模组」——模组自己的信息/启停/改名不混进内容类目，
-    // 独立占一页；内容类目（标准方块 / 道具 / 3D方块）各管自己的卡片网格。
-    if (!asWrite && st.baseWS > 0 && st.baseModPage) {
-        const Rect info = modInfoRect(cont);
-        if (info.size.y > 1.0f) {
-            drawRoundedRect(dev, info, Color(fg.r, fg.g, fg.b, 0.05f * alpha), 8.0f * s);
-            drawRoundedBorder(dev, info, Color(fg.r, fg.g, fg.b, 0.10f * alpha),
-                              1.0f * s, 8.0f * s);
-            const ModMeta& meta = modMeta(st);
-            int selfN = 0, coverN = 0;
-            modCounts(st, selfN, coverN);
-            const bool on = modEnabled(st);
-            const float tx = info.pos.x + 10.0f * s;
-            const Rect cv = modCoverRect(cont);        // 右侧 16:9 预览图（无图 = 虚线空槽）
-            const float tw = std::max(0.0f, (cv.size.x > 1.0f ? cv.pos.x - 8.0f * s
-                                                              : info.pos.x + info.size.x - 10.0f * s) - tx);
-            const float ty = info.pos.y + 10.0f * s;
-            wctl::drawTextScaled(dev, g_uiCtx.font, meta.name.c_str(),
-                                 Rect(Vec2(tx, ty), Vec2(tw, 18.0f * s)),
-                                 Color(fg.r, fg.g, fg.b, 0.94f * alpha), 14.0f * s, 0);
-            // 模组是统称：第二行只报版本与启停，不再有「材质包 / 方块包」这类类型
-            // 不用固定缓冲：版本号是用户填的自由文本，192 字节装中文时会被静默截断
-            const std::string line2 = std::string("v") +
-                (meta.version.empty() ? "0.1" : meta.version) +
-                u8" · " + (on ? u8"已启用" : u8"未启用");
-            wctl::drawTextScaled(dev, g_uiCtx.font, line2.c_str(),
-                                 Rect(Vec2(tx, ty + 22.0f * s), Vec2(tw, 14.0f * s)),
-                                 Color(fg.r, fg.g, fg.b, (on ? 0.80f : 0.55f) * alpha),
-                                 10.5f * s, 0);
-            const std::string line3 = u8"自有 " + std::to_string(selfN) + u8" · 覆盖 " +
-                                      std::to_string(coverN);
-            wctl::drawTextScaled(dev, g_uiCtx.font, line3.c_str(),
-                                 Rect(Vec2(tx, ty + 40.0f * s), Vec2(tw, 14.0f * s)),
-                                 Color(fg.r, fg.g, fg.b, 0.55f * alpha), 10.5f * s, 0);
-            // 简介（最多两行，meta.desc 里本来就不允许换行）
-            if (!meta.desc.empty()) {
-                wctl::drawTextScaled(dev, g_uiCtx.font, meta.desc.c_str(),
-                                     Rect(Vec2(tx, ty + 140.0f * s), Vec2(tw, 32.0f * s)),
-                                     Color(fg.r, fg.g, fg.b, 0.58f * alpha), 10.5f * s, 0);
-            }
-            // 启用/停用 + 改名/简介（几何与命中同源：modEnableBtnRect / modEditBtnRect）
-            const Rect en = modEnableBtnRect(cont);
-            const float enPx = wctl::textPxForCtrl(en.size.y);
-            if (on) wctl::drawBtnSecondary(dev, en, u8"停用模组",
-                                           st.modInfoHover == 0, alpha, enPx);
-            else    wctl::drawBtn(dev, en, u8"启用模组",
-                                  st.modInfoHover == 0, alpha, enPx);
-            for (int i = 0; i < 2; i++) {
-                const Rect b = modEditBtnRect(cont, i);
-                wctl::drawBtnSecondary(dev, b, i == 0 ? u8"改名" : u8"简介",
-                                       st.modInfoHover == 1 + i, alpha,
-                                       wctl::textPxForCtrl(b.size.y));
-            }
-
-            // ---- 右侧 16:9 预览图（暂时测试版：点图 = 系统选图换图）----
-            if (cv.size.x > 1.0f) {
-                drawRoundedRect(dev, cv, Color(fg.r, fg.g, fg.b, 0.06f * alpha), 6.0f * s);
-                const std::string& cpath = modCoverRel(st);
-                if (!cpath.empty()) {
-                    const ImageTex& txc = g_images.load(dev, cpath.c_str(),
-                                                        (int)(cv.size.x * 2.0f));
-                    if (txc.ok()) {
-                        g_images.draw(dev, txc, cv, 0.96f * alpha, Color(1, 1, 1, 1));
-                    } else {
-                        wctl::drawTextScaled(dev, g_uiCtx.font, u8"图读不出来",
-                                             cv, Color(c.danger.r, c.danger.g, c.danger.b,
-                                                       0.85f * alpha), 10.5f * s, 1);
-                    }
-                } else {
-                    wctl::drawTextScaled(dev, g_uiCtx.font, u8"点这里选预览图",
-                                         cv, Color(fg.r, fg.g, fg.b,
-                                                   (st.modCoverHover ? 0.85f : 0.45f) * alpha),
-                                         10.5f * s, 1);
-                }
-                drawRoundedBorder(dev, cv,
-                                  st.modCoverHover
-                                      ? Color(c.accent.r, c.accent.g, c.accent.b, 0.70f * alpha)
-                                      : Color(fg.r, fg.g, fg.b, 0.16f * alpha),
-                                  1.0f * s, 6.0f * s);
-                if (st.modCoverHover) {          // 悬停：左上角提示这图能换
-                    drawRoundedRect(dev, Rect(Vec2(cv.pos.x + 4.0f * s, cv.pos.y + 4.0f * s),
-                                              Vec2(52.0f * s, 16.0f * s)),
-                                    Color(0, 0, 0, 0.45f * alpha), 4.0f * s);
-                    wctl::drawTextScaled(dev, g_uiCtx.font, u8"换图",
-                                         Rect(Vec2(cv.pos.x + 4.0f * s, cv.pos.y + 5.0f * s),
-                                              Vec2(52.0f * s, 15.0f * s)),
-                                         Color(1, 1, 1, 0.92f * alpha), 10.0f * s, 1);
-                }
-            }
-        }
-        drawItemWsDrop(dev, win, st, asWrite, alpha);   // 模组页也要能切工作区
-        st.hits.itemNewRect = Rect{};
-        st.hits.itemCardRects.clear();
-        st.itemCardIds.clear();
-        st.itemCardTypes.clear();
-        return true;
-    }
-    return false;
-}
+// drawModInfoPage（模组设置页）已随模组清单删除
 
 // 网格上方横条：模组新建 / 内核修改分组（内核框架页整条不画），页面页工具条（多选 / 删除 / 完成）
 void drawItemGridChrome(RenderDevice* dev, WindowInstance& win, modpage::State& st,
@@ -372,31 +188,6 @@ void drawItemGridChrome(RenderDevice* dev, WindowInstance& win, modpage::State& 
     const ThemeColors& c = currentColors();
     const Rect area = itemArea(win);
 
-    // 模组页分组条：模组新建 / 内核修改（内核框架页整条不画，网格保持原位）
-    if (!asWrite && st.baseWS > 0) {
-        const Rect row = itemGroupRowRect(area);
-        if (row.size.x > 40.0f * s) {
-            const char* names[2] = { u8"模组新建", u8"内核修改" };
-            const int   nums[2]  = { modSelfCount(st), kernCount(st.baseTab) };
-            for (int i = 0; i < 2; i++) {
-                const Rect b = itemGroupBtnRect(area, i);
-                const bool sel = (st.baseGroup == i);
-                const bool hov = (st.hoverBaseGroup == i);
-                drawRoundedRect(dev, b,
-                                Color(fg.r, fg.g, fg.b,
-                                      (sel ? 0.16f : (hov ? 0.11f : 0.06f)) * alpha),
-                                6.0f * s);
-                drawRoundedBorder(dev, b,
-                                  Color(fg.r, fg.g, fg.b, (sel ? 0.30f : 0.12f) * alpha),
-                                  1.0f * s, 6.0f * s);
-                char lbl[64];
-                std::snprintf(lbl, sizeof lbl, u8"%s %d", names[i], nums[i]);
-                wctl::drawTextScaled(dev, g_uiCtx.font, lbl, b,
-                                     Color(fg.r, fg.g, fg.b, (sel ? 1.0f : 0.80f) * alpha),
-                                     kItemGroupPx * s, 1);
-            }
-        }
-    }
     // 【页面】页工具条（右对齐，画在标题行内）：
     //   常态「多选」；多选模式「删除选中(N)」「完成」（没选中就不出删除钮）。
     // 几何 = wiPageBarBox（点击与命中共用同一份，不靠渲染回写矩形）；按钮走系统控件。
@@ -483,14 +274,12 @@ void drawItemCardGrid(RenderDevice* dev, WindowInstance& win, modpage::State& st
     // 卡片：道具页 = cardsForTab（方块/道具/3D…）；页面页 = cardsForWiTab（wiPageList 数据源）
     std::vector<CardItem> cards;
     if (asWrite) cards = cardsForWiTab(st);
-    else         cards = cardsForTab(st);
+    // 模组内容页卡片（cardsForTab）已随 ContentRegistry 删除：非页面模式无卡片
     // 【+ 新建】固定在内核框架的第一位（用户 2026-11-23：「新建固定第一个」），
     // 开发引擎的「模组新建」组也保留它（用户 2026-12-09：「新建还原」）；
     // 「内核修改」组是只读条目，不出现新建。
-    const bool showNew = (asWrite || st.baseWS <= 0 || st.baseGroup == 0);
-    const int newSlot = showNew ? 0 : -1;
-    const int total = (showNew ? 1 : 0) + (int)cards.size();
-    if (!showNew) st.hits.itemNewRect = Rect{};
+    const int newSlot = 0;
+    const int total = 1 + (int)cards.size();
     const int rows = (total + perRow - 1) / perRow;
     const float totalH = (float)rows * stepY;
     const int tabKey = asWrite ? (100 + st.wiSel) : st.baseTab;
@@ -511,13 +300,6 @@ void drawItemCardGrid(RenderDevice* dev, WindowInstance& win, modpage::State& st
     st.hits.itemCardRects.clear();
     st.itemCardIds.clear();
     st.itemCardTypes.clear();
-    // 缩略图作用域：「模组新建」组读这个模组包，「内核修改」/内核框架读 engine/*
-    // 叠加层只在开发引擎里吃：内核修改组要看到「包对内核的覆盖结果」（=世界里的图）；
-    // 内核框架页是底层本体，显示也必须干净（用户 2026-12-10：「2 是分开的」）
-    const std::string thumbScope =
-        (!asWrite && st.baseWS > 0 && st.baseGroup == 0) ? wsModRel(st, st.baseWS)
-                                                         : std::string();
-    const bool thumbOverlays = (!asWrite && st.baseWS > 0);
     for (int idx = 0; idx < total; idx++) {
         const int col = idx % perRow, row = idx / perRow;
         const Rect c0(Vec2(gx + (float)col * (card + gap),
@@ -537,7 +319,7 @@ void drawItemCardGrid(RenderDevice* dev, WindowInstance& win, modpage::State& st
                                       Vec2(card, lblH)),
                                  Color(fg.r, fg.g, fg.b, 0.78f * alpha), 13.0f * s, 1);
         } else {
-            const int cIdx = showNew ? (idx - 1) : idx;   // 新建占第 0 格（不显示时条目从头排）
+            const int cIdx = idx - 1;   // 新建占第 0 格
             const CardItem& ci = cards[(size_t)cIdx];
             const bool isPage = (asWrite && st.wiSel == 1);
             if (isPage) {
@@ -574,23 +356,8 @@ void drawItemCardGrid(RenderDevice* dev, WindowInstance& win, modpage::State& st
                     const ImageTex& tx = g_images.load(dev, ci.icon.c_str(), (int)(ic.size.x * 2.0f));
                     if (tx.ok())
                         g_images.draw(dev, tx, ic, 0.96f * alpha, Color(1, 1, 1, 1));
-                } else if (ci.kind == 0) {
-                    // 没图标：即时算伪 3D 等距缩略图（与 61 保存的 saveIsoIconPng 同算法）
-                    const uint32_t iso = isoThumbForBlock(dev, ci.id, 64, thumbScope, thumbOverlays);
-                    if (iso) {
-                        const Color wc(1, 1, 1, 0.96f * alpha);
-                        Vertex vv[4] = {
-                            {Vec2(ic.pos.x, ic.pos.y), Vec2(0, 0), wc},
-                            {Vec2(ic.pos.x + ic.size.x, ic.pos.y), Vec2(1, 0), wc},
-                            {Vec2(ic.pos.x + ic.size.x, ic.pos.y + ic.size.y), Vec2(1, 1), wc},
-                            {Vec2(ic.pos.x, ic.pos.y + ic.size.y), Vec2(0, 1), wc},
-                        };
-                        const uint32_t idx6[6] = {0, 1, 2, 0, 2, 3};
-                        dev->drawTriangles(vv, 4, idx6, 6, iso, true);
-                    } else {
-                        drawNoThumb(ic, alpha);
-                    }
                 } else {
+                    // 模组内容缩略图（isoThumbForBlock / IsoIcon）已删除：统一画占位
                     drawNoThumb(ic, alpha);
                 }
                 // 卡片左下角：基础色小圆点（方块看 --@color，道具看图标色）
@@ -616,7 +383,7 @@ void drawItemCardGrid(RenderDevice* dev, WindowInstance& win, modpage::State& st
                                      Color(fg.r, fg.g, fg.b, 0.72f * alpha), namePx * s, 1);
                 // 右上角「⋯」：只在「内核框架」出现（模组页的条目还不可改，不给菜单）。
                 // 点它弹 page_menu：复制一份 / 复制 ID / 删除；点卡体仍是进编辑页。
-                if (st.baseWS <= 0) {
+                {
                     const Rect mr = itemCardMoreRect(c0);
                     const Color dotC(fg.r, fg.g, fg.b, 0.62f * alpha);
                     const float dot = 3.0f * s;
@@ -659,18 +426,10 @@ void drawItemCardGrid(RenderDevice* dev, WindowInstance& win, modpage::State& st
         }
     }
     if (cards.empty()) {
-        // 空态：告诉用户这一栏为何空（3、4 两档在 61 里就是待实现）
-        const bool modMode = (st.baseWS > 0) && !asWrite;
+        // 空态：告诉用户这一栏为何空
         const char* hint = asWrite
             ? u8"（这一栏还没有条目，点 + 新建）"
-            : (st.baseTab >= 3) ? u8"（内容待实现）"
-            : modMode
-                ? (st.baseGroup == 0
-                       ? u8"这个模组还没有自己的条目：点 + 新建（只写进本模组目录）"
-                       : u8"内核这一栏是空的")
-                : (st.baseTab == 2) ? u8"engine/3dblocks 里还没有 3D 方块"
-                : (st.baseTab == 1) ? u8"engine/items 里还没有道具"
-                                    : u8"engine/blocks 里还没有方块";
+            : u8"（内容编辑已删除）";
         wctl::drawTextScaled(dev, g_uiCtx.font, hint,
                              Rect(Vec2(gx + 8.0f * s, cy0 + stepY + 6.0f * s),
                                   Vec2(std::max(1.0f, gw - 16.0f * s), 20.0f * s)),

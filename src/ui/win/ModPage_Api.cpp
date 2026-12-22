@@ -34,16 +34,22 @@ Color* modPageBoxColorPtr() { return &modpage::g_boxColor; }
 Color* modPageFgColorPtr()  { return &modpage::g_fgColor; }
 
 // ============================================================
-// 与「新建」浮窗的交接（显式接口，见 WinHandlers.h）
+// 条目类型标签（标签条 / 提示文案共用）
 // ============================================================
-void modPageSetAddTarget(int region) {
-    modpage::g_addTarget = (region >= 0 && region < modpage::kRegionCount) ? region : 0;
+const char* modItemLabel(int itemId) {
+    switch (itemId) {
+    case 0: return u8"设置";
+    case 1: return u8"AI";
+    case 2: return u8"文件管理编辑";
+    case 3: return u8"文件";
+    default: return u8"条目";
+    }
 }
 
 void modPageAddItem(int region, int itemId) {
     WindowInstance* mp = g_layerStack.findWindowByConfig("mod_page");
     if (!mp || mp->disposed) return;
-    if (region < 0 || region >= modpage::kRegionCount) region = modpage::g_addTarget;
+    if (region < 0 || region >= modpage::kRegionCount) region = 0;
 
     modpage::State& st = mp->getState<modpage::State>();
     st.items[region].push_back(modpage::ModItem{ itemId, 0, -1, true });
@@ -69,47 +75,19 @@ void modPageSubmitDocClose(int action) {
     if (mp && !mp->disposed) mp->getState<modpage::State>().docClose.action = action;
 }
 
-void modPageSubmitFileOp(int slot, const std::string& path, int op) {
-    if (path.empty() || op < 0) return;
-    // 挂载点根（内核框架 / 编辑模组 / 下载模组）：菜单已把这几项画灰，这里再兜一道，
-    // 防止别处（快捷键、后续新入口）绕过菜单直接提交。
-    if (modFileIsMountRoot(path)
-        && (op == 2 || op == 3 || op == 4 || op == 6 || op == 7 || op == 8 || op == 9))
-        return;
-    WindowInstance* mp = g_layerStack.findWindowByConfig("mod_page");
-    if (!mp || mp->disposed) return;
-    modpage::State& st = mp->getState<modpage::State>();
-    st.fileOp.op = op;
-    st.fileOp.slot = slot;
-    st.fileOp.path = path;
-}
-
 void modPageSubmitFileDelete(int ok) {
     WindowInstance* mp = g_layerStack.findWindowByConfig("mod_page");
     if (mp && !mp->disposed) mp->getState<modpage::State>().fileDelete.ok = ok ? 1 : 0;
 }
 
 // ============================================================
-// 右键入口（handler.rightClick）：只在文件树页面里命中一行，弹出 file_menu
+// 右键入口（handler.rightClick）：文件树命中一行只锁定该行（供 Ctrl+C/X/V）
+// 文件/目录右键菜单（file_menu / file_menu_dir）已删除
 // ============================================================
 bool rightClickModPage(WindowInstance& win, const Vec2& m) {
     using namespace modpage;
     State& st = win.getState<State>();
-    if (st.editOpen) return true;   // 编辑页开着：本页没有右键菜单，这一下吞掉
-    resolveDocClose(st);
-    resolveFileOp(st, win);
-    resolveFileDelete(st);
-
-    // 【模组】页卡片：右键一张 → 模组卡菜单（设为工作区 / 启用停用 / 改名 / 改简介 / 复制目录名 / 多选 / 删除）
-    if (st.itemMode == 3) {
-        int part = 0;
-        const int idx = modCardHit(st, m, part);
-        if (idx == 0) { modcreate::open(); return true; }   // 新建卡右键 = 打开新建窗
-        if (idx > 0 && idx < (int)st.modCardDirs.size() && !st.modCardDirs[(size_t)idx].empty())
-            pageops::openModCardMenu(st.modCardDirs[(size_t)idx], m);
-        return true;
-    }
-
+    // 模组详细编辑页 / 模组文件树已删除（原 resolveDocClose/resolveFileDelete/模组卡右键）
     // 【页面】页卡片：右键一张 → page_menu（打开布局 / 重命名 / 复制一份 / 复制 ID / 多选 / 删除）。
     // 「更多」钮与右键同一条入口，菜单自己会收起别的菜单窗并钉落点。
     if (st.itemMode == 2 && st.wiSel == 1 && st.wiEditId.empty()) {
@@ -136,39 +114,8 @@ bool rightClickModPage(WindowInstance& win, const Vec2& m) {
         const int ai = shownItem(st, i);
         if (ai < 0) return false;
         ModItem& it = st.items[i][ai];
-        if (it.id != 2) return false;                 // 只有文件树页有右键菜单
-
-        std::string path;
-        bool isDir = false;
-        bool isRoot = false;
-        if (!rightClickModFilePanel(win, inner, m, it, ai, &path, &isDir, &isRoot)) return false;
-        // 文件 → 12 项（含在 1/2/3 分割区域打开）；目录 → 9 项（用户口径，没有那三项）
-        const int ci = FindWindowConfigIndex(isDir ? "file_menu_dir" : "file_menu");
-        if (ci < 0) return false;
-        const WindowConfig* fc = FindWindowConfigByIndex(ci);
-        if (!fc) return false;
-        // 同一时刻只留一枚文件菜单：文件/目录是两份配置（两个窗实例），不先收掉就会两枚重叠
-        // 配置索引从配置表查得后比较（零 id 字符串分派）
-        const int ciFile = FindWindowConfigIndex("file_menu");
-        const int ciDir = FindWindowConfigIndex("file_menu_dir");
-        for (WindowInstance* w : g_layerStack.allWindows()) {
-            if (!w) continue;
-            if (w->configIndex == ciFile || w->configIndex == ciDir) g_layerStack.closeWindow(w->id);
-        }
-
-        // 落点在建窗时就钉死（不能在 handler.render 里改 win.x：chrome 先画、锚点每帧重算）
-        const float mw = fc->defaultW * g_uiCtx.scale;
-        const float mh = fc->defaultH * g_uiCtx.scale;
-        const float sw = (float)g_uiCtx.winW, sh = (float)g_uiCtx.winH;
-        float px = m.x, py = m.y;
-        if (px + mw > sw) px = m.x - mw;                 // 靠右 → 向左翻
-        if (py + mh > sh) py = m.y - mh;                 // 靠下 → 向上翻
-        px = std::min(std::max(px, 0.0f), std::max(0.0f, sw - mw));
-        py = std::min(std::max(py, 0.0f), std::max(0.0f, sh - mh));
-
-        fileMenuSetTarget(i, path, isDir, isRoot);
-        g_layerStack.pendingOpenAt(ci, px, py);
-        return true;
+        if (it.id != 2) return false;
+        return false;                                 // 模组文件树面板已删除
     }
     return false;
 }
@@ -181,24 +128,8 @@ bool modPageClipboardOp(int op) {
     WindowInstance* mp = g_layerStack.findWindowByConfig("mod_page");
     if (!mp || mp->disposed) return false;
     using namespace modpage;
-    State& st = mp->getState<State>();
-    for (int i = 0; i < kRegionCount; i++) {
-        syncActive(st, i);
-        const int ai = shownItem(st, i);
-        if (ai < 0) continue;
-        ModItem& it = st.items[i][ai];
-        if (it.id != 2 || it.fileSel.empty()) continue;   // 只有文件树页且锁定了行才管
-        const bool isDir = modFileIsDirPath(it.fileSel);
-        if (op == 2) {
-            std::string notice;
-            modFilePasteToSel(it.fileSel, isDir, notice);
-            st.tip = notice;
-            return true;
-        }
-        modFileSetClip(it.fileSel, isDir, op == 1);
-        return true;
-    }
-    return false;
+    (void)op;
+    return false;                                     // 模组文件树剪贴板已删除
 }
 
 // 当前画板存档：只存「当前布局页」的元素 + 画布尺寸（数据与格式见上文 moddoc 段）。

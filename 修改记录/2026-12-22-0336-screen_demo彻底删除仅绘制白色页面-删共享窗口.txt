@@ -1,0 +1,18 @@
+一句话：screen_demo 底页代码彻底删光（ScreenDemo.cpp/.h 整文件删除），现在只绘制一个全白页面；顺带删掉已无内容的残留悬浮窗「共享窗口 screen_float」
+
+改动：
+- 删除 src/ui/screen/ScreenDemo.cpp / ScreenDemo.h（原 Screen 骨架空白页、3 Area/2 分割线宿主全部不再存在）。
+- src/app/AppContent.cpp：内置 "screen_demo" 改成极简白页处理器
+  whiteInit/whiteShutdown/whiteResize/whiteUpdate/whiteRender/whiteCollectText；
+  whiteRender 只做 drawRect(全窗口逻辑尺寸, 纯白 Color(1,1,1,1))，无任何布局/文本/交互。
+- 删除残留悬浮窗「共享窗口」：删 src/ui/screen/ScreenFloatWin.cpp/.h；
+  WinHandlers_BusinessConfig.cpp 去掉 include 与 screen::screenRegisterFloatingWindow() 调用；
+  UiMain.cpp 去掉 --floatsplit 参数/状态/触发与 ScreenFloatWin.h include。
+- 未动：Screen 骨架系统本体（ime_test 底页仍用 Screen/ScreenImeTest/SpaceImeTest）、main、ime_test。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS（违规 0 条）；ui_core_test 4/4、36 断言全过。
+- 冒烟：默认启动 4 秒 alive=True responding=True、无 [E]；
+  `--content screen_demo` 4 秒 alive=True responding=True、无 [E]、无 crash.log。
+- 预览页悬浮窗列表不再有「共享窗口」（动态注册已删）。
+- 未肉眼验收；未 commit、未 push。

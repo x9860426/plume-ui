@@ -18,10 +18,41 @@ namespace modpage {
 namespace {
 // 面板/底板淡色：预设里就地取色（不需要跟主题，画板是设计稿）
 static const Color kWPBase(0.965f, 0.970f, 0.978f, 1.0f);
+// 窗口模板（2026-12-22 重做）：每套 = 基础底板 + 右上角窗口选项（窗口功能按钮：最大/最小/关闭），
+// 原演示窗里的测试 UI 一律不带。尺寸沿用旧各窗默认尺寸（设计像素）。
+// WPC 字段：kind(3=交互) tpl shape name text x y w h fs al val idx seg col
+static const WPC kWCsBall[] = {
+    { 3, wctl::CTL_WINBTNS, 0, u8"窗口按钮", "", 272.0f, 10.0f, 96.0f, 28.0f, 0.0f, 0, 0.0f, 0, 0, Color(1, 1, 1, 1) },
+};
+static const WPC kWCsDockLR[] = {
+    { 3, wctl::CTL_WINBTNS, 0, u8"窗口按钮", "", 312.0f, 10.0f, 96.0f, 28.0f, 0.0f, 0, 0.0f, 0, 0, Color(1, 1, 1, 1) },
+};
+static const WPC kWCsWarning[] = {
+    { 3, wctl::CTL_WINBTNS, 0, u8"窗口按钮", "", 252.0f, 10.0f, 96.0f, 28.0f, 0.0f, 0, 0.0f, 0, 0, Color(1, 1, 1, 1) },
+};
+static const WPC kWCsDockTB[] = {
+    { 3, wctl::CTL_WINBTNS, 0, u8"窗口按钮", "", 312.0f, 10.0f, 96.0f, 28.0f, 0.0f, 0, 0.0f, 0, 0, Color(1, 1, 1, 1) },
+};
+static const WPC kWCsSideSettings[] = {
+    { 3, wctl::CTL_WINBTNS, 0, u8"窗口按钮", "", 372.0f, 10.0f, 96.0f, 28.0f, 0.0f, 0, 0.0f, 0, 0, Color(1, 1, 1, 1) },
+};
+static const WPC kWCsDebug[] = {
+    { 3, wctl::CTL_WINBTNS, 0, u8"窗口按钮", "", 192.0f, 10.0f, 96.0f, 28.0f, 0.0f, 0, 0.0f, 0, 0, Color(1, 1, 1, 1) },
+};
+static const WPC kWCsTiltPage[] = {
+    { 3, wctl::CTL_WINBTNS, 0, u8"窗口按钮", "", 412.0f, 10.0f, 96.0f, 28.0f, 0.0f, 0, 0.0f, 0, 0, Color(1, 1, 1, 1) },
+};
 } // namespace
-// 预设表已清空：9 个窗口模板（设置/关于/停靠/登录/警告/注册/侧边设置/调试）已删除，
-// 模板面板、待定放置等逻辑保留，之后重新填正确的模板数据即可。
-const WPreset kWindowPresets[] = {};
+// 窗口模板预设：底板（wiCreateWindowPreset 自动建）+ 右上角窗口选项（关闭等），不含测试 UI。
+const WPreset kWindowPresets[] = {
+    { u8"悬浮球",       "float_ball",    380.0f, 300.0f, kWCsBall,         (int)(sizeof(kWCsBall) / sizeof(kWCsBall[0])) },
+    { u8"停靠-LR",      "dock_lr",       420.0f, 340.0f, kWCsDockLR,       (int)(sizeof(kWCsDockLR) / sizeof(kWCsDockLR[0])) },
+    { u8"警告",         "warning",       360.0f, 220.0f, kWCsWarning,      (int)(sizeof(kWCsWarning) / sizeof(kWCsWarning[0])) },
+    { u8"停靠-TB",      "dock_tb",       420.0f, 340.0f, kWCsDockTB,       (int)(sizeof(kWCsDockTB) / sizeof(kWCsDockTB[0])) },
+    { u8"侧边设置",     "side_settings", 480.0f, 380.0f, kWCsSideSettings, (int)(sizeof(kWCsSideSettings) / sizeof(kWCsSideSettings[0])) },
+    { u8"调试",         "debug",         300.0f, 280.0f, kWCsDebug,        (int)(sizeof(kWCsDebug) / sizeof(kWCsDebug[0])) },
+    { u8"3D倾斜页面",   "tilt_page",     520.0f, 460.0f, kWCsTiltPage,     (int)(sizeof(kWCsTiltPage) / sizeof(kWCsTiltPage[0])) },
+};
 
 int wiWindowPresetCount() { return (int)(sizeof(kWindowPresets) / sizeof(kWindowPresets[0])); }
 const char* wiWindowPresetName(int idx) {
@@ -523,6 +554,4 @@ bool wiWTPreviewClick(State& st, const Vec2& m) {
 
 } // namespace modpage
 } // namespace ui
-
-
 

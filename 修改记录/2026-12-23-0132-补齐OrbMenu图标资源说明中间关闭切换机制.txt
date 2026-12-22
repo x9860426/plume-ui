@@ -1,0 +1,9 @@
+一句话：OrbMenu 图标「有的显示有的不显示」原因 = 工程 assets 里没有 images/orb 图标目录（旧版 6 张白色 PNG 没拷过来）；已从 其他\Plume-UI-\assets\images\orb 全部拷回 assets\images\orb（feedback/help/screenshot/setting/shop/video 6 张），构建自动同步到 0-Release\assets\images\orb。
+
+机制说明（代码位置）：
+- 图标：ORB_MENU_ITEMS 六项 icon 路径 = assets/images/orb/*.png，g_images.load 读取后按 pal.glyph 主题色染色画在环形槽位；当前选中项（active_）槽位不画图标，改由环上的光钮（主题色实心圆 puck，renderPuck）承载其图标。缺图标时 puck 只剩纯色圆、其它槽位空白 → 看起来有的有有的没有。
+- 中间球/关闭切换：renderBall 里三横线随展开量 oa 变化——上下两条绕球心转 ±45°、中间一条淡出，合成中间 ×；未展开时是三横线，展开时是 ×（黑圆中间关闭钮）。展开态点击中间黑圆（hitBall → 松开 setOpen(!open_)）即收起；点盘面 hitPlate 也收起；点菜单外只收起并透传一次点击（不吞下层 UI）。
+- 单击图标直接执行：设置→pendingOpen(game_settings)；其余 target 空→toast「已触发：xxx」。
+
+验证：Release 重编 EXIT=0；主界面冒烟 4 秒 alive=True 无报错；0-Release\assets\images\orb 6 张图标已就位。
+未编译 Debug；未 commit、未 push。

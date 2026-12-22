@@ -102,7 +102,7 @@ void beginCounterEdit(WindowInstance& win, State& st, const Row* rows, int i) {
         rr.set(rr.self, v);
     };
     g_winMgr.textInput().requestFocus(TEXT_OWNER_WINDOW, win.id, st.counterEdit);
-    bindKeypadTarget(false, &st.counterEdit, TEXT_OWNER_WINDOW, win.id);
+    bindKeypadTarget(&st.counterEdit, TEXT_OWNER_WINDOW, win.id);
     if (!g_layerStack.findWindowByConfig(KEYPAD_NUM_ID))
         g_winMgr.openWindow(KEYPAD_NUM_ID);
 }

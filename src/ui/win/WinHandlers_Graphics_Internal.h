@@ -264,12 +264,6 @@ extern const SettingsVariant kPlayerVariant;
 extern const PageDef PAGES_SANDBOX[];
 extern const SettingsVariant kSandboxVariant;
 int buildSandboxRows(Row* r, State& st, int page);
-// 模组参数（ESC 菜单 →「模组参数」，F3 开）：版式与设置页同一套（左页签 + 右行表），
-// 左边一页 = 一个模组（名字 + 状态/类型），右边 = 这个模组暴露给界面的参数。
-// 页表内容运行时扫 userdata/mods 生成，模组增删不用改代码、也不写死名字。
-extern SettingsVariant kModVariant;
-void refreshModPages();                      // 重扫模组清单，重建页表（清单没变就什么都不做）
-const std::string& modPageDir(int page);     // 第 page 页对应哪个模组目录（空 = 没这一页）
 extern const char* const MODE_LABELS[];
 extern const char* const THREAD_LABELS[];
 extern const char* const BACKEND_LABELS[];

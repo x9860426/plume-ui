@@ -1,0 +1,44 @@
+一句话：修复点击主界面底栏「设置」按钮崩溃（0xC0000005 ACCESS_VIOLATION）——handler_settings 误挂 gset::update 导致 WindowInstance::userData 类型混淆
+
+原因：用户发来崩溃报告截图 + 0-Release\crash.log（两次 22:33:51 / 22:37:34，rva=0x3EFFFB，READ target=0xffffffffffffffff）。
+根因链（nm 反查符号 + objdump 反汇编核对）：
+- rip 0x1403EFFFB 落在 ui::wctl::drawInput 的 `!value || !value[0]` 检查（cmp BYTE PTR [rdi],0），rdi=value=-1；
+- 调用者 0x1401E4845 = ui::settings::renderVariant 第一个 drawInput（设置模板窗「名称」框），value = settings::State::name.buf.c_str()；
+- renderVariant 里 `if (!s.init)` 被跳过（init 字节 = 0xFF）→ name.buf 指针没初始化，仍是 gset::State 的前 8 字节。
+- 根子：HandlerRegistry.cpp 的 "handler_settings" 注册把 update 槽填成了 updateGameSettings（= gset::update，取 getState<gset::State>()），
+  而该窗口渲染用 getState<settings::State>()；WindowInstance::userData 是单个 shared_ptr<void>，getState<T> 直接 static_pointer_cast，
+  两个类型抢同一块内存 = 类型混淆。gset::State 开头是 4 个 -1 int → init=true、name.buf._M_p=0xFFFFFFFFFFFFFFFF → drawInput 读 [value] 崩。
+- 触发条件：点击底栏「设置」开窗时鼠标仍按住 → WindowManager::onMouseMove 的 `if (anyButtonDown) return;` 让 hover 不跑
+  （hoverSettings 本会先建 settings::State）→ 下一帧 alpha≥0.001，updateAll 的 gset::update 先跑并建出 gset::State → renderAll 即崩。
+  `--open settings` 不崩是因为首帧无按键、hoverSettings 先建了 settings::State（gdb 断点已实证）。
+- 同一处误挂是移植时带过来的（20261217 备份起就在 handler_settings 上，handler_game_settings 一直没挂 update）。
+
+改动：
+- src/ui/win/HandlerRegistry.cpp · RegisterAllWindowHandlers · "handler_settings" 注册行：去掉 update 槽的 updateGameSettings，只留
+  renderSettings/clickSettings/hoverSettings/dragSettings/releaseSettings（其余字段默认 nullptr）；补注释说明 gset::update 不归它。
+- src/ui/win/WinHandlers_BusinessConfig.cpp · RegisterBusinessHandlers · "handler_game_settings" 注册行：update 槽补上
+  updateGameSettings（gset::update，取 gset::State，正是这扇 F4 设置窗 kPlayerVariant 的 State；恢复「全屏形态每帧钉几何」）。
+
+写代码前读（文件:行 + 签名）：
+- src/ui/win/HandlerRegistry.h:58 `struct WinHandler { ... WinUpdateFunc update = nullptr; ... }`
+- src/ui/win/HandlerRegistry.h:80 `void registerHandler(const char* name, const WinHandler& h) { funcs_[name] = h; }`
+- src/ui/win/WindowInstance.h:213-217 `template <typename T> T& getState() { if (!userData) userData = std::make_shared<T>(); return *std::static_pointer_cast<T>(userData); }`
+- src/ui/win/WinHandlers.h:567 `void updateGameSettings(WindowInstance& win, float dt);`
+- src/ui/win/WinHandlers_Graphics_Layout.cpp:63 `void update(WindowInstance& win, float) { State& st = win.getState<State>(); ... }`
+- src/ui/win/LayerStack.cpp:570 `if (h && h->update) h->update(*w, dt);`
+
+验证：
+- Release 重编（MinGW Makefiles，cmake --build 0-Release）：exit 0、零错误零警告（强制重编本次两个 TU 核过 warning 0 行）；
+  check_rules PASS 违规 0 条，合计违规 0。日志：0-Release\build_fix_settings_crash.log
+- 二进制核对（objdump）：RegisterAllWindowHandlers 已 0 处引用 updateGameSettings；RegisterBusinessHandlers 1 处（handler_game_settings）。
+- gdb 实测（重编后 exe）：`--open settings` 6 秒：updateGameSettings 命中 0 次、renderVariant 命中 51 次、无异常、crash.log 未新增；
+  `--open game_settings` 6 秒：updateGameSettings 命中 37 次（每帧）、无异常。
+- verify.ps1（0-Release\verify_fix_settings_crash.log）：进程存活 PASS / 窗口响应 PASS / 日志无 [E] PASS / 切后端 GL→VK PASS /
+  世界+切后端不崩 PASS；8 项 FAIL 为已知基线（engine/blocks、engine/models、engine/textures、engine/items、engine/icons、
+  VU 世界出图、.mod 业务通路、运行时页面窗 —— 沙盒时代陈旧检查，见 引擎模块清单.md §3）。
+- 未肉眼验收（需要用户点一次底栏「设置」按钮确认：窗口正常弹出、名称/语言输入框可点、不崩）；Debug 未编译。
+
+遗留：
+- 未改 getState<T> 本身（单 userData + static_pointer_cast 无类型校验，日后同类误挂还会静默类型混淆）；
+  本次按「改一处只动一处」只修接线，是否加类型校验待维护者定。
+- 用户原 crash.log 被 verify.ps1 第 6 步既定清理删掉；归档副本仍在 0-Release\errors\crash-20261221-223351.log、-223734.log。

@@ -1,0 +1,28 @@
+一句话：删掉旧 6 张手绘质感 PNG，换成本地矢量 SDF 重绘的 256×256 白色图标（脚本可重跑）
+
+原因：用户要求「这 6 个 png 删除掉换本地存储到 png，他们矢量图画的 256*256 更好」
+（旧 6 张：齿轮齿形不齐 / 购物车歪 / 气泡尾巴毛糙，且不可复现、无生成源）。
+
+改动：
+- 新增 tools/gen_orb_icons.py（纯标准库，风格同 tools/gen_ui_motion_icons.py）：
+  · 有向距离场（圆 / 胶囊 / 圆角盒 / 旋转圆角盒 / 多边形）+ 布尔并/减，4×4 超采样，RGBA8
+  · 256×256、纯白 RGB(255,255,255) + 透明底（白才能被 ImageSystem tint 乘算染主题色）
+  · 6 枚：setting 齿轮(8 齿+中心孔) / shop 购物车(梯形车斗+把手钩+双轮) /
+    video 摄像机(圆角机身+桥+镜头块) / screenshot 相机(机身+凸台+镜头环+闪光孔) /
+    feedback 聊天气泡(圆角气泡+尾巴+三点孔) / help 问号(圆弧钩+短竖+圆点)
+  · 预览图写到系统临时目录 orb_icons_preview.png（不混进 assets）
+- 覆盖 F:\0-Plume-UI\Plume-UI+\assets\images\orb\{setting,shop,video,screenshot,feedback,help}.png
+  与 0-Release\assets\images\orb\ 同名 6 张（旧文件被替换，无多余文件）。
+
+验证：
+- 6 张均 256×256 Format32bppArgb；RGB 全 255；包围盒：
+  setting (18,18)-(237,237)、shop (21,31)-(235,222)、video (34,80)-(233,175)、
+  screenshot (36,54)-(219,201)、feedback (28,38)-(227,229)、help (70,30)-(185,215)；
+  不透明像素 7302..27071，无贴边裁切。
+- 预览图目视：6 枚形状正确（齿轮/购物车/摄像机/相机/聊天气泡/问号）。
+- --orbopen 4s 冒烟：alive=True resp=True 无 [E]/VIOLATION/[图片失败]，日志 [orb] expand。
+- 未改 C++ 代码（不改 exe）；未 commit、未 push。
+
+遗留：
+- 改图标后重启 Plume-UI 生效（ImageSystem 按路径缓存，进程内不会热重载）。
+- 重生成命令：python tools\gen_orb_icons.py（约 18s）；改形状只动脚本里 6 个 icon_* 函数。

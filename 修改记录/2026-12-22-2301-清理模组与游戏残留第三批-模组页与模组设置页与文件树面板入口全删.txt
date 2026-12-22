@@ -1,0 +1,23 @@
+一句话：第三批清理——把模组页（itemMode==3 卡片网格/工具条）、模组设置信息页（drawModInfoPage）、模组文件树面板在渲染/点击/悬停/拖拽/右键/滚轮/剪贴板的入口全部摘掉；可视化编辑页（页面库+布局编辑）保留。
+
+改动：
+- ModPage_Render.cpp：删 drawModCard/drawModNewCard/drawModMode 整段（367-572）；删 itemMode==3 早退分支；删 resolveFileDelete/modFileTakeNotice 块；删 mi.id==2 的 renderModFilePanel 分支；drawItemMode 去掉 drawModInfoPage 分支（直接画网格）
+- ModPage_Interact_Click.cpp：删 clickModMode 整段与 hoverModMode 注释；删模组设置页点击分支（modEnabled/modSetEnabled/modMeta/换预览图 modCoverSet）；删 item.id==2 的 clickModFilePanel 分支；删 resolveDocClose/resolveFileDelete 与 itemMode==3 分支
+- ModPage_Interact_Hover.cpp：删 hoverModMode；删 itemMode==3 分支；删 it.id==2 hoverModFilePanel；模组设置卡 modCoverRect 悬停改 false
+- ModPage_Interact_Drag.cpp：删 itemMode==3 的 drag/wheel 分支
+- ModPage_ItemRender.cpp：删 drawModInfoPage 整段（256-364）
+- ModPage_Api.cpp：删 resolveDocClose/resolveFileDelete、itemMode==3 右键模组卡菜单、文件树 rightClickModFilePanel；modPageClipboardOp 改直接 return false
+- ModPage_Chips.cpp：wsModNames 改返回空（原扫 userdata/mods 调 modFileListChildDirs）
+- WinHandlers_PageOps.cpp：modMetaSet/SetDir/modMoveManyToTrash/modsRescan/modMetaOfDir/modSelHas/modSelToggle 调用改惰性默认值（模组改名/删除/切工作区/多选不再动作，提示「模组清单已删除」）
+- WinHandlers_Graphics_Model.cpp：refreshModPages/rowsModParams 里 modMetaOfDir 改默认空 ModMeta
+- 误删恢复：ModPage_Card.cpp 删后链接报缺 itemArea/itemTabRect/baseTab*/baseSel*/itemCard* 等页面库几何 → 从备份恢复 ModPage_Card.cpp（保留模组卡片几何与页面库几何）
+- ModRemovedCompat.cpp 仍保留（ModPage_Card 的 modMeta/modCoverAbs/modMetaSetDir/modsDirRel 等仍有引用）
+
+验证：
+- Release 重编 EXIT=0（0 error / 0 warning）；check_rules PASS（违规 0）；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION。
+- PNG：assets 下 508 个未动。
+- 未编译 Debug；未 commit、未 push。
+
+剩余（后续可再收）：
+- ModRemovedCompat.cpp 兼容空实现（33 个函数）仅剩 ModPage_Card/PageOps 少量引用；ModPage_Types.h 里 ModMeta/ModRow/ModGrid/State 的 mod* 缓存字段、WinHandlers_ModPage.h 对应声明未清；ModPage_Card.cpp 内 modCoverSet 等模组封面逻辑仍在。
+- 文案残留：AppWindow.cpp 注释「游戏画面」、WinHandlers_Graphics_Model 注释「模组参数」等。

@@ -1,0 +1,24 @@
+一句话：整包删除 file_menu（文件操作）、file_menu_dir（文件夹操作）、image_editor（图片编辑器）三个残留悬浮窗；page_menu（页面操作）与 mod_page（全屏·1 开发引擎）按用户确认保留
+
+改动：
+- WindowConfig.h：删 3 个静态条目（image_editor / file_menu / file_menu_dir），静态表 17 → 14。
+- HandlerRegistry.cpp：删 handler_file_menu、handler_image_editor 注册。
+- 删除实现文件（src/ui/win）：WinHandlers_FileMenu.cpp、WinHandlers_ImageEditor.cpp。
+- WinHandlers.h：删 fileMenuSetTarget/renderFileMenu/clickFileMenu/hoverFileMenu 声明、
+  modPageSubmitFileOp 声明、render/click/hover/drag/releaseImageEditor 声明；
+  更新 rightClickModFilePanel 注释（右键只锁定行供 Ctrl+C/X/V）。
+- ModPage_Api.cpp：删 modPageSubmitFileOp；rightClickModPage 不再打开 file_menu/file_menu_dir，
+  文件树右键命中只调用 rightClickModFilePanel 锁定该行并吞点击；resolveFileOp 调用移除。
+- ModPage_FileOps.cpp：删 resolveFileOp（文件菜单新建/重命名/复制/粘贴/分区域打开那一整段落地逻辑）；
+  ModPage_Types.h 删 PendingFileOp 结构；WinHandlers_ModPage.h 删 resolveFileOp 声明；
+  ModPage_Interact_Click.cpp / ModPage_Render.cpp 删 resolveFileOp 调用。
+- ModEdit 贴图编辑区：删【编辑图片】按钮绘制（devBaseEditTexBtns_ 6 → 5、hover 范围 6 → 5、
+  ModEdit_Frame.cpp 删点击打开 image_editor 分支）。
+- 未删：page_menu（页面操作）、mod_page（全屏·1 开发引擎，牵连 45 个源码文件）、color_picker 等其余窗口。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS（违规 0 条）。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；
+  日志 `[preview] main page ready: tabs=2 windows(all=14) templates=24`。
+- 全工程 grep 已删窗口：代码零引用，仅剩 CtxMenu.h / WindowConfig.h 的历史注释提及。
+- 未肉眼验收；未 commit、未 push。

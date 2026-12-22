@@ -1,0 +1,17 @@
+一句话：main 预览页悬浮窗列表再压密成单行行卡；补上触摸单指滑动滚动（与悬浮窗触摸滚动同口径走 g_regions.scrollBy）
+
+改动（src/ui/MainPreview.cpp）：
+- 密集化：行卡 46→26dp 高、间距 5→3dp、内边距 8→5dp，改为单行三列（标题 | id·尺寸·拖缩·关闭方式[·介绍] | 层级），
+  字号 标题 11.5→10.5px / 副文 9→8.5px；页面留白 12→10dp、标题 13→12px/行高 22→20dp、选项 96×24→88×22dp；
+  模板卡最小宽 170→150dp、高 118→104dp、间距 10→8dp、内边距 8→6dp、名字行 18→16dp、圆角 9→7dp。
+- 触摸滑动：previewUpdate 读 in.lastPointerWasTouch()（Input.h:29）区分触摸：
+  触摸按下落在列表区 → 记待定（touchArmed/按下点/上次点/按下行号），不立刻开窗；
+  按住移动超过 kTapSlopDp=6dp → touchMoved=true，按 dy = last.y - m.y 调
+  g_regions.scrollBy(st.vwin.id, 当前标签 Region id, 0, dy)（RegionSystem.h:125，手指上滑=内容下滚，与滚轮同号）；兜底 clamp/失活仍归 RegionSystem；
+  未滑动松手 → 打开按下时命中的行（g_winMgr.openWindow，WindowManager.h:66）；鼠标点击仍按下即开。
+  滚动条按下优先交 g_regions.handlePress；移出列表区复位 touchArmed/endDrag。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；日志 `[preview] main page ready: tabs=3 windows(all=33 demo=3) templates=24`。
+- 触摸滑动为代码路径验证（未在触摸设备上肉眼验收）；未 commit、未 push。

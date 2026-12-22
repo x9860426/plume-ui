@@ -1,0 +1,32 @@
+一句话：screen_demo 页面 UI 全部清空，只留 Screen 骨架 + 系统派发的 2 条分割线（3 个空 Area，1/3 等宽）；Area 右上角两按钮（最大化/拆分）整段删除，页面留给用户自己设计
+
+改动：
+- ScreenDemo.cpp/.h 重写：
+  · 页面只建 3 个空 Area（spaceType=""）+ 2 条竖分割线（1/3、再 1/2 拆），布局仍由 Screen 系统
+    layoutScreen/screenUpdate/screenRender 派发，分割线由 SplitterSystem::drawSplitterVisual 画
+  · 不再读写 userdata/screens/demo.layout（旧 4-Area 演示布局文件已删除）；
+    删掉旧 demo 的文案/日志/布局存档逻辑
+- 删除页面旧 UI：
+  · 删除 src/ui/screen/SpaceView3d.cpp（3D 视口 + 右上三测试按钮：返回主页/打开共享悬浮窗/共享模式）
+  · 删除 src/ui/screen/SpaceProps.cpp（6 行演示属性面板）
+  · BuiltinSpaces.h 删 kSpaceView3d / kSpaceProps 声明；SpaceRegistry.cpp 只登记 kSpaceImeTest
+  · I18n.cpp 删 props.* / demo.* 共 10 条旧演示文案，logState 改读 ime_test.input0
+  · ScreenFloatWin.cpp 内容 Area 改空页（spaceType=""）、注释/日志/配置介绍去掉 view.3d
+    （共享窗口仍保留标题条带作为共享模式开关）
+  · ScreenLayout.cpp migrateScreen v0 不再补 "view.3d"，改为空页
+- 系统派发支持空页 + 删右上角两按钮：
+  · ScreenShare.cpp initAreaSpace：spaceType 为空直接 return（不建 Space、不报 SCREEN_UNKNOWN_SPACE）
+  · ScreenSystem.cpp screenRender：空 spaceType 不画任何占位文字（非空未注册仍提示）
+  · ScreenSystem.cpp 删 areaButtons / hitAreaButton / drawAreaButtons 及 processDown 里按钮分支、
+    渲染调用；ScreenTypes.h 删 kAreaBtnDp / kAreaBtnGapDp / kAreaBtnMarginDp
+  · 分割线热区 24dp / 拖比例 / 双击合并 / 拖到边合并保持原逻辑
+- 测试同步：tests/ui_core_test.cpp 的 Screen 用例改空 spaceType 断言（36 断言全过）；
+  src/UiMain.cpp 删 --undotest 里引用 props/view3d 的旧 Space 级验证段
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS（违规 0 条）；
+  ui_core_test 4 cases / 36 assertions 全过。
+- 冒烟：`--content screen_demo` 4 秒 alive=True responding=True、无 [VIOLATION]、无 [E]；
+  日志 `[screen] demo scaffold ready: areas=3 splits=2 (2 system splitters, blank areas)`；
+  默认 main 4 秒 alive=True responding=True、无 crash.log。
+- 未肉眼验收；未 commit、未 push。

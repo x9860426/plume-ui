@@ -1,0 +1,23 @@
+一句话：用户要的「悬浮球」是旧版全局环形菜单悬浮层 OrbMenuSystem（黑圆三横线，点开动画展开一圈图标），不是 ball_demo 演示窗 → 从 F:\0-Plume-UI\其他\Plume-UI- 移植回 OrbMenuSystem.h/.cpp 并接入 WindowManager 全局层。
+
+改动：
+- 拷入 src/ui/win/OrbMenuSystem.h（429 行）与 OrbMenuSystem.cpp（875 行，源自 其他\Plume-UI-\src\ui\win）
+- OrbMenuSystem.cpp：局部常量 kPi/kTwoPi 改名 orbPi/orbTwoPi（避免与 core/Math.h 冲突）；ORB_MENU_ITEMS「设置」target 从旧 "settings" 改为当前存在的 "game_settings"（商店/录制/截图/反馈/帮助 target 仍空 = 只弹 toast，与旧版一致）
+- 补齐依赖（按旧版原样）：
+  - StyleTpl.h：补 namespace orb { FOLLOW/DEFAULT, I_DEFAULT, NAMES, COUNT }
+  - UiContext.h：补字段 int orbStyle = 0（环形菜单悬浮球绘制）
+  - Element.h/.cpp：补 fillRadialDiscWithHole（带偏心圆洞圆盘，SDF 模式 9 参数复用旧实现）
+- WindowManager.h：include OrbMenuSystem.h；新增 orbMenu() 访问器与成员 OrbMenuSystem orbMenu_
+- WindowManager.cpp：handleInput 在文本输入后最先调 orbMenu_.handleInput(in)（命中球/展开态则 mouseConsumed_=true 并 return）；frame 的 appSuspendWindows 分支补 orbMenu_.update(dt)；正常帧 updateAll 前 orbMenu_.update(dt)、renderBalls 后 orbMenu_.render(dev)（最上层）
+- CMakeLists.txt：把 ui/win/OrbMenuSystem.cpp 加入 UI_ENGINE_WIN_SYSTEM_SOURCES（ui_engine 静态库，避免 WindowManager 反向依赖 plume_business 的链接顺序问题）
+
+效果：
+- 应用主界面常驻黑色圆形 + 三横线悬浮球（可拖、贴边吸附、静止 3 秒休眠半隐藏）；
+- 点击/轻点球 → 弹簧动画展开环形菜单（甜甜圈盘 + 6 个图标：设置/商店/录制/截图/反馈/帮助 + 光钮呼吸/切换动画 + 引导气泡/toast）；点「设置」打开 game_settings 窗；
+- Esc 关闭展开菜单（旧版 AppWindow 里的那条未单独加，如需可补）。
+
+验证：
+- Release 重编 0 error / 0 warning（构建时再次遇到 Plume-UI.exe 被运行中实例占用，已关闭后重链）；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；默认主界面与 --content screen_demo 冒烟各 4 秒 alive=True、无 [E]/VIOLATION。
+- 未编译 Debug；未 commit、未 push。
+
+备注：上一轮把 ball_demo 演示窗预览改黑圆三横线保留；可视化编辑页 kWindowPresets 7 项保留。

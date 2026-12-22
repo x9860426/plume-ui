@@ -1,0 +1,22 @@
+一句话：启动页 main 重写成标签页预览（悬浮窗列表 · 全部 / 演示 + 快捷模板），顶部分段选项可切换；旧 TemplatePreview 删除
+
+改动：
+- 删除 src/ui/TemplatePreview.h/.cpp；新增 src/ui/MainPreview.h/.cpp（namespace mainpreview），
+  AppContent.cpp 的 "main" 包装改指 mainpreview::*。
+- 页面结构（整理后）：computeLayout() 单一布局源（标题行 / 分段选项 / 内容视口）；update 与 render 共用。
+  顶部标题（当前页名 + 右侧「共 N 项」）+ 3 个分段选项（pctl::drawSegItem 三态：选中/悬停/常态）：
+    0 全部悬浮窗：WINDOW_CONFIGS + g_dynamicConfigs 全部注册条目（33 个），
+      行卡 = 标题 + 层级 + id·尺寸·拖缩·关闭方式 + intro 介绍；滚动走 RegionSystem。
+    1 演示悬浮窗：id 以 "_demo" 结尾的配置（3 个：splitter_demo / sandbox_demo / ball_demo，数据派生不写死窗名）。
+    2 快捷模板：原 24 个 wctl::drawCtl 模板卡片网格（逻辑原样迁入）。
+  每个标签独立 Region id（mainprev_wins_all / mainprev_wins_demo / mainprev_tpl），切标签各自记滚动位置；
+  点分段选项切 tab 并消费本帧点击，不下发给列表；鼠标悬停高亮选项；列表区滚轮/滚动条/悬停交 g_regions。
+  颜色/圆角/线宽全取主题令牌与 g_uiCtx 派生；collectText 预热标题/标签/全部窗名与 intro/模板文案。
+- 日志：init 打 `[preview] main page ready: tabs=3 windows(all=33 demo=3) templates=24`，
+  切换打 `[preview] tab -> N (标签名)`。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning（0-Release\build_rewrite.log，MainPreview.cpp 已编译、Plume-UI.exe 已重链）。
+- check_rules PASS（0 违规）。
+- 默认启动冒烟 4 秒：alive=True responding=True、[E] 0 行、无 crash.log；日志出现 preview ready 行（all=33 demo=3 templates=24）。
+- 未肉眼点验切换；未 commit、未 push。

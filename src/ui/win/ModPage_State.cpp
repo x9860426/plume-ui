@@ -38,9 +38,8 @@ std::string serializeState(const State& st) {
     o += b;
     std::snprintf(b, sizeof(b), "w %.4f %.4f %.4f\n", st.w[0], st.w[1], st.w[2]);
     o += b;
-    // base 行：第三个数是「开发引擎是否停在模组设置页」（老存档没有 → 0，照旧进内容类目）
-    std::snprintf(b, sizeof(b), "base %d %d %d\n", st.baseTab, st.baseWS,
-                  st.baseModPage ? 1 : 0);
+    // base 行：仅保留 baseTab（第二三数为兼容旧档占位 0）
+    std::snprintf(b, sizeof(b), "base %d 0 0\n", st.baseTab);
     o += b;
     std::snprintf(b, sizeof(b), "font %.2f\n", fileDocFontPx());
     o += b;
@@ -112,10 +111,8 @@ void applyStateText(State& st, const std::string& txt) {
             int a = 0, b2 = 0, c2 = -1;
             const int got = std::sscanf(rest.c_str(), "%d %d %d", &a, &b2, &c2);
             if (got >= 2) {
-                st.baseTab = a; st.baseWS = b2;
-                st.baseModPage = (got >= 3) && (c2 == 1);
+                st.baseTab = a;
                 if (st.baseTab < 0 || st.baseTab >= kItemTabs) st.baseTab = 0;
-                if (st.baseWS > 0 && st.baseTab > 2) st.baseTab = 0;   // 开发引擎只有三个内容类目
             }
         } else if (tag == "font") {
             float f = 0.0f;
@@ -191,48 +188,6 @@ void saveStateToDisk(State& st) {
 }
 
 // 一条卡片：kind 0=方块 1=道具；icon 为空时卡片中央画名称
-
-// 当前工作区的模组目录（相对 exe）。ws<=0（内核框架）或越界 → 空串
-std::string wsModRel(const State& st, int ws) {
-    const int k = ws - 1;
-    if (k < 0 || k >= (int)st.wsMods.size()) return std::string();
-    return std::string("userdata/mods/") + st.wsMods[(size_t)k];
-}
-
-// 目录里的 *.lua → id（去扩展名；_ 开头的模板/注册表不参与）
-// 读目录统一走 ui::listFiles（只这一层，后缀过滤在那里做）
-void listLuaIds(const std::string& rel, std::vector<std::string>& out) {
-    out.clear();
-    if (rel.empty()) return;
-    const std::vector<std::string> files = ui::listFiles(rel, ".lua", 0);
-    for (const std::string& p : files) {
-        const size_t slash = p.find_last_of("/\\");
-        const std::string name = (slash == std::string::npos) ? p : p.substr(slash + 1);
-        const std::string id = name.substr(0, name.size() - 4);
-        if (id.empty() || id[0] == '_') continue;   // _template / _registry 不参与
-        out.push_back(id);
-    }
-}
-
-// 某个目录下有没有这个 id 的 lua（判「已覆盖」用）
-bool hasLuaId(const std::string& rel, const std::string& id) {
-    if (rel.empty() || id.empty()) return false;
-    return plat::createFileSystem()->exists(assetPath((rel + "/" + id + ".lua").c_str()));
-}
-
-// 标签 → 模组目录里的子目录名（与内核 engine/* 一一对应）
-const char* modSubDir(int tab) {
-    return (tab == 1) ? "items" : (tab == 2) ? "3dblocks" : "blocks";
-}
-
-// 模组自有条目对应的文件（相对 exe）：userdata/mods/<模组>/<子目录>/<id>.lua
-// 只用于「模组新建」组 —— 内核文件绝不走这条路。
-std::string modItemRel(const State& st, const std::string& id) {
-    const std::string rel = wsModRel(st, st.baseWS);
-    if (rel.empty() || id.empty() || id[0] == '_') return std::string();
-    return rel + "/" + modSubDir(st.baseTab) + "/" + id + ".lua";
-}
-
 
 } // namespace modpage
 } // namespace ui

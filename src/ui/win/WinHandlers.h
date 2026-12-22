@@ -20,6 +20,34 @@
 #include <functional>
 
 namespace ui {
+// ---- 模板窗处理器（备份原样还原）----
+// 停靠（handler_dock，dock_lr/dock_tb 共用）
+void renderDock(RenderDevice* dev, WindowInstance& win, float alpha);
+bool  clickDock(WindowInstance& win, const Vec2& m);
+void  hoverDock(WindowInstance& win, const Vec2& m);
+// 调试（handler_debug，可多实例）
+void renderDebug(RenderDevice* dev, WindowInstance& win, float alpha);
+bool  clickDebug(WindowInstance& win, const Vec2& m);
+void  hoverDebug(WindowInstance& win, const Vec2& m);
+void AddDebugLog(const char* utf8);
+// 侧边设置（handler_side_settings）
+void renderSideSettings(RenderDevice* dev, WindowInstance& win, float alpha);
+bool  clickSideSettings(WindowInstance& win, const Vec2& m);
+void  hoverSideSettings(WindowInstance& win, const Vec2& m);
+// 悬浮球（handler_ball_demo）
+void renderBallDemo(RenderDevice* dev, WindowInstance& win, float alpha);
+bool  clickBallDemo(WindowInstance& win, const Vec2& m);
+void  hoverBallDemo(WindowInstance& win, const Vec2& m);
+// 3D 倾斜页面（handler_tilt_page）
+namespace tiltpage {
+void renderTiltPage(RenderDevice* dev, WindowInstance& win, float alpha);
+void updateTiltPage(WindowInstance& win, float dt);
+bool clickTiltPage(WindowInstance& win, const Vec2& m);
+void hoverTiltPage(WindowInstance& win, const Vec2& m);
+void dragTiltPage(WindowInstance& win, const Vec2& m);
+void releaseTiltPage(WindowInstance& win, const Vec2& m);
+} // namespace tiltpage
+
 
 // ---- 模组页的「标签」状态（模组页与各页组件共用；定义放这里避免两处复制）----
 // 用户口径 2026-11-21：分割只负责「显示哪块」，状态与页面数据挂在标签身上。
@@ -50,40 +78,8 @@ void renderExitConfirm(RenderDevice* dev, WindowInstance& win, float alpha);
 bool  clickExitConfirm(WindowInstance& win, const Vec2& m);
 void  hoverExitConfirm(WindowInstance& win, const Vec2& m);
 
-// ---- 宽屏首次提示（handler_wide_hint） ----
-// 设备比例 >16:9 时首次进游戏自动设 120% 缩放并告知；不同意一键改回。
-namespace widehint {
-void maybePrompt(int screenW, int screenH);   // 宿主 frameBegin 每帧调（内部只探测一次）
-void renderWideHint(RenderDevice* dev, WindowInstance& win, float alpha);
-bool clickWideHint(WindowInstance& win, const Vec2& m);
-void hoverWideHint(WindowInstance& win, const Vec2& m);
-}
-
 // 游戏菜单（handler_game_menu）/ 运行状态角标（handler_game_hud）随游戏内核
 // 删除（2026-11-17）：两者都只在 3D 世界底页存在，UI 引擎没有世界可叠加。
-
-// ---- 设置窗口（handler_settings / handler_login / handler_about 各一处理器） ----
-// 三变体由配置表 handlerName 分派，渲染代码内零 if(id=="xxx") 分支。
-void renderSettings(RenderDevice* dev, WindowInstance& win, float alpha);
-void renderAbout(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickSettings(WindowInstance& win, const Vec2& m);
-void  hoverSettings(WindowInstance& win, const Vec2& m);
-void  dragSettings(WindowInstance& win, const Vec2& m);
-void  releaseSettings(WindowInstance& win, const Vec2& m);
-
-// ---- 停靠窗口（handler_dock，dock_lr/dock_tb 共用） ----
-void renderDock(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickDock(WindowInstance& win, const Vec2& m);
-void  hoverDock(WindowInstance& win, const Vec2& m);
-
-// ---- 调试窗口（handler_debug，可多实例） ----
-void renderDebug(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickDebug(WindowInstance& win, const Vec2& m);
-void  hoverDebug(WindowInstance& win, const Vec2& m);
-// 调试日志收集（业务方随时调用，所有调试窗口共享展示）
-void AddDebugLog(const char* utf8);
-
-// ---- 背包/大地图/游戏菜单/物品操作：随体素世界与游戏业务一并剥离（Plume-UI 移植） ----
 
 // ---- 调试设置窗（handler_debug_settings）：F2 唤起，与「设置」同款侧边导航大窗 ----
 // 四页：运行 / 渲染 / 环境（只读诊断）+ 层级（维护用窗口栈沙盘，见 LayerGraphSystem）
@@ -137,42 +133,6 @@ bool clickFontData(WindowInstance& win, const Vec2& m);
 void hoverFontData(WindowInstance& win, const Vec2& m);
 void updateFontData(WindowInstance& win, float dt);
 
-// 开发者工具·文件管理编辑（不是独立窗）：同一块内容区，画一棵「内核框架 / 编辑模组 / 下载模组」树
-// slot = 第几列（RegionSystem 区域 id 与选中态按标签下标派生）
-void renderModFilePanel(RenderDevice* dev, WindowInstance& win, const Rect& area,
-                        modpage::ModItem& item, float alpha, int slot);
-// outFile 非空且点到「文件」行时，回填该文件的相对路径（调用方据此新建文件标签）
-bool clickModFilePanel(WindowInstance& win, const Rect& area, const Vec2& m,
-                       modpage::ModItem& item, int slot, std::string* outFile = nullptr);
-void hoverModFilePanel(WindowInstance& win, const Rect& area, const Vec2& m,
-                       modpage::ModItem& item, int slot);
-// 右键命中：outPath 填被右键的行、outIsDir 填它是目录还是文件（菜单据此决定新建/粘贴落点）；
-// outRoot 填「这一行是不是三个挂载点之一」（根上不给删除/重命名/复制/打开，只给新建·粘贴·复制路径）
-// 返回 true = 命中了可操作的行（模组页据此弹 file_menu）
-bool rightClickModFilePanel(WindowInstance& win, const Rect& area, const Vec2& m,
-                            modpage::ModItem& item, int slot, std::string* outPath,
-                            bool* outIsDir, bool* outRoot = nullptr);
-// 行内重命名（树列表里那一行直接变输入框，提交即改名，不是弹框）
-// burnIfEmpty=true：这一行是刚新建的空壳，输入框留空提示默认名；空名提交 = 取消新建并删掉它
-void modFileBeginRename(WindowInstance& win, const std::string& path, bool burnIfEmpty = false);
-
-// ---- 新建 / 复制 / 粘贴（右键菜单那三项的落地；全项目只这里碰盘）----
-// 路径是不是三个挂载点之一（内核框架 engine / 编辑模组 userdata/mods / 下载模组 content/downloads）：
-// 根上不允许删除/重命名/整目录复制/打开，菜单侧与执行侧都用它做判断。
-bool modFileIsMountRoot(const std::string& rel);
-// 列某个目录的直接子目录名（工作区下拉要拿「正在编辑的模组名」列表；走 plat 的唯一枚举口）
-int  modFileListChildDirs(const std::string& rel, std::vector<std::string>& out);
-// target 是右键的行，targetIsDir 说明它是目录还是文件（文件 → 落到父目录）
-bool modFileMakeChild(const std::string& target, bool targetIsDir, bool folder, std::string& outPath);
-void modFileSetClip(const std::string& path, bool isDir, bool cut = false);   // 记进程内剪贴板（复制）
-bool modFileClipHasData();                                  // 粘贴项是否可点（无数据则菜单里灰）
-bool modFilePaste(const std::string& target, bool targetIsDir, std::string& outNotice);
-bool modFilePasteToSel(const std::string& sel, bool selIsDir, std::string& outNotice);   // 粘到锁定项所在目录
-bool modFileIsDirPath(const std::string& rel);              // 路径是否目录（树扫描结果优先，查不到探盘）
-// 展开并选中某路径（「打开 / 在 N 区域打开」落到目录上时 = 把它展开，不建内容标签）
-void modFileReveal(modpage::ModItem& item, const std::string& path);
-// 文件树对模组页的提示（重命名成功/失败等），模组页渲染时取一次
-bool modFileTakeNotice(std::string& out);
 
 // ---- 文件内容标签页（item.id == 3：标签名 = 文件名，正文 = 可编辑文本） ----
 // 内存单源：按「相对 exe 路径」存一份编辑缓冲（堆稳定，焦点指针不会因 vector 扩容悬垂）
@@ -222,14 +182,6 @@ void openMenu(const std::string& pageId, const Vec2& at);
 // 内容卡片（方块 / 道具 / 3D方块）的三点菜单：复制一份 / 复制 ID / 删除
 // kind：0=方块 1=道具 2=3D方块（与 CardItem::kind 同口径）
 void openItemMenu(int kind, const std::string& id, const Vec2& at);
-// 模组清单编辑（复用 page_rename 窗）：field 0=名称 1=简介；目标 = 当前工作区的模组
-void openModEdit(int field);
-// 【模组】页：对「磁盘上任意一个模组目录」做同样的事（同一扇 page_rename 窗，目标换成目录名）
-void openModEditDir(const std::string& dir, int field);
-// 【模组】页的卡片菜单（走 page_menu）：设为当前模组 / 改名 / 简介 / 复制目录名 / 多选 / 删除
-void openModCardMenu(const std::string& dir, const Vec2& at);
-// 删除模组（走 page_delete 两键确认；执行时移到 userdata/mods/_trash，不真删）
-void openModDelete(const std::vector<std::string>& dirs);
 
 void renderPageRename(RenderDevice* dev, WindowInstance& win, float alpha);
 bool clickPageRename(WindowInstance& win, const Vec2& m);
@@ -258,17 +210,7 @@ bool wheelIconPick(WindowInstance& win, const Vec2& m, float delta);
 void updateIconPick(WindowInstance& win, float dt);
 }   // namespace iconpick
 
-// ---- 文件操作上下文菜单（file_menu，右键弹出）----
-// 菜单落点由打开方确定：模组页算好「靠右向左翻、靠下向上翻」后走 pendingOpenAt，
-// 这里只记「对哪个文件、哪一列、它是目录还是文件」——不要再传坐标（在 render 里改位置无效）。
-void fileMenuSetTarget(int slot, const std::string& path, bool isDir, bool isRoot = false);
-void renderFileMenu(RenderDevice* dev, WindowInstance& win, float alpha);
-bool clickFileMenu(WindowInstance& win, const Vec2& m);
-void hoverFileMenu(WindowInstance& win, const Vec2& m);
-// 菜单项的选择交回模组页：
-//   0=新建文件夹 1=新建文件 2=删除 3=重命名 4=复制 5=粘贴
-//   6=打开 7/8/9=在 1/2/3 区域打开 10=复制相对路径 11=复制绝对路径
-void modPageSubmitFileOp(int slot, const std::string& path, int op);
+// ---- 文件操作菜单（file_menu / file_menu_dir）已删除 ----
 // 文件树键盘剪贴板：0=复制 1=剪切 2=粘贴（作用于锁定行；无锁定项返回 false）
 bool modPageClipboardOp(int op);
 // 模组页右键入口（handler.rightClick）
@@ -279,7 +221,7 @@ bool clipActionModPage(WindowInstance& win, int action);
 float  modPageBoxAlpha();
 float* modPageBoxAlphaPtr();
 // 开发者工具的前景/底色单源（默认 白 / 黑；设置页色块走系统调色板改写）
-// 浮窗（file_menu / mod_new）必须跟这两个色走：用户把底色调白、UI 色调黑时，
+// 浮窗（page_menu 等）必须跟这两个色走：用户把底色调白、UI 色调黑时，
 // 浮窗就是白底黑字，与模组页一致；不允许浮窗自己去取主题 devOverlay 色（会撞成白底白字）。
 Color  modPageBgColor();
 Color  modPageFgColor();
@@ -295,23 +237,6 @@ bool wheelModPage(WindowInstance& win, const Vec2& m, float delta);
 void releaseModPage(WindowInstance& win, const Vec2& m);
 void updateModPage(WindowInstance& win, float dt);
 
-// ---- 「新建」浮窗（handler_mod_new）：模组页每区横栏【+】打开 ----
-// 2026-11-21：设置 / AI / 文件管理编辑 三个入口，**全部禁用态**（灰字 + 锁，不响应点击），
-// 只为先把入口位立住；接入行为等用户指挥。关闭钮走系统 chrome。
-void renderModNew(RenderDevice* dev, WindowInstance& win, float alpha);
-bool clickModNew(WindowInstance& win, const Vec2& m);
-void hoverModNew(WindowInstance& win, const Vec2& m);
-
-// ---- 新建模组（mod_create）：【模组】页工具条「新建」打开的可视化表单窗 ----
-// 与上面的「新建」浮窗（mod_new）不是一回事：那枚往列里加条目，这枚建磁盘实体模组。
-namespace modcreate {
-void open();
-void renderModCreate(RenderDevice* dev, WindowInstance& win, float alpha);
-bool clickModCreate(WindowInstance& win, const Vec2& m);
-void hoverModCreate(WindowInstance& win, const Vec2& m);
-void updateModCreate(WindowInstance& win, float dt);
-}   // namespace modcreate
-
 // ---- UI 悬浮窗（handler_ui_float）：布局页左上【设置】打开，居中 ----
 // 2026-11-24 用户口径：「按下设置打开悬浮窗，叫：UI悬浮窗，居中，绘制模板暂时没有选项」
 // 本窗只画模板占位（标题「模板」+ 空槽 + 暂无选项），不加任何选项；
@@ -325,35 +250,10 @@ bool wheelUIFloat(WindowInstance& win, const Vec2& m, float delta);
 
 // ---- 层级设置：**不是窗口**（用户口径「不创建悬浮窗显示右边，类似下拉按钮打开的选项」）----
 // 布局页右上【层级】钮拉出的下拉面板，独立模块见 LayerSetPanel.h / .cpp，由模组页转调。
-// ---- 模组·详细编辑页：**不是独立窗口**（用户口径「我要求一个悬浮窗」）----
-// 它并进 mod_page 那一扇窗里，是模组页内部的一页（modpage::State::editOpen）：
-//   模组页 render/click/hover/drag/wheel 在该页开着时整帧转给下面的函数。
-// 绘制仍是 1:1 搬运 src/ui/GameHome.cpp 的 renderDevBaseEditPageImpl（1263 行）
-// + update() 对应的 417 行输入块，只把坐标宿主/输入入口换成窗口系统。
-void renderModEdit(RenderDevice* dev, WindowInstance& win, float alpha);
-bool clickModEdit(WindowInstance& win, const Vec2& m);
-void hoverModEdit(WindowInstance& win, const Vec2& m);
-void dragModEdit(WindowInstance& win, const Vec2& m);
-void releaseModEdit(WindowInstance& win, const Vec2& m);
-bool wheelModEdit(WindowInstance& win, const Vec2& m, float delta);
-void updateModEdit(WindowInstance& win, float dt);
-// 模组页收回编辑页时调用（编辑页自己按返回 / 条上切了编写·道具·页面 也走这条）：
-// 清 mod_page 的 editOpen + 复位编辑页的页状态，不关任何窗口。
-void modPageEditClosed(WindowInstance& win);
-void modEditResetPage();
-void modEditSetType(int type);   // 0=标准方块 1=道具 2=特色方块 3=生物（打开前指定）
-// 打开前指定「这一页编的是哪个工作区」（0=内核 1=我的模组 2=下载模组）：
-// 内核内容改动对所有世界生效，编辑页要显警示，模组区的改动只影响该模组。
-void modEditSetWorkspace(int ws);
-// 打开前指定「编哪一条」：kind 0=方块 1=道具，id 空 = 新建。
-// 数据从 engine/blocks|items/<id>.lua 读，保存写回同一文件（见 app/ContentRegistry.h）。
-void modEditSetCard(int kind, const std::string& id);
 
-// ---- 模组页 ↔「新建」浮窗 的交接（两个 .cpp 之间只走这两条显式接口）----
-// 模组页点【+】时记住「是哪一列」，浮窗选中后把条目加回那一列。
-void modPageSetAddTarget(int region);
+// ---- 模组页条目（标签条 / 文件选择补标签共用）----
 void modPageAddItem(int region, int itemId);
-const char* modItemLabel(int itemId);   // 0=设置 1=AI 2=文件管理编辑
+const char* modItemLabel(int itemId);   // 0=设置 1=AI 2=文件管理编辑 3=文件
 
 // ---- 模组页 ↔「沙盘设置」浮窗（handler_ui_float）的交接 ----
 // 布局页画布偏好：guide 0 关闭/1 十字/2 3×3/3 5×5。
@@ -388,36 +288,6 @@ constexpr int kSbBlankCount = 3;
 bool modPageDemoView(int* dim, int* blank);
 void modPageSetDemoView(int dim, int blank);
 
-// ---- 开发面板（handler_dev_panel）：叠加在游戏页，非模态，可与其它悬浮窗同时交互 ----
-// 头部自绘：折叠圆钮 | 模组 / 资源 / 基础 / 帮助 / 查看（关闭钮已删）
-// 2026-11-20：图标白色 + 底 50% 灰 + 圆钮下方中文标签（见 .cpp 头注释）
-void renderDevPanel(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickDevPanel(WindowInstance& win, const Vec2& m);
-void  hoverDevPanel(WindowInstance& win, const Vec2& m);
-
-// ---- 开发工具条几何单源（配置表 / 处理器 / 宿主建窗共用同一套派生公式）----
-// h = 窗口高（屏幕像素，= WindowConfig::defaultH × scale）。改按钮大小只改配置表
-// 的 defaultH，这里全部按比例派生，禁止在业务侧另写宽度公式。
-namespace dev_bar {
-float barWidth(float h);        // 展开态整条宽
-float collapsedWidth(float h);  // 折叠态：只剩第一枚
-float padX(float h);            // 左内边距（首枚圆钮左缘 = win.x + padX）
-// 把「完整一套」工具条画到任意区域（模组页【道具】复用同一份绘制/图标/标签）
-}
-
-// ---- 查看面板（handler_view_panel）：工具条「查看」打开，层级视图 ----
-// 40% 透明黑悬浮窗；左栏「层级 / 沙盘」两页：
-//   层级 = 查看当前 → 开发悬浮窗 → 官方 UI 悬浮窗 → 游戏页面（类型/层/id/参数），
-//          内容走 RegionSystem 滚动；
-//   沙盘 = 调 UI 引擎 SandboxSystem，把层级关系铺成可缩放/可平移的节点画布。
-// 关闭：右上角系统关闭钮 / 再点「查看」/ Esc。实现见 WinHandlers_ViewPanel.cpp
-void renderViewPanel(RenderDevice* dev, WindowInstance& win, float alpha);
-bool clickViewPanel(WindowInstance& win, const Vec2& m);
-void hoverViewPanel(WindowInstance& win, const Vec2& m);
-void dragViewPanel(WindowInstance& win, const Vec2& m);
-void releaseViewPanel(WindowInstance& win, const Vec2& m);
-bool wheelViewPanel(WindowInstance& win, const Vec2& m, float delta);
-
 // ---- 颜色选择器（handler_color_picker） ----
 void renderColorPicker(RenderDevice* dev, WindowInstance& win, float alpha);
 bool  clickColorPicker(WindowInstance& win, const Vec2& m);
@@ -433,61 +303,18 @@ void  drawColorHueBar(RenderDevice* dev, const Rect& r, float alpha = 1.0f);
 // R/G/B/Alpha/Hex 精确输入：统一走 TextInputSystem（g_winMgr.textInput()），
 // click 命中值框时 requestFocus，提交解析在 EditText::onCommit
 
-// ---- 图片编辑器（handler_image_editor） ----
-void renderImageEditor(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickImageEditor(WindowInstance& win, const Vec2& m);
-void  hoverImageEditor(WindowInstance& win, const Vec2& m);
-void  dragImageEditor(WindowInstance& win, const Vec2& m);
-void  releaseImageEditor(WindowInstance& win, const Vec2& m);
 
 // ---- 数字键盘（handler_keypad_numeric；0-9 . - + 退格/清空） ----
 void renderKeypadNumeric(RenderDevice* dev, WindowInstance& win, float alpha);
 bool  clickKeypadNumeric(WindowInstance& win, const Vec2& m);
 void  hoverKeypadNumeric(WindowInstance& win, const Vec2& m);
 
-// ---- 身份证输入器（handler_keypad_idcard；0-9 X + 退格，上限 18 位） ----
-void renderKeypadIdcard(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickKeypadIdcard(WindowInstance& win, const Vec2& m);
-void  hoverKeypadIdcard(WindowInstance& win, const Vec2& m);
-
-// 键盘窗目标输入框绑定（页面输入框 / 窗口输入区点击时注入）：
-// idMode = false 数字键盘 / true 身份证输入器；ownerKind/ownerId = 焦点
-// 持有者（TEXT_OWNER_PAGE+页索引 或 TEXT_OWNER_WINDOW+窗实例 id）。
-// 绑定后键盘显示区读该框缓冲、按键直接写回同一缓冲，并在按键后重建焦点，
-// 保证物理键盘可继续输入；未绑定时键盘窗退回自有缓冲（独立打开行为不变）。
-void bindKeypadTarget(bool idMode, EditText* t, int ownerKind, int ownerId);
-
-// ---- 主题工作室（handler_theme_studio） ----
-void renderThemeStudio(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickThemeStudio(WindowInstance& win, const Vec2& m);
-void  hoverThemeStudio(WindowInstance& win, const Vec2& m);
-void  dragThemeStudio(WindowInstance& win, const Vec2& m);
-void  releaseThemeStudio(WindowInstance& win, const Vec2& m);
-bool  wheelThemeStudio(WindowInstance& win, const Vec2& m, float delta);
-
-
-// ---- 侧边设置（handler_side_settings） ----
-void renderSideSettings(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickSideSettings(WindowInstance& win, const Vec2& m);
-void  hoverSideSettings(WindowInstance& win, const Vec2& m);
-
-// ---- 分割器测试（handler_splitter，SplitterSystem 系统派发样板） ----
-void renderSplitterDemo(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickSplitterDemo(WindowInstance& win, const Vec2& m);
-void  hoverSplitterDemo(WindowInstance& win, const Vec2& m);
-void  dragSplitterDemo(WindowInstance& win, const Vec2& m);
-void  releaseSplitterDemo(WindowInstance& win, const Vec2& m);
+// 键盘窗目标输入框绑定（数值输入框点击时注入，仅数字键盘）：
+// ownerKind/ownerId = 焦点持有者（TEXT_OWNER_PAGE+页索引 或 TEXT_OWNER_WINDOW+窗实例 id）。
+void bindKeypadTarget(EditText* t, int ownerKind, int ownerId);
 
 // 背包（handler_inv）/ 物品操作（handler_inv_item）/ 大地图（handler_big_map）
 // 随体素世界与游戏业务一并剥离（Plume-UI 移植）。
-
-// ---- 沙盘测试（handler_sandbox，SandboxSystem 系统派发样板） ----
-void renderSandboxDemo(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickSandboxDemo(WindowInstance& win, const Vec2& m);
-void  hoverSandboxDemo(WindowInstance& win, const Vec2& m);
-void  dragSandboxDemo(WindowInstance& win, const Vec2& m);
-void  releaseSandboxDemo(WindowInstance& win, const Vec2& m);
-bool  wheelSandboxDemo(WindowInstance& win, const Vec2& m, float delta);
 
 // ---- 颜色选择器目标注入（主题工作室 → 颜色选择器，模块间参数传递） ----
 // 三种绑定方式（互斥，后写覆盖）：主题工作室点击色块时调用其一，
@@ -535,22 +362,7 @@ const char* ColorItemGroupName(int groupIndex);
 int ColorItemGroupStart(int groupIndex);
 int ColorItemGroupSize(int groupIndex);
 
-// ---- 悬浮球测试（handler_ball_demo，LayerStack 悬浮球系统派发样板） ----
-void renderBallDemo(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickBallDemo(WindowInstance& win, const Vec2& m);
-void  hoverBallDemo(WindowInstance& win, const Vec2& m);
-
 // HUD 布局编辑器（handler_hud_layout）随体素世界的 hud:hotbar 一并剥离（Plume-UI 移植）。
-
-// ---- 3D 倾斜页面（handler_tilt_page；2D 模拟 3D，参考引擎 Plume-UI 移植）----// 逻辑更新走 updateTiltPage（宿主 dt，LayerStack::updateAll 统一调用）。
-namespace tiltpage {
-void renderTiltPage(RenderDevice* dev, WindowInstance& win, float alpha);
-void  updateTiltPage(WindowInstance& win, float dt);   // 宿主 dt：方向键+弹簧推进
-bool  clickTiltPage(WindowInstance& win, const Vec2& m);
-void  hoverTiltPage(WindowInstance& win, const Vec2& m);
-void  dragTiltPage(WindowInstance& win, const Vec2& m);
-void  releaseTiltPage(WindowInstance& win, const Vec2& m);
-} // namespace tiltpage
 
 // 创建世界（handler_create_world）随体素世界剥离（Plume-UI 移植）。
 
@@ -572,37 +384,6 @@ void  updateGameSettings(WindowInstance& win, float dt);
 // 它的三个页（调试·世界 / 诊断 / 危险）全部由引擎侧设置行表驱动，
 // 内核删掉后没有一行可展示。
 
-// ---- 文字卡片（handler_text_card，一个处理器覆盖全部同构卡片窗）----
-// 内容（版权/支持/公告/下载/开源协议/言论规范）在 kTextCards 表里，
-// 按窗口配置 id 查；新增卡片 = 表里加一行 + WindowConfig 加一条，不改代码。
-void renderTextCard(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickTextCard(WindowInstance& win, const Vec2& m);
-void  hoverTextCard(WindowInstance& win, const Vec2& m);
-
-// ---- UI 引擎设置（handler_ui_engine，底页「更多」的引擎设置按钮打开）----
-void renderUiEngineSettings(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickUiEngineSettings(WindowInstance& win, const Vec2& m);
-void  hoverUiEngineSettings(WindowInstance& win, const Vec2& m);
-void  dragUiEngineSettings(WindowInstance& win, const Vec2& m);
-void  releaseUiEngineSettings(WindowInstance& win, const Vec2& m);
-bool  wheelUiEngineSettings(WindowInstance& win, const Vec2& m, float delta);
-
-// ---- 运行时页面窗（handler_ui_page）：ui.page(id) 打开，按页面表 .lua 渲染 ----
-// 与编辑器共用 wiDrawLayerContent（画什么）和 wiResolveAllLayers（怎么摆），不另写一套。
-void  openPageWindow(const std::string& pageId);          // 排队打开 ui_page
-void  renderUIPage(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickUIPage(WindowInstance& win, const Vec2& m);
-void  hoverUIPage(WindowInstance& win, const Vec2& m);
-// 元素 onClick 事件名 → 脚本层回调（宿主绑定；UI 层不直接依赖 Lua）
-void  setPageEventSink(std::function<void(const char*)> sink);
-
-// ---- Lua 注册窗口（handler_lua_window）：ui.window.register 注册，页面表驱动渲染 ----
-void  renderLuaWindow(RenderDevice* dev, WindowInstance& win, float alpha);
-bool  clickLuaWindow(WindowInstance& win, const Vec2& m);
-void  hoverLuaWindow(WindowInstance& win, const Vec2& m);
-void  setLuaWindowEventSink(std::function<void(const char*, int)> sink);
-
-// ---- 设置持久化（assets/config/ui_settings.txt）----
 //   规则：F4 设置里每行带 key 的项自动存取（Row::key，见 WinHandlers_Graphics_Internal.h）。
 //   boot  启动早期读回一次（首帧就是上次的设置）；tick 每帧比对，变了且静默 0.6s 落盘；
 //   flush 退出前强制落盘。

@@ -28,17 +28,11 @@ namespace {
 
 // 当前目标（打开入口时写；窗口处理器只读）
 std::string              g_renameId;
-// 模组清单编辑（复用同一枚改名窗）：-1 = 页面改名；0 = 模组名称；1 = 模组简介
-int                      g_renameField = -1;
-std::string              g_renameMod;      // 目标模组目录名（field>=0 时有效）
-bool                     g_renameAny = false;   // true = 目标来自【模组】页（任意目录，不认 baseWS）
 std::vector<std::string> g_deleteIds;
-std::vector<std::string> g_deleteModDirs;  // 非空 = 删模组（移到 _trash），空 = 删页面
 
 // ---- 改名窗状态（窗口私有，堆稳定）----
 struct RenameState {
     std::string id;            // 这份状态当前对应的目标（页面 id 或模组目录名；换目标时重新初始化）
-    int         field = -1;    // -1 页面 / 0 模组名称 / 1 模组简介
     EditText    edit;          // 输入框（TextInputSystem 唯一写入点）
     std::string err;           // 校验错误提示（画在输入框下方，不关窗）
     bool        inited = false;
@@ -84,23 +78,6 @@ void submitRename(WindowInstance& win, RenameState& st) {
     if (!mp) { g_layerStack.closeWindow(win.id); return; }
 
     std::string err;
-    // 模组名称 / 简介：写 mod.lua 的对应行（其余行原样保留），不碰页面库
-    if (st.field >= 0) {
-        const char* key = st.field == 0 ? "name" : "desc";
-        const bool ok = g_renameAny ? modpage::modMetaSetDir(st.id, key, st.edit.buf, err)
-                                    : modpage::modMetaSet(*mp, key, st.edit.buf, err);
-        if (ok) {
-            modpage::modsRescan(*mp);           // 列表里的名字立刻跟着变（不重扫就还是旧值）
-            mp->tip = st.field == 0 ? u8"模组名称已保存" : u8"模组简介已保存";
-            st.edit.onCommit = nullptr;
-            g_winMgr.textInput().releaseFocus(st.edit);
-            g_layerStack.closeWindow(win.id);
-            return;
-        }
-        st.err = err;
-        g_winMgr.textInput().requestFocus(TEXT_OWNER_WINDOW, win.id, st.edit);
-        return;
-    }
     if (modpage::wiPagesRename(*mp, st.id, st.edit.buf, err)) {
         mp->tip = u8"已重命名";
         st.edit.onCommit = nullptr;                       // 先摘回调，再释放焦点（避免回调重入）
@@ -116,17 +93,6 @@ void submitRename(WindowInstance& win, RenameState& st) {
 // 真正执行删除（删除窗第二次点击才走到这里）
 void doDelete(WindowInstance& win) {
     modpage::State* mp = mpState();
-    if (mp && !g_deleteModDirs.empty()) {
-        // 删模组 = 移到 userdata/mods/_trash（用户口径 2026-12-09：先回收，不真删）
-        const int n = modpage::modMoveManyToTrash(g_deleteModDirs);
-        modpage::modsRescan(*mp);       // 列表、工作区下拉、baseWS 一起重新对齐
-        char tip[96];
-        std::snprintf(tip, sizeof(tip), u8"已删除 %d 个模组（在 mods/_trash 里）", n);
-        mp->tip = tip;
-        g_deleteModDirs.clear();
-        g_layerStack.closeWindow(win.id);
-        return;
-    }
     if (mp) {
         const int n = modpage::wiPagesDeleteByIds(*mp, g_deleteIds);
         if (n > 0) {
@@ -188,126 +154,9 @@ void openRename(const std::string& pageId) {
     const int ci = FindWindowConfigIndex("page_rename");
     if (ci < 0) return;
     g_renameId = pageId;
-    g_renameField = -1;
     // 目标换了：同刻只留一枚改名窗（旧窗带着旧目标，状态不能复用）
     closePageWindows("page_rename");
     g_layerStack.pendingOpen(ci);
-}
-
-// 模组名称 / 简介（信息面板的「改名」「简介」钮）：目标 = 当前工作区的模组。
-// 复用 page_rename 窗，不另开一套输入框（用户口径：系统派发，不野写）。
-void openModEdit(int field) {
-    modpage::State* mp = mpState();
-    if (!mp || mp->baseWS <= 0) return;
-    const int k = mp->baseWS - 1;
-    if (k < 0 || k >= (int)mp->wsMods.size()) return;
-    const int ci = FindWindowConfigIndex("page_rename");
-    if (ci < 0) return;
-    g_renameField = (field == 1) ? 1 : 0;
-    g_renameMod = mp->wsMods[(size_t)k];
-    g_renameAny = false;              // 目标 = 当前工作区（提交时会校验它还是当前那个）
-    closePageWindows("page_rename");
-    g_layerStack.pendingOpen(ci);
-}
-
-// 【模组】页：对任意一个模组目录做改名 / 改简介（同一扇 page_rename 窗，
-// 只是提交时写的是 st.id 指向的目录，没有「必须仍是当前工作区」这条限制）。
-void openModEditDir(const std::string& dir, int field) {
-    if (dir.empty()) return;
-    const int ci = FindWindowConfigIndex("page_rename");
-    if (ci < 0) return;
-    g_renameField = (field == 1) ? 1 : 0;
-    g_renameMod = dir;
-    g_renameAny = true;
-    closePageWindows("page_rename");
-    g_layerStack.pendingOpen(ci);
-}
-
-// 删除模组（走同一枚 page_delete 两键确认窗；执行时移到 mods/_trash）
-void openModDelete(const std::vector<std::string>& dirs) {
-    if (dirs.empty()) return;
-    const int ci = FindWindowConfigIndex("page_delete");
-    if (ci < 0) return;
-    g_deleteModDirs = dirs;
-    g_deleteIds.clear();
-    closePageWindows("page_delete");
-    g_layerStack.pendingOpen(ci);
-}
-
-// ============================================================
-// 【模组】页卡片菜单：设为当前模组 / 改名 / 改简介 / 复制目录名 / 多选 / 删除
-// 与页面菜单、内容菜单共用同一个 ctxmenu 窗（page_menu），只是项表与落地不同。
-// ============================================================
-namespace {
-
-void onModMenuPick(const std::string& dir, int op) {
-    modpage::State* mp = mpState();
-    if (!mp || dir.empty()) return;
-    switch (op) {
-    case 0: {                        // 设为当前模组（用户口径：单击只选中，切换走菜单）
-        int ws = 0;
-        for (size_t i = 0; i < mp->wsMods.size(); i++)
-            if (mp->wsMods[i] == dir) { ws = (int)i + 1; break; }
-        if (ws <= 0) { mp->tip = u8"这个模组已经不在磁盘上"; return; }
-        mp->baseWS = ws;
-        mp->baseModPage = false;
-        mp->modMetaWs = -1;
-        mp->modOnWs = -1;
-        mp->modCntWs = -1;
-        mp->modCacheWs = -1;
-        mp->tip = std::string(u8"已切到：") + modpage::modMetaOfDir(dir).name;
-        break;
-    }
-    case 1: openModEditDir(dir, 0); break;          // 改名
-    case 2: openModEditDir(dir, 1); break;          // 改简介
-    case 3: {                                       // 复制目录名（加载器按目录名认模组）
-        plat::IFileSystem* fs = plat::createFileSystem();
-        const bool ok = fs && fs->setClipboardText(dir);
-        mp->tip = ok ? (std::string(u8"已复制目录名：") + dir)
-                     : (std::string(u8"复制失败：") + dir);
-        break;
-    }
-    case 4: {                                       // 多选：进模式并把这一张先勾上
-        mp->modMulti = true;
-        if (!modpage::modSelHas(*mp, dir)) modpage::modSelToggle(*mp, dir);
-        mp->tip = u8"多选：勾选要处理的模组，点「完成」退出";
-        break;
-    }
-    case 5: openModDelete(std::vector<std::string>{ dir }); break;
-    default: break;
-    }
-}
-
-}   // namespace
-
-void openModCardMenu(const std::string& dir, const Vec2& at) {
-    if (dir.empty()) return;
-    const int ci = FindWindowConfigIndex("page_menu");
-    const WindowConfig* c = FindWindowConfigByIndex(ci);
-    if (ci < 0 || !c) return;
-
-    std::vector<ctxmenu::Item> items;
-    items.push_back({ dir, -1, false, false });              // 只读：这张卡是谁
-    items.push_back({ u8"设为当前模组", 0, true, true });
-    items.push_back({ u8"改名",        1, true, false });
-    items.push_back({ u8"改简介",      2, true, false });
-    items.push_back({ u8"复制目录名",  3, true, false });
-    items.push_back({ u8"多选",        4, true, false });
-    items.push_back({ u8"删除",        5, true, false });
-    ctxmenu::setItems(std::move(items), [dir](int op) { onModMenuPick(dir, op); });
-
-    closePageWindows("page_menu");   // 同刻只留一枚菜单
-
-    // 落点在建窗时钉死（靠右向左翻、靠下向上翻），不能在 render 里改坐标
-    const float mw = c->defaultW * g_uiCtx.scale;
-    const float mh = c->defaultH * g_uiCtx.scale;
-    const float sw = (float)g_uiCtx.winW, sh = (float)g_uiCtx.winH;
-    float px = at.x, py = at.y;
-    if (px + mw > sw) px = at.x - mw;
-    if (py + mh > sh) py = at.y - mh;
-    px = std::min(std::max(px, 0.0f), std::max(0.0f, sw - mw));
-    py = std::min(std::max(py, 0.0f), std::max(0.0f, sh - mh));
-    g_layerStack.pendingOpenAt(ci, px, py);
 }
 
 void openDelete(const std::vector<std::string>& pageIds) {
@@ -358,48 +207,18 @@ void openMenu(const std::string& pageId, const Vec2& at) {
 // ============================================================
 namespace {
 
-// 复制一条内容：新 id 由注册表分配，名字后面加「副本」；图标不跟着复制（避免两份共用一张 png）
+// 内容注册表（ContentRegistry）已删除：模组内容卡片的复制/删除不再支持
 bool duplicateContent(int kind, const std::string& id, std::string& outId) {
-    outId.clear();
-    if (kind == 0) {
-        const content::BlockEntry* src = content::findBlock(id);
-        if (!src) return false;
-        content::BlockEntry c = *src;
-        c.id = content::nextBlockId();
-        c.name = c.name.empty() ? c.id : (c.name + u8" 副本");
-        c.iconPath.clear();
-        outId = c.id;
-        return content::saveBlock(c);
-    }
-    if (kind == 1) {
-        const content::ItemEntry* src = content::findItem(id);
-        if (!src) return false;
-        content::ItemEntry c = *src;
-        c.id = content::nextItemId(c.type);
-        c.name = c.name.empty() ? c.id : (c.name + u8" 副本");
-        c.iconPath.clear();
-        outId = c.id;
-        return content::saveItem(c);
-    }
-    const content::Block3DEntry* src = content::findBlock3D(id);
-    if (!src) return false;
-    content::Block3DEntry c = *src;
-    c.id = content::nextBlock3DId();
-    c.name = c.name.empty() ? c.id : (c.name + u8" 副本");
-    c.iconPath.clear();
-    outId = c.id;
-    return content::saveBlock3D(c);
+    (void)kind; (void)id; outId.clear();
+    return false;
 }
 
 void onItemMenuPick(int kind, const std::string& id, int op) {
+    (void)kind;
     modpage::State* mp = mpState();
     if (!mp) return;
     if (op == 0) {                    // 复制一份
-        std::string nid;
-        const bool ok = duplicateContent(kind, id, nid);
-        content::invalidate();
-        mp->tip = ok ? (std::string(u8"已复制一份：") + nid)
-                     : (std::string(u8"复制失败：") + id);
+        mp->tip = u8"（内容编辑已删除）";
         return;
     }
     if (op == 1) {                    // 复制 ID
@@ -409,14 +228,8 @@ void onItemMenuPick(int kind, const std::string& id, int op) {
                      : (std::string(u8"复制失败：") + id);
         return;
     }
-    if (op == 2) {                    // 删除（lua + 图标，任何块的 lua 都能删，没有「内置」例外）
-        bool ok = false;
-        if (kind == 0)      ok = content::removeBlock(id);
-        else if (kind == 1) ok = content::removeItem(id);
-        else                ok = content::removeBlock3D(id);
-        content::invalidate();
-        mp->tip = ok ? (std::string(u8"已删除：") + id)
-                     : (std::string(u8"删不了（文件不存在）：") + id);
+    if (op == 2) {                    // 删除（注册表已删）
+        mp->tip = u8"（内容编辑已删除）";
     }
 }
 
@@ -460,26 +273,15 @@ void updatePageRename(WindowInstance& win, float dt) {
     if (!mp) { g_layerStack.closeWindow(win.id); return; }
 
     // 首次进入 / 目标换了：把当前名字塞进输入框并聚焦（不用用户再点一下）
-    if (!st.inited || st.field != g_renameField ||
-        st.id != (g_renameField < 0 ? g_renameId : g_renameMod)) {
-        st.field = g_renameField;
-        st.id = (st.field < 0) ? g_renameId : g_renameMod;
+    if (!st.inited || st.id != g_renameId) {
+        st.id = g_renameId;
         st.inited = true;
         st.err.clear();
         st.pending = false;
-        if (st.field >= 0) {
-            // 目标可能是「当前工作区那个」，也可能是【模组】页点的任意一个（g_renameAny）
-            const modpage::ModMeta meta = g_renameAny ? modpage::modMetaOfDir(st.id)
-                                                      : modpage::modMeta(*mp);
-            st.edit.buf = (st.field == 0) ? meta.name : meta.desc;
-            st.edit.placeholder = (st.field == 0) ? u8"模组名称" : u8"模组简介";
-            st.edit.maxBytes = (st.field == 0) ? 96 : 240;
-        } else {
-            const modpage::State::WIPageEntry* p = modpage::wiPageFind(*mp, st.id);
-            st.edit.buf  = p ? p->name : std::string();
-            st.edit.placeholder = u8"页面名称";
-            st.edit.maxBytes = 96;
-        }
+        const modpage::State::WIPageEntry* p = modpage::wiPageFind(*mp, st.id);
+        st.edit.buf  = p ? p->name : std::string();
+        st.edit.placeholder = u8"页面名称";
+        st.edit.maxBytes = 96;
         st.edit.orig = st.edit.buf;
         st.edit.caret = (int)st.edit.buf.size();
         st.edit.filter = TEXT_ANY;
@@ -488,20 +290,7 @@ void updatePageRename(WindowInstance& win, float dt) {
         g_winMgr.textInput().requestFocus(TEXT_OWNER_WINDOW, win.id, st.edit);
     }
 
-    if (st.field >= 0) {
-        // 目标模组没了：窗跟着关。
-        //   当前工作区模式：它必须仍是「当前选中的那个」（modMetaSet 写的是 baseWS，不能写错包）；
-        //   【模组】页模式：目录还在磁盘上就行（它本来就不是当前工作区）。
-        bool alive = false;
-        if (g_renameAny) {
-            for (const std::string& d : mp->wsMods)
-                if (d == st.id) { alive = true; break; }
-        } else {
-            const int k = mp->baseWS - 1;
-            alive = k >= 0 && k < (int)mp->wsMods.size() && mp->wsMods[(size_t)k] == st.id;
-        }
-        if (!alive) { g_layerStack.closeWindow(win.id); return; }
-    } else if (!modpage::wiPageFind(*mp, st.id)) {   // 目标被别处删了
+    if (!modpage::wiPageFind(*mp, st.id)) {   // 目标被别处删了
         g_layerStack.closeWindow(win.id);
         return;
     }
@@ -515,13 +304,9 @@ void renderPageRename(RenderDevice* dev, WindowInstance& win, float alpha) {
     const float s = g_uiCtx.scale;
 
     const uidlg::Layout L = uidlg::layout(win, 2, 74.0f);
-    const char* title = (st.field == 0) ? u8"修改模组名称"
-                      : (st.field == 1) ? u8"修改模组简介" : u8"重命名页面";
-    const char* hint  = (st.field == 0) ? u8"给这个模组起个新名字："
-                      : (st.field == 1) ? u8"一句话说明这个模组做什么："
-                                        : u8"给这个页面起个新名字：";
-    const char* ph    = (st.field == 0) ? u8"模组名称"
-                      : (st.field == 1) ? u8"模组简介" : u8"页面名称";
+    const char* title = u8"重命名页面";
+    const char* hint  = u8"给这个页面起个新名字：";
+    const char* ph    = u8"页面名称";
     uidlg::drawTitle(dev, win, L, title, alpha);
 
     wctl::drawTextScaled(dev, g_uiCtx.font, hint,
@@ -587,22 +372,6 @@ uidlg::Layout deleteLayout(const WindowInstance& win) {
 std::string deleteNameText() {
     modpage::State* mp = mpState();
     if (!mp) return std::string();
-    if (!g_deleteModDirs.empty()) {     // 删模组：名字取 mod.lua（没写 name 就是目录名）
-        std::string out;
-        int shown = 0;
-        for (const std::string& d : g_deleteModDirs) {
-            if (shown >= 3) break;
-            if (!out.empty()) out += u8"、";
-            out += modpage::modMetaOfDir(d).name;
-            ++shown;
-        }
-        if ((int)g_deleteModDirs.size() > shown) {
-            char more[32];
-            std::snprintf(more, sizeof(more), u8" 等 %d 个", (int)g_deleteModDirs.size());
-            out += more;
-        }
-        return out;
-    }
     std::string out;
     int shown = 0;
     int total = 0;
@@ -627,7 +396,6 @@ std::string deleteNameText() {
 int deleteCount() {
     modpage::State* mp = mpState();
     if (!mp) return 0;
-    if (!g_deleteModDirs.empty()) return (int)g_deleteModDirs.size();
     int n = 0;
     for (const std::string& id : g_deleteIds)
         if (modpage::wiPageFind(*mp, id)) ++n;
@@ -643,15 +411,11 @@ void renderPageDelete(RenderDevice* dev, WindowInstance& win, float alpha) {
     const float s = g_uiCtx.scale;
     const uidlg::Layout L = deleteLayout(win);
 
-    const bool mods = !g_deleteModDirs.empty();
-    uidlg::drawTitle(dev, win, L, mods ? u8"删除模组" : u8"删除页面", alpha);
+    uidlg::drawTitle(dev, win, L, u8"删除页面", alpha);
 
     const int n = deleteCount();
     char line1Buf[160];
-    if (mods)
-        std::snprintf(line1Buf, sizeof(line1Buf), u8"将删除 %d 个模组，目录移到 mods/_trash：", n);
-    else
-        std::snprintf(line1Buf, sizeof(line1Buf), u8"将删除 %d 个页面，页面内元素一并删除：", n);
+    std::snprintf(line1Buf, sizeof(line1Buf), u8"将删除 %d 个页面，页面内元素一并删除：", n);
     wctl::drawTextScaled(dev, g_uiCtx.font, line1Buf,
                          Rect(L.body.pos, Vec2(L.body.size.x, 22.0f * s)),
                          Color(c.text.r, c.text.g, c.text.b, 0.80f * alpha), 13.0f, 0);
@@ -662,8 +426,7 @@ void renderPageDelete(RenderDevice* dev, WindowInstance& win, float alpha) {
                          Color(c.text.r, c.text.g, c.text.b, 0.92f * alpha), 13.0f, 0);
 
     wctl::drawTextScaled(dev, g_uiCtx.font,
-                         mods ? u8"移到回收目录，原位置不再加载；需要时手动捞回。"
-                              : u8"此操作不可撤销。",
+                         u8"此操作不可撤销。",
                          Rect(Vec2(L.body.pos.x, L.body.pos.y + 48.0f * s),
                               Vec2(L.body.size.x, 18.0f * s)),
                          Color(c.danger.r, c.danger.g, c.danger.b, 0.85f * alpha), 12.0f, 0);
@@ -681,7 +444,6 @@ bool clickPageDelete(WindowInstance& win, const Vec2& m) {
     if (L.btn[0].contains(m)) {          // 取消
         st.armed = false;
         g_deleteIds.clear();
-        g_deleteModDirs.clear();
         g_layerStack.closeWindow(win.id);
         return true;
     }
@@ -722,5 +484,3 @@ void hoverPageMenu(WindowInstance& win, const Vec2& m) {
 
 }   // namespace pageops
 }   // namespace ui
-
-

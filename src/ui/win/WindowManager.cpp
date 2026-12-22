@@ -76,6 +76,16 @@ void WindowManager::handleInput(Input& in) {
     textInput_.validateOwners();
     textInput_.feedChars(in);
 
+    // ---- 环形菜单悬浮球：应用内最高优先（高于窗口收拢球与面板命中）----
+    // 默认禁用（测试入口）：禁用时 orbMenu_.handleInput 第一行直接返回 false，本段零影响。
+    // 只在「命中球 / 展开态」时接管；接管后本次输入不再向窗口层派发
+    // （输入命中唯一消费）。Esc 收起不在这里判：走 KeyRouter 统一热键表
+    // （UiHotkeys.cpp 的 Esc 绑定先收 orb 再关栈顶窗）。
+    if (orbMenu_.handleInput(in)) {
+        mouseConsumed_ = true;
+        return;
+    }
+
     // ---- 中键（非左右键）：系统派发平移 —— 沙盘平移 / 滚轮容器平移滚内容。
     //      不派发 click、不进左键拖拽状态机、绝不移窗；未命中容器则不响应。 ----
     if (in.mousePressed(2)) {
@@ -912,6 +922,7 @@ void WindowManager::frame(RenderDevice* dev, float dt) {
     // 不会卡死在「看不见但占着」状态（无状态删除铁律）
     if (appSuspendWindows()) {
         g_layerStack.updateFade(dt);
+        orbMenu_.update(dt);       // 冻结渲染但时间连续（切回时状态自然推进）
         g_regions.endFrame();
         g_dropdowns.endFrame();
         g_splitters.endFrame();
@@ -951,11 +962,13 @@ void WindowManager::frame(RenderDevice* dev, float dt) {
         g_businessCtx.hideHud = exclusive;
     }
     PollColorPickerBinding();      // 3. 颜色选择器目标注入（模块间参数传递）
+    orbMenu_.update(dt);           //    环形菜单：弹簧/展开/光钮/呼吸/睡眠推进
     g_layerStack.updateAll(dt);    // 3.5 窗口内容逻辑更新（handler update，宿主 dt）
     // 控件抓取区清零：下面渲染时滑条/步进器会重新登记（触摸仲裁用，看 wctl::grab）
     wctl::grab::beginFrame();
     g_layerStack.renderAll(dev);   // 4. 分层渲染（chrome+内容+滚动条+按钮）
     g_layerStack.renderBalls(dev); // 5. 悬浮球最后画（位于一切之上）
+    orbMenu_.render(dev);          //    环形菜单悬浮球：盘+图标+光钮+球+引导/toast（最上层）
     g_regions.endFrame();          // 6. 区域系统收帧（未续期区域失活+clamp）
     g_dropdowns.endFrame();        //    下拉系统收帧（未续期失活+关闭展开）
     g_splitters.endFrame();        //    分割器系统收帧（未续期失活+复位拖拽）

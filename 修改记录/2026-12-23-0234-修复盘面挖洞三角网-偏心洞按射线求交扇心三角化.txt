@@ -1,0 +1,26 @@
+一句话：修复盘面挖洞三角网——偏心洞改为按射线求交的扇心三角化，光钮不再和盘连在一起
+
+原因：用户截图指着光钮与盘沿连接处说「怎么还是连接在一起的」。
+根因：fillRadialDiscWithHole 的旧三角带实现（AI 移植时写的）把洞圆上的点按「盘心角度」硬配到外圆同角度上——
+      对偏心洞（洞心在盘沿外：primR=136.5 > plateR=135）是错的：
+      只有洞圆靠近盘心的那一小段弧被当成缺口（±19°），洞的下半圈（光钮所在处）盘沿取 R=135 又被填回，
+      结果白盘把光钮下半圈包住 → 光钮与盘粘连（截图里光钮左右两侧直接贴白盘）。
+
+改动：
+- src/ui/Element_Shapes.cpp · fillRadialDiscWithHole：
+  · 改为以盘心为扇心的三角形扇：每 2.5°（kSeg=144）一条射线，解 |C + t·d − H| = holeR；
+    进入点 t0 ∈ (0, R) 时边界取 t0（洞沿），否则取 R（盘沿）；洞沿即真正的洞圆弧。
+  · 前提：盘心在洞外（c2>0）→ 形状关于盘心星形，扇心三角化成立（OrbMenu 光钮在盘沿外恒满足）。
+  · 数值验证（PowerShell 复算）：cut angles 71..109（±19°），全部边界点到洞心距离 = 45（maxErr=0）；
+    正下方（a=90°）边界半径 91.5，光钮上沿 101.5 → 缝 10px（= holeGap）。
+
+验证：
+- Release 增量编译 EXIT=0，0 error 0 warning（0-Release\build_orb_draw.log）；
+- check_rules.ps1 PASS：8 规则全 0（违规 0）；
+- --orbopen 4s 冒烟 alive=True resp=True 无 [E]/VIOLATION，日志 [orb] expand。
+- 未编 Debug；未肉眼验收（新 exe：0-Release\Plume-UI.exe 时间戳 02:33 左右）；未 commit、未 push。
+
+遗留：
+- 洞沿为 144 段折线（无 SDF 软边），直径 ~90px 时弦高误差 < 0.02px，肉眼应连续；
+- 若还要「洞沿抗锯齿/发丝边」，需要新 SDF 模式（GL/VK 着色器 + 重生成头文件），本轮未动。
+- 盘沿 drawArc（SDF 弧）只画没被洞咬掉的外圆段（angCur ± 19° 缺口），与洞沿端点衔接。

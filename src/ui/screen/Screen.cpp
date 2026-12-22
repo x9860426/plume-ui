@@ -8,6 +8,7 @@
 #include "../../core/Log.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace ui {
 namespace screen {
@@ -142,6 +143,85 @@ void appendEdgeForNode(Screen& scr, const SplitNode& n) {
     e.v0 = addOrFindVertex(scr, x0, y0);
     e.v1 = addOrFindVertex(scr, x1, y1);
     scr.edges.push_back(e);
+}
+
+// ---- 树 → def 序列化（右键菜单「合并一侧 / 互换两侧」改树后重写 def 用）----
+// rebuildFromDef 的编码契约：areas 前序（首块 = 根叶）；splits 前序（firstArea = 当前已存在的叶，secondArea = 新叶）。
+// 返回该子树入口叶 AreaId；outAreas 追加子树全部叶（前序），outSplits 追加子树全部 SplitDef（父在前）。
+AreaId serSubtree(const Screen& scr, int idx, std::vector<AreaId>& outAreas, std::vector<SplitDef>& outSplits) {
+    if (idx < 0 || idx >= (int)scr.nodes.size()) return kAreaNone;
+    const SplitNode& n = scr.nodes[(size_t)idx];
+    if (n.area >= 0) { outAreas.push_back(n.area); return n.area; }
+    std::vector<AreaId> aL, aR;
+    std::vector<SplitDef> sL, sR;
+    const AreaId rootL = serSubtree(scr, n.first, aL, sL);
+    const AreaId rootR = serSubtree(scr, n.second, aR, sR);
+    SplitDef sd;
+    sd.id = n.id;
+    sd.dir = n.dir;
+    sd.ratio = clampRatio(n.ratio);
+    sd.firstArea = rootL;
+    sd.secondArea = rootR;
+    outSplits.push_back(sd);
+    outSplits.insert(outSplits.end(), sL.begin(), sL.end());
+    outSplits.insert(outSplits.end(), sR.begin(), sR.end());
+    outAreas.insert(outAreas.end(), aL.begin(), aL.end());
+    outAreas.insert(outAreas.end(), aR.begin(), aR.end());
+    return rootL;
+}
+
+int findSplitNodeIdx(const Screen& scr, int splitId) {
+    for (int i = 0; i < (int)scr.nodes.size(); ++i) {
+        if (scr.nodes[(size_t)i].area < 0 && scr.nodes[(size_t)i].id == splitId) return i;
+    }
+    return -1;
+}
+
+// 用「树序（order + splits）」重写 def 并重建运行时：不在 order 的 Area 释放引用并移除（同 mergeArea 口径）
+void rewriteScreenFromSerialized(Screen& scr, const std::vector<AreaId>& order, const std::vector<SplitDef>& splits) {
+    std::vector<AreaId> removed;
+    for (const Area& a : scr.areas) {
+        if (std::find(order.begin(), order.end(), a.id) == order.end()) removed.push_back(a.id);
+    }
+    for (AreaId id : removed) {
+        std::string ty;
+        for (const Area& a : scr.areas) {
+            if (a.id == id) { ty = a.spaceType; break; }
+        }
+        screenNotifyAreaRemoved(scr, id, ty.c_str());
+    }
+    std::vector<AreaDef> newAreas;
+    newAreas.reserve(order.size());
+    for (AreaId id : order) {
+        for (const AreaDef& d : scr.def.areas) {
+            if (d.id == id) { newAreas.push_back(d); break; }
+        }
+    }
+    scr.def.areas = newAreas;
+    scr.def.splits = splits;
+    for (int i = (int)scr.areas.size() - 1; i >= 0; --i) {
+        const AreaId id = scr.areas[(size_t)i].id;
+        if (std::find(order.begin(), order.end(), id) != order.end()) continue;
+        releaseAreaInstance(scr.areas[(size_t)i]);
+        scr.areas.erase(scr.areas.begin() + i);
+        if (scr.focusArea == id) scr.focusArea = kAreaNone;
+        if (scr.hoverArea == id) scr.hoverArea = kAreaNone;
+        if (scr.captureArea == id) scr.captureArea = kAreaNone;
+    }
+    std::vector<Area> ordered;
+    ordered.reserve(order.size());
+    for (AreaId id : order) {
+        for (const Area& a : scr.areas) {
+            if (a.id == id) { ordered.push_back(a); break; }
+        }
+    }
+    scr.areas = ordered;
+    rebuildFromDef(scr);
+    layoutScreen(scr, scr.bounds, scr.scale);
+    scr.layoutDirty = true;
+    if (scr.hoverSplit >= 0 && !findSplit(scr, scr.hoverSplit)) scr.hoverSplit = -1;
+    if (scr.dragSplit >= 0 && !findSplit(scr, scr.dragSplit)) scr.dragSplit = -1;
+    if (scr.previewSplit >= 0 && !findSplit(scr, scr.previewSplit)) scr.previewSplit = -1;
 }
 
 } // namespace
@@ -366,6 +446,186 @@ bool mergeArea(Screen& scr, AreaId id) {
     return true;
 }
 
+// ---- 分割线操作菜单原语（系统派发；ScreenTypes.h ScreenMenuOp；菜单项直接触发）----
+
+// 合并 = 只并线两侧「贴线」的两个区域（不整侧吞并）：在 nodes 副本上做树手术，失败返回 false 不动原布局。
+//   eatXxxLeaf：从节点某侧去掉最边上那一个满跨叶（「吃」）；keep = 剩余占原节点矩形比例；newRoot=-1 表示吃空。
+//   growXxxLeaf：把节点最边上那个叶往一侧加宽 grow（占该节点当前矩形比例）。
+bool eatLeftmostLeaf(std::vector<SplitNode>& ns, int idx, int dir, float& keep, AreaId& eaten, int& newRoot) {
+    SplitNode& n = ns[(size_t)idx];
+    if (n.area >= 0) { keep = 0.0f; eaten = n.area; newRoot = -1; return true; }
+    if (n.dir != dir) return false;              // 方向不齐：贴线侧是多个叶（非单列）→ 不做成对合并
+    if (ns[(size_t)n.first].area >= 0) {         // 左/上孩子就是叶：吃掉它
+        keep = 1.0f - n.ratio;
+        eaten = ns[(size_t)n.first].area;
+        newRoot = n.second;
+        return true;
+    }
+    float keep1 = 1.0f; AreaId e1 = kAreaNone; int newFirst = -1;
+    if (!eatLeftmostLeaf(ns, n.first, dir, keep1, e1, newFirst)) return false;
+    eaten = e1;
+    if (newFirst < 0) {                          // 第一子树被吃空 → 剩第二子树
+        keep = 1.0f - n.ratio;
+        newRoot = n.second;
+        return true;
+    }
+    const float r = n.ratio;
+    keep = r * keep1 + (1.0f - r);
+    n.first = newFirst;
+    n.ratio = (r * keep1) / std::max(keep, 1e-4f);
+    newRoot = idx;
+    return true;
+}
+
+bool eatRightmostLeaf(std::vector<SplitNode>& ns, int idx, int dir, float& keep, AreaId& eaten, int& newRoot) {
+    SplitNode& n = ns[(size_t)idx];
+    if (n.area >= 0) { keep = 0.0f; eaten = n.area; newRoot = -1; return true; }
+    if (n.dir != dir) return false;
+    if (ns[(size_t)n.second].area >= 0) {
+        keep = n.ratio;
+        eaten = ns[(size_t)n.second].area;
+        newRoot = n.first;
+        return true;
+    }
+    float keep2 = 1.0f; AreaId e2 = kAreaNone; int newSecond = -1;
+    if (!eatRightmostLeaf(ns, n.second, dir, keep2, e2, newSecond)) return false;
+    eaten = e2;
+    if (newSecond < 0) {
+        keep = n.ratio;
+        newRoot = n.first;
+        return true;
+    }
+    const float r = n.ratio;
+    keep = r + (1.0f - r) * keep2;
+    n.second = newSecond;
+    n.ratio = r / std::max(keep, 1e-4f);
+    newRoot = idx;
+    return true;
+}
+
+bool growRightmostLeaf(std::vector<SplitNode>& ns, int idx, int dir, float grow) {
+    SplitNode& n = ns[(size_t)idx];
+    if (n.area >= 0) return true;                // 叶：随外框变宽自动长宽
+    if (n.dir != dir) return false;
+    const float r = n.ratio;
+    const float sw = std::max(1.0f - r, 1e-4f);
+    if (ns[(size_t)n.second].area >= 0) {
+        n.ratio = r / (1.0f + grow);
+        return true;
+    }
+    if (!growRightmostLeaf(ns, n.second, dir, grow / sw)) return false;
+    n.ratio = r / (1.0f + grow);
+    return true;
+}
+
+bool growLeftmostLeaf(std::vector<SplitNode>& ns, int idx, int dir, float grow) {
+    SplitNode& n = ns[(size_t)idx];
+    if (n.area >= 0) return true;
+    if (n.dir != dir) return false;
+    const float r = n.ratio;
+    const float fw = std::max(r, 1e-4f);
+    if (ns[(size_t)n.first].area >= 0) {
+        n.ratio = (r + grow) / (1.0f + grow);
+        return true;
+    }
+    if (!growLeftmostLeaf(ns, n.first, dir, grow / fw)) return false;
+    n.ratio = (r + grow) / (1.0f + grow);
+    return true;
+}
+
+// 整棵树里把 cur 子树更新为「nodeIdx 被替换成 repl」后的新根（-1 = 没找到）
+int replaceNodeInTree(std::vector<SplitNode>& ns, int cur, int nodeIdx, int repl) {
+    if (cur < 0 || cur >= (int)ns.size()) return -1;
+    if (cur == nodeIdx) return repl;
+    SplitNode& n = ns[(size_t)cur];
+    if (n.area >= 0) return -1;
+    const int r1 = replaceNodeInTree(ns, n.first, nodeIdx, repl);
+    if (r1 >= 0) { n.first = r1; return cur; }
+    const int r2 = replaceNodeInTree(ns, n.second, nodeIdx, repl);
+    if (r2 >= 0) { n.second = r2; return cur; }
+    return -1;
+}
+
+// 合并贴线两区域：absorbSecond=true 第二侧（右/下）贴线叶并入第一侧贴线叶（向右/向下合并）；
+// false 第一侧（左/上）贴线叶并入第二侧贴线叶（向左/向上合并）。不整侧吞并；结构不齐返回 false 不动布局。
+bool screenMergeSide(Screen& scr, int splitId, bool absorbSecond) {
+    if (screenIsRendering()) {
+        UI_VIOLATION("SCREEN_MUTATE_IN_RENDER", u8"screenMergeSide 在 screenRender 期间被调用：布局修改只能放事件/更新回调，渲染回调只画不改");
+        return false;
+    }
+    if (scr.maximized != kAreaNone) return false;
+    const int ni = findSplitNodeIdx(scr, splitId);
+    if (ni < 0) return false;
+    std::vector<SplitNode> ns = scr.nodes;       // 副本上做树手术，失败可整体放弃
+    const int dir = ns[(size_t)ni].dir;
+    const float rN = ns[(size_t)ni].ratio;
+    const int fIdx = ns[(size_t)ni].first;
+    const int sIdx = ns[(size_t)ni].second;
+    AreaId eaten = kAreaNone;
+    int res = -1;
+    if (absorbSecond) {
+        float keepS = 1.0f; AreaId e = kAreaNone; int newS = -1;
+        if (!eatLeftmostLeaf(ns, sIdx, dir, keepS, e, newS)) return false;
+        eaten = e;
+        const float delta = (1.0f - rN) * (1.0f - keepS);     // 被并宽度占本分割矩形比例
+        if (keepS <= 1e-4f) {                                // 第二侧就是一个叶：第一侧整棵占满
+            if (!growRightmostLeaf(ns, fIdx, dir, (1.0f - rN) / std::max(rN, 1e-4f))) return false;
+            res = fIdx;
+        } else {
+            if (!growRightmostLeaf(ns, fIdx, dir, delta / std::max(rN, 1e-4f))) return false;
+            ns[(size_t)ni].ratio = rN + delta;
+            ns[(size_t)ni].second = newS;
+            res = ni;
+        }
+    } else {
+        float keepF = 1.0f; AreaId e = kAreaNone; int newF = -1;
+        if (!eatRightmostLeaf(ns, fIdx, dir, keepF, e, newF)) return false;
+        eaten = e;
+        const float delta = rN * (1.0f - keepF);
+        if (keepF <= 1e-4f) {                                // 第一侧就是一个叶：第二侧整棵占满
+            if (!growLeftmostLeaf(ns, sIdx, dir, rN / std::max(1.0f - rN, 1e-4f))) return false;
+            res = sIdx;
+        } else {
+            if (!growLeftmostLeaf(ns, sIdx, dir, delta / std::max(1.0f - rN, 1e-4f))) return false;
+            ns[(size_t)ni].ratio = rN * keepF;
+            ns[(size_t)ni].first = newF;
+            res = ni;
+        }
+    }
+    if (res < 0) return false;
+    const int newRoot = replaceNodeInTree(ns, scr.root, ni, res);
+    if (newRoot < 0) return false;
+    scr.nodes = ns;
+    std::vector<AreaId> order;
+    std::vector<SplitDef> splits;
+    if (serSubtree(scr, newRoot, order, splits) == kAreaNone || order.empty()) return false;
+    UI_LOG_INFO("[screen] merge pair: split=%d dir=%s absorb=%s keepAreas=%d eatenArea=%d",
+                splitId, dir == DIR_VERTICAL ? "V" : "H", absorbSecond ? "second" : "first",
+                (int)order.size(), (int)eaten);
+    rewriteScreenFromSerialized(scr, order, splits);
+    return true;
+}
+
+// 互换分割线两侧：两棵子树对调位置 + 比例取补（1-r，两侧几何尺寸跟着换位）
+bool screenSwapSplitSides(Screen& scr, int splitId) {
+    if (screenIsRendering()) {
+        UI_VIOLATION("SCREEN_MUTATE_IN_RENDER", u8"screenSwapSplitSides 在 screenRender 期间被调用：布局修改只能放事件/更新回调，渲染回调只画不改");
+        return false;
+    }
+    if (scr.maximized != kAreaNone) return false;
+    const int ni = findSplitNodeIdx(scr, splitId);
+    if (ni < 0) return false;
+    SplitNode& n = scr.nodes[(size_t)ni];
+    std::swap(n.first, n.second);
+    n.ratio = clampRatio(1.0f - n.ratio);
+    std::vector<AreaId> order;
+    std::vector<SplitDef> splits;
+    if (serSubtree(scr, scr.root, order, splits) == kAreaNone || order.empty()) return false;
+    UI_LOG_INFO("[screen] swap sides: split=%d -> ratio=%.3f", splitId, (double)n.ratio);
+    rewriteScreenFromSerialized(scr, order, splits);
+    return true;
+}
+
 void maximizeArea(Screen& scr, AreaId id) {
     if (screenIsRendering()) {
         UI_VIOLATION("SCREEN_MUTATE_IN_RENDER", u8"maximizeArea 在 screenRender 期间被调用：布局修改只能放事件/更新回调，渲染回调只画不改");
@@ -450,6 +710,7 @@ void screenShutdown(Screen& scr) {
     }
     screenForgetSharedHost(scr);   // 先把自己从共享宿主表摘掉（不改引用计数）
     screenPrimaryGone(scr);        // 若自己是主 Screen：宿主 boundArea 复位（引用随下面 releaseAreaInstance 递减）
+    screenMenuForget(scr);         // 右键菜单目标 / 预览态 / 菜单窗收尾（防悬垂 Screen 指针）
     for (Area& a : scr.areas) releaseAreaInstance(a);   // 引用计数 -1；最后一个宿主才 shutdown
     scr.areas.clear();
     scr.nodes.clear();
@@ -472,6 +733,12 @@ void screenShutdown(Screen& scr) {
     scr.previewSplit = -1;
     scr.previewMerge = false;
     scr.previewMergeArea = kAreaNone;
+    scr.placeOp = kScreenOpNone;
+    scr.placeArea = kAreaNone;
+    scr.placeTouch = false;
+    scr.placeBlock = false;
+    scr.placeTouchMode = false;
+    scr.touchDevice = false;
 }
 
 } // namespace screen

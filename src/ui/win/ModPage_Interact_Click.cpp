@@ -2,7 +2,7 @@
 // 模组页点击：左侧条 / 卡片网格 / 编辑页工具钮 / 标签片 / 分隔缝。顺序即行为，不许调换。
 // 内容原样搬迁，逻辑与外观零变化；共享声明见 WinHandlers_ModPage.h。
 #include "WinHandlers_ModPage.h"
-#include "WinHandlers.h"                    // modcreate / pageops 的入口声明
+#include "WinHandlers.h"                    // pageops 的入口声明
 #include "platform/iface/IFileDialog.hpp"   // 设置卡 16:9 预览图：系统选图
 #include "FilePick.h"                       // 可视化文件选择（文件读取窗里挑，不弹系统框）
 
@@ -10,77 +10,7 @@ namespace ui {
 
 
 // ============================================================
-// 【模组】页（itemMode==3）：卡片网格 + 多选工具条 + 卡片菜单
-// 单击卡 = 选中（多选模式下 = 勾选/取消）；「⋯」或右键 = 卡片菜单（pageops::openModCardMenu）
-// ============================================================
-static bool clickModMode(WindowInstance& win, const Vec2& m) {
-    using namespace modpage;
-    State& st = win.getState<State>();
-    const Rect area = itemArea(win);
-
-    // 1) 工具条：非多选只有「多选」；多选 = 全选 / 启用 / 停用 / 删除(N) / 完成
-    const int nb = modBarCount(st);
-    for (int i = 0; i < nb; i++) {
-        if (!modBarBtnRect(area, st, i).contains(m)) continue;
-        if (!st.modMulti) {
-            st.modMulti = true;                            // 多选
-            st.tip = u8"多选：勾选要处理的模组，点「完成」退出";
-            return true;
-        }
-        if (i == 0) {                       // 全选
-            st.modSel.clear();
-            for (const ModRow& r : st.modRows) st.modSel.push_back(r.dir);
-            return true;
-        }
-        if (i == 1 || i == 2) {             // 启用 / 停用（写 _enabled.txt，再重扫让卡片跟着变）
-            const bool on = (i == 1);
-            const int n = (int)st.modSel.size();
-            for (const std::string& d : st.modSel) modSetEnabledDir(d, on);
-            modsRescan(st);
-            const std::string tip = (on ? u8"已启用 " : u8"已停用 ") + std::to_string(n) + u8" 个模组";
-            st.tip = tip;
-            return true;
-        }
-        if (i == 3) {                       // 删除(N)：两键确认，执行时移到 _trash
-            if (!st.modSel.empty()) pageops::openModDelete(modSelDirs(st));
-            return true;
-        }
-        modSelClear(st);                    // 完成
-        return true;
-    }
-
-    // 2) 卡片：第 0 张 = 新建，其后才是模组
-    int part = 0;
-    const int idx = modCardHit(st, m, part);
-    if (idx >= 0 && idx < (int)st.modCardDirs.size()) {
-        if (idx == 0) {                     // 新建卡：开可视化表单窗
-            if (!st.modMulti) { modcreate::open(); return true; }
-            return true;                    // 多选态下新建卡不参与勾选
-        }
-        const std::string dir = st.modCardDirs[(size_t)idx];
-        if (dir.empty()) return true;
-        if (part == 2) { pageops::openModCardMenu(dir, m); return true; }
-        if (part == 3) {                    // 启用 / 停用（当场生效）
-            const bool on = !modEnabledOfDir(dir);
-            modSetEnabledDir(dir, on);
-            modsRescan(st);
-            st.tip = std::string(on ? u8"已启用「" : u8"已停用「") + dir + u8"」";
-            return true;
-        }
-        if (part == 4) {                    // 设为工作区
-            if (!modSetWorkspace(st, dir)) st.tip = u8"这个模组目录已经不在了";
-            return true;
-        }
-        if (st.modMulti) modSelToggle(st, dir);
-        else             modSelOnly(st, dir);
-        return true;
-    }
-    return true;   // 页面其余部分：吃掉（本轮没有别的可点）
-}
-
-
-// （hoverModMode 已移到 ModPage_Interact_Hover.cpp：悬停逻辑集中一处）
-
+// 【模组】页（itemMode==3）与 hoverModMode 已随模组清单删除
 
 // 1) 左侧条内钮（关 / 收球 / 页面）；其余标签与模式已删除（Plume-UI 引擎）
 static bool clickLeftBand(WindowInstance& win, modpage::State& st, const Vec2& m) {
@@ -90,9 +20,7 @@ static bool clickLeftBand(WindowInstance& win, modpage::State& st, const Vec2& m
         Rect r;
         bandBtnRect(win, i, r);
         if (!r.contains(m)) continue;
-        // 编辑页是本窗内部的一页：这几枚钮的语义就是「离开编辑页」，先交回渲染权
-        if (st.editOpen && (i == kBtnClose || i == kBtnPage))
-            modPageEditClosed(win);
+        // 模组详细编辑页已删除：条上钮的语义只剩 关 / 收球 / 页面
         if (i == kBtnClose) {               // 关闭
             // 关之前把页面库（当前页图层 + 列表）立即落盘，不等节流
             if (!st.wiLayerOwner.empty()) {
@@ -133,7 +61,7 @@ static bool clickLeftBand(WindowInstance& win, modpage::State& st, const Vec2& m
             st.hover = -1;
             st.chipHoverR = -1;
             st.chipHoverI = -1;
-            st.wsDropOpen = false;
+        
             return true;
         }
     }
@@ -246,17 +174,6 @@ static bool wiEditToolAction(WindowInstance& win, modpage::State& st, bool demoS
                 st.wiEditId.clear();
                 st.wiEditBtnHover = -1;
                 st.layerDrop.open = false;
-            } else if (d.action == kWIEditActDemo) {    // 演示 = 悬浮窗预览本页（运行时同源绘制）
-                if (st.wiLayers.empty()) {
-                    st.tip = u8"演示：本页还没有元素";
-                    return true;
-                }
-                st.layerDrop.open = false;
-                st.elemProp.open = false;
-                st.tip = d.tip;
-                // 演示画布 = 「演示窗口比例」那一档（0 跟随当前窗口）；编辑画布不受影响
-                const Vec2 dsz = wiDemoArtSize(win);
-                openLayersWindow(st.wiLayers, (int)dsz.x, (int)dsz.y);
             } else if (d.action == kWIEditActUIFloat) {  // 设置 = 打开「UI悬浮窗」（居中模态）
                 g_layerStack.pendingOpen(FindWindowConfigIndex("ui_float"));
             } else if (d.action == kWIEditActLayerSet) {  // 层级 = 右侧下拉面板（不是窗）
@@ -403,40 +320,6 @@ static bool clickItemLeft(WindowInstance& win, modpage::State& st, const Vec2& m
     using namespace modpage;
     const bool asWrite = (st.itemMode == 2);
     const Rect area = itemArea(win);
-    // 工作区下拉：展开时列表优先命中（列表画在最上层，命中也要先判它）
-    if (st.wsDropOpen) {
-        const int n = asWrite ? 1 : 1 + (int)st.wsMods.size();
-        if (itemWSListRect(area, n).contains(m)) {
-            for (int i = 0; i < n; i++) {
-                if (!itemWSItemRect(area, i).contains(m)) continue;
-                if (st.baseWS != i) {
-                    st.baseWS = i;
-                    st.baseGroup = 0;          // 换工作区一律回到「模组新建」组
-                    st.baseModPage = false;    // 回内容类目：内核框架没有「模组」页签
-                    if (i > 0 && st.baseTab > 2) st.baseTab = 0;   // 开发引擎只有 3 个内容类目
-                    st.modCacheWs = -1;        // 模组 id 缓存失效，下一帧重扫
-                    baseSelClear(st);          // 换工作区 = 多选集合作废
-                    if (i == 0)
-                        st.tip = u8"已切到「内核框架」· 改动对所有世界生效，慎改";
-                    else
-                        st.tip = std::string(u8"已切到「开发引擎：")
-                               + st.wsMods[(size_t)(i - 1)] + u8"」";
-                }
-                st.wsDropOpen = false;
-                st.hoverWS = -1;
-                return true;
-            }
-        }
-        st.wsDropOpen = false;      // 点列表之外 = 收起（这一下吃掉，不穿透）
-        st.hoverWS = -1;
-        return true;
-    }
-    // 下拉按钮：展开时刷新模组名列表（磁盘上新增/删除模组立刻反映）——【页面】页没有工作区，跳过
-    if (itemWSDropRect(area).contains(m)) {
-        st.wsMods = wsModNames();
-        st.wsDropOpen = true;
-        return true;
-    }
     const int nTab = asWrite ? wiTabCount() : baseTabCount(st);
     for (int i = 0; i < nTab; i++) {
         if (!itemTabRect(area, i).contains(m)) continue;
@@ -444,11 +327,7 @@ static bool clickItemLeft(WindowInstance& win, modpage::State& st, const Vec2& m
         // 进单独布局由「点卡片」或「点 + 新建」触发。
         if (asWrite) st.wiSel = i;
         else {
-            const int tabAt = baseTabAt(st, i);     // -1 = 开发引擎的「模组」设置页
-            st.baseModPage = (tabAt < 0);
-            if (tabAt >= 0 && st.baseTab != tabAt) {
-                st.baseTab = tabAt; st.modCacheTab = -1;   // 换类目 → 模组 id 重扫
-            }
+            st.baseTab = baseTabAt(st, i);
             baseSelClear(st);            // 换类目 = 多选集合作废（id 是上一类的）
         }
         st.hits.itemNewRect = Rect{};
@@ -458,59 +337,7 @@ static bool clickItemLeft(WindowInstance& win, modpage::State& st, const Vec2& m
         wiPageSelClear(st);              // 换分类：清空选择并退出多选模式
         return true;
     }
-    // 模组设置页（开发引擎第 0 枚页签）：本页只有三枚按钮 + 工作区下拉，其余点击一律吃掉
-    if (!asWrite && st.baseWS > 0 && st.baseModPage) {
-        const Rect cont = itemContRect(area);
-        const Rect en = modEnableBtnRect(cont);
-        if (en.size.x > 1.0f && en.contains(m)) {
-            const bool on = !modEnabled(st);
-            modSetEnabled(st, on);
-            st.tip = (on ? u8"已启用：" : u8"已停用：") + modMeta(st).name;
-            return true;
-        }
-        for (int i = 0; i < 2; i++) {
-            const Rect b = modEditBtnRect(cont, i);
-            if (b.size.x > 1.0f && b.contains(m)) {
-                pageops::openModEdit(i);
-                return true;
-            }
-        }
-        // 16:9 预览图：可视化选择（文件读取窗里挑），选完复制进模组目录
-        const Rect cv = modCoverRect(cont);
-        if (cv.size.x > 1.0f && cv.contains(m)) {
-            filepick::begin(".png", [](const std::string& rel) {
-                WindowInstance* w = g_layerStack.findWindowByConfig("mod_page");
-                if (!w) return;                       // 源窗已关 = 放弃这次选择
-                modpage::State& s = w->getState<modpage::State>();
-                const std::string cur = (s.baseWS > 0 && s.baseWS <= (int)s.wsMods.size())
-                    ? s.wsMods[(size_t)(s.baseWS - 1)] : std::string();
-                std::string err;
-                if (modCoverSet(cur, rel, err)) {
-                    s.modMetaWs = -1;              // 让设置卡与卡片读到新 cover
-                    s.tip = u8"预览图已换（只写 cover 字段，不动别的）";
-                } else {
-                    s.tip = u8"换图失败：" + err;
-                }
-            });
-            return true;
-        }
-        if (cont.contains(m)) return true;      // 模组页没有网格：右栏吃掉点击
-    }
-    // 模组页分组条：模组新建 / 内核修改（只在内容类目出现，几何与渲染同源）
-    if (!asWrite && st.baseWS > 0 && !st.baseModPage) {
-        for (int i = 0; i < 2; i++) {
-            if (!itemGroupBtnRect(area, i).contains(m)) continue;
-            if (st.baseGroup != i) {
-                st.baseGroup = i;
-                st.tip = (i == 0)
-                             ? u8"模组新建：只列这个模组自己的条目（内核里没有的）"
-                             : u8"内核修改：内核全部条目 · 已覆盖的带角标，改动下一步生成覆盖副本";
-                st.hits.itemNewRect = Rect{};     // 换组 = 卡片表整份重排，旧矩形作废
-                st.hits.itemCardRects.clear();
-            }
-            return true;
-        }
-    }
+    // 模组设置页（modEnabled / modMeta / modCoverSet / 换预览图）已随模组清单删除
     // 【页面】页工具条（左栏左下角）：多选 / 删除选中(N) / 完成。
     // 几何与渲染同源（wiPageBarBox），不读渲染回写的矩形。
     if (asWrite && st.wiSel == 1) {
@@ -548,37 +375,9 @@ static bool clickItemGrid(WindowInstance& win, modpage::State& st, const Vec2& m
             return true;
         }
         if (bar.hasDel && bar.del.contains(m)) {
-            int n = 0;
-            if (st.baseWS > 0) {
-                // 开发引擎 · 模组新建组：只删本模组目录里的 lua，内核文件一个都不碰
-                for (const std::string& id : baseSelIds(st)) {
-                    const std::string f = modItemRel(st, id);
-                    if (f.empty()) continue;
-                    if (plat::createFileSystem()->removePath(assetPath(f.c_str()))) n++;
-                }
-                st.modCacheWs = -1;          // 目录变了，下一帧重扫
-                st.modCntWs = -1;            // 信息面板条数同步失效
-                baseSelClear(st);
-                char tipBuf[64];
-                std::snprintf(tipBuf, sizeof tipBuf, u8"已删除 %d 个模组条目", n);
-                st.tip = tipBuf;
-                return true;
-            }
-            // 按当前标签页走注册表的删除（lua 与图标一起删，没有「内置」例外）
-            for (const std::string& id : baseSelIds(st)) {
-                bool ok = false;
-                if (st.baseTab == 0)      ok = content::removeBlock(id);
-                else if (st.baseTab == 1) ok = content::removeItem(id);
-                else if (st.baseTab == 2) ok = content::removeBlock3D(id);
-                if (ok) n++;
-            }
-            content::invalidate();
+            // 内容编辑已删除（ContentRegistry）：清理选择即可
             baseSelClear(st);
-            st.modCacheWs = -1;              // 内容变了，模组 id 缓存也跟着失效
-            st.modCntWs = -1;                // 内核 id 没了，覆盖/自有归类也要重算
-            char tipBuf[64];
-            std::snprintf(tipBuf, sizeof tipBuf, u8"已删除 %d 个条目", n);
-            st.tip = tipBuf;
+            st.tip = u8"（内容编辑已删除）";
             return true;
         }
         if (bar.hasDone && bar.done.contains(m)) {
@@ -609,15 +408,11 @@ static bool clickItemGrid(WindowInstance& win, modpage::State& st, const Vec2& m
             st.tip = u8"（内容待实现）";
             return true;
         }
-        // 模组页：方块 / 道具 / 3D 方块都走同一条写入通道（落到 userdata/mods/<模组>），
-        // 读写作用域由编辑页的 devBaseModRel 统一决定，这里不再分标签拦截。
-        modEditSetType(st.baseTab);
-        modEditSetWorkspace(st.baseWS);
-        modEditSetCard(st.baseTab, std::string());   // 空 id = 新建；kind 直接用标签号 0/1/2
-        st.editOpen = true;              // 编辑页就在本窗内，打开 = 本窗切到那一页
+        // 模组详细编辑页已删除：方块/道具/3D 内容卡片编辑页不再存在
+        st.tip = u8"（内容编辑已删除）";
         return true;
     }
-    // 内容卡片：点一条 → 打开同一个详细编辑页，带上这一条的 id（数据/贴图都从注册表来）
+    // 内容卡片（页面库）：点卡片进布局页 / 右上⋯菜单
     for (size_t k = 0; k < st.hits.itemCardRects.size(); k++) {
         if (!st.hits.itemCardRects[k].contains(m)) continue;
         if (asWrite) {
@@ -647,7 +442,7 @@ static bool clickItemGrid(WindowInstance& win, modpage::State& st, const Vec2& m
             return true;
         }
         // 内核框架：点卡片右上角「⋯」= 开内容菜单（复制一份 / 复制 ID / 删除），不进编辑页
-        if (st.baseWS <= 0 && !st.baseMulti &&
+        if (!st.baseMulti &&
             itemCardMoreRect(st.hits.itemCardRects[k]).contains(m)) {
             pageops::openItemMenu(st.itemCardTypes[k], st.itemCardIds[k], m);
             return true;
@@ -657,12 +452,7 @@ static bool clickItemGrid(WindowInstance& win, modpage::State& st, const Vec2& m
             baseSelToggle(st, st.itemCardIds[k]);
             return true;
         }
-        // 模组页：条目点开 = 进同一个编辑页，id 带着走；方块/道具/3D 一律按模组包作用域读写，
-        // 点内核条目也是「包内生成覆盖副本」，不会碰内核实文件。
-        modEditSetType(st.baseTab);
-        modEditSetWorkspace(st.baseWS);
-        modEditSetCard(st.itemCardTypes[k], st.itemCardIds[k]);
-        st.editOpen = true;              // 同一个编辑页，只是带上这一条的 id
+        // 模组详细编辑页已删除：内容卡片不再进编辑页
         return true;
     }
     return false;
@@ -701,16 +491,12 @@ static bool clickChipRemove(WindowInstance& win, modpage::State& st, const Vec2&
     return false;
 }
 
-// 3) 每列横栏的【+】（打开「新建」浮窗）
+// 3) 每列横栏的【+】（新建浮窗已删除：占位钮命中即吞掉）
 static bool clickChipAdd(WindowInstance& win, modpage::State& st, const Vec2& m) {
     using namespace modpage;
-    // 3) 每列横栏的【+】→ 打开「新建」浮窗
     for (int i = 0; i < kRegionCount; i++) {
         if (!st.vis[i]) continue;
         if (!addRect(win, st, i).contains(m)) continue;
-        modPageSetAddTarget(i);              // 记住「是哪一列」，浮窗选中后加回这列
-        const int idx = FindWindowConfigIndex("mod_new");
-        if (idx >= 0) g_layerStack.pendingOpen(idx);
         return true;
     }
 
@@ -770,13 +556,8 @@ static bool clickChipPage(WindowInstance& win, modpage::State& st, const Vec2& m
             if (g_sliders.handlePress(win, m)) return true;    // 滑条按下即跳值并接住拖动
             clickDevSettingPanel(inner, m, it.page);
         } else if (it.id == 2) {
-            // 点文件行 → 在该列新建「文件内容」标签（已开过同一文件则直接切过去）
-            std::string outPath;
-            clickModFilePanel(win, inner, m, it, ai, &outPath);
-            if (!outPath.empty()) {
-                // 选择模式（可视化文件选择）：扩展名对上就回传，不再开内容标签
-                if (!filepick::accept(outPath)) openDocTab(st, i, outPath);
-            }
+            // 模组文件树面板已删除
+        } else if (it.id == 3) {
         } else if (it.id == 3) {
             clickFileDocPanel(win, inner, m, it, ai);
         }
@@ -838,19 +619,11 @@ bool clickModPage(WindowInstance& win, const Vec2& m) {
     using namespace modpage;
     State& st = win.getState<State>();
 
-    // 编辑页开着时：条以外的点击全交给编辑页（它画整页、也吃整页的输入）；
-    // 条上的点击继续走下面的本页逻辑（关 / 收球 / 编写 / 道具 / 页面）。
-    if (st.editOpen && m.x >= bandWidth()) return clickModEdit(win, m);
-
     // 0) 先落「未保存确认窗」交回来的决定（保存/不保存/取消），再处理本次点击
-    resolveDocClose(st);
-    resolveFileOp(st, win);    // 右键菜单的选择
-    resolveFileDelete(st);     // 删除确认的结果
+    // 模组文件树/详细编辑页已删除
 
     if (clickLeftBand(win, st, m)) return true;
 
-    // 【模组】页：卡片网格 / 工具条 / 卡片菜单
-    if (st.itemMode == 3) return clickModMode(win, m);
 
     // 【道具】/【编写道具】：同一套布局与命中；差异只在于「点卡片/点 + 新建」之后去哪儿
     // （道具 → 详细编辑页；编写道具 → 本轮还没接功能，只给提示）
@@ -871,6 +644,3 @@ bool clickModPage(WindowInstance& win, const Vec2& m) {
 }
 
 } // namespace ui
-
-
-

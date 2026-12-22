@@ -1,0 +1,18 @@
+一句话：悬浮窗列表改成一行多个的卡片网格并加类型徽标；补回悬浮窗遮挡判定（防穿层点击）
+
+改动（src/ui/MainPreview.cpp 整文件重写）：
+- 一行多个：悬浮窗列表由单列行卡改为自适应列数卡片网格（最小宽 220dp、高 46dp、间距 6dp、内边距 6dp），
+  1280 宽下约 5 个/行；WinGrid::winGridOf() 单源几何，render 与命中 cellIndexAt（按区域滚动偏移反算 行/列）共用。
+- 区分类型：新增 WinCat 派生分类（演示→模态→菜单→停靠→透明→全屏→警告层→玩家层→工具，只认 flags/closePolicy/layer/demo 后缀，不写死窗名），
+  每卡右上画类型徽标（winCatColor 按类型取主题色：危险/成功/accent2/accent 等，字色 wctl::textOnAccent），
+  副行 = id · 尺寸 · 关闭方式。
+- 防穿层点击：previewUpdate 开头补回旧 MainUI 的遮挡判定：
+  `covered = g_layerStack.hitTest(m) || g_layerStack.hitTestBall(m) || g_winMgr.consumedThisFrame()`
+  （LayerStack.h:155 / LayerStack.h:152 / WindowManager.h consumedThisFrame）；covered 时清 hover、复位触摸待定、endDrag 并整体返回，
+  页面不切 tab、不滚列表、不点卡开窗 —— 悬浮窗在屏上时点它不落到页面；点关窗按钮那一下也不会顺带点到页面。
+- 触摸单指滑动滚动、滚轮、滚动条、点卡开窗（鼠标按下即开 / 触摸轻点松手开、滑动不误开）沿用上一版逻辑。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning；check_rules PASS。
+- 启动冒烟 4 秒：alive=True responding=True、无 [E]、无 crash.log；日志 `[preview] main page ready: tabs=3 windows(all=33 demo=3) templates=24`。
+- 未肉眼验收；未 commit、未 push。

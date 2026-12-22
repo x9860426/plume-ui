@@ -1,0 +1,11 @@
+一句话：进入分割选区域态时调用系统悬浮式文本（ui::floatText，落位屏幕高度 25% 线）提示操作方式：触摸=「点一个区域直接对半分割（底部 × 取消）」，光标=「点一个区域直接对半分割（右键取消）」。
+
+改动（ScreenSystem.cpp）：
+- 新增 include "../FloatText.h"。
+- screenMenuPick 分割项：arm 后按 placeTouchMode 选文案，调 floatText(msg, spec)：
+  holdSec=1.6 / risePct=0.06 / riseSec=1.2 / fadeDelaySec=2.2 / fadeSec=1.0 / fontPx=18。
+- 绘制走既有 HUD：AppWindow::drawFloatTextOverlay（25% 线），屏幕侧不自画。
+
+验证：
+- 编译前关闭 1 个运行中 Plume-UI 实例；Release 重编 EXIT=0；check_rules PASS；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True；exe 时间戳 19:26:00。
+- 未编译 Debug；未 commit、未 push。

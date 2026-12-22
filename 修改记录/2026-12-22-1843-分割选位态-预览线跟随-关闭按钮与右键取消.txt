@@ -1,0 +1,18 @@
+一句话：垂直/水平分割改为进入「分割选位态」——预览线初始对半 50% 跟随光标/触屏，点击/抬指确认落刀；取消用绘制的关闭按钮（×，目标面板右上角）按下即取消，或鼠标右键取消；合并/互换仍为选中直接触发。
+
+改动：
+- ScreenTypes.h：新增选位态常量 kPlaceAreaAlpha / kPlaceEdgeAlpha / kPlaceBorderDp / kPlacePctPx / kPlacePctPadDp / kPlaceCloseDp(28dp) / kPlaceClosePadDp(8dp) / kPlaceCrossW；ScreenMenuOp 1/2 注释改为进入选位态；kSplitDefaultRatio 改注为选位初始比例（对半 50%）。
+- Screen.h：新增选位态字段 placeOp / placeArea / placeRatio / placePos / placeTouch / placeBlock；声明 screenPlaceCancel(Screen&)。
+- Screen.cpp：screenShutdown 复位 place* 字段。
+- ScreenSystem.cpp：
+  - 新增匿名 ns：splitPlaceCloseRect（关闭按钮矩形 = screenPanelRect 右上内缩 pad，渲染与命中同口径）、clearSplitPlace、drawSplitPlace（目标区 accent 高亮+描边、系统 drawSplitterVisual 预览线、跟随指针的切割%胶囊、右上角圆形 × 关闭按钮）。
+  - screenMenuPick：分割项改为清态后设置 placeOp/placeArea/placeRatio=0.5/placePos=区域中心/placeBlock=true（等菜单那一下松开），日志记录；合并/互换保持直接触发。
+  - screenPlaceCancel 公开函数；screenMenuForget 调 screenPlaceCancel。
+  - screenUpdate 新增选位态分支（置于右键菜单/指针路由之前，命中期间不向 Area 派发）：触屏按住更新比例、触点自带新按下若落在关闭按钮 → 取消、抬起 = 确认；鼠标移动更新比例、左键落在关闭按钮 → 取消、否则确认；右键 → 取消；placeBlock 首帧等按下松开（防菜单点击顺手确认）。
+  - screenRender 末尾调 drawSplitPlace。
+- 平台 系统派发清单.md「分割线新模式」行同步选位态/关闭按钮取消描述。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）；ui_core_test 4 用例 / 36 断言全过。
+- 冒烟 --content screen_demo 5 秒 alive=True。
+- 未编译 Debug；未 commit、未 push。

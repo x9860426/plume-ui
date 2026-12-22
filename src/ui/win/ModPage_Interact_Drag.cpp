@@ -1,7 +1,7 @@
 // ModPage_Interact_Drag.cpp：拖拽过程 / 松手 / 滚轮（只改拖动状态与区域比例）。
 // 内容原样搬迁，逻辑与外观零变化；共享声明见 WinHandlers_ModPage.h。
 #include "WinHandlers_ModPage.h"
-#include "WinHandlers.h"                    // modcreate / pageops 的入口声明
+#include "WinHandlers.h"                    // pageops 的入口声明
 #include "platform/iface/IFileDialog.hpp"   // 设置卡 16:9 预览图：系统选图
 
 namespace ui {
@@ -15,9 +15,6 @@ void dragModPage(WindowInstance& win, const Vec2& m) {
     using namespace modpage;
     State& st = win.getState<State>();
 
-    // 【模组】占位页：条以外没有可拖的东西（否则会误触列宽/标签/分割线）
-    if (st.itemMode == 3) return;
-
     // 层级面板：拉左边缘改宽 / 按住列表上下滑，优先吃拖动（面板压在最上面）
     if (st.layerDrop.open && (st.layerDrop.dragEdge || st.layerDrop.listDrag) &&
         st.itemMode == 2 && !st.wiEditId.empty()) {
@@ -28,9 +25,6 @@ void dragModPage(WindowInstance& win, const Vec2& m) {
         if (assetpick::dragDrop(win, wiEditPanelHost(win), st.assetDrop, m)) return;
         if (layerset::dragDrop(win, wiEditPanelHost(win), btn, st.layerDrop, m)) return;
     }
-
-    // 编辑页开着：条以外的拖动交给编辑页
-    if (st.editOpen && m.x >= bandWidth()) { dragModEdit(win, m); return; }
 
     // ---- 图片标签平移：正文按下即进入拖动，内容跟着光标走（放大的图能拖看完整）----
     if (fileDocImageDrag(win, m)) return;
@@ -110,7 +104,6 @@ void dragModPage(WindowInstance& win, const Vec2& m) {
 
 void releaseModPage(WindowInstance& win, const Vec2& m) {    using namespace modpage;
     State& stEdit = win.getState<State>();
-    if (stEdit.editOpen) { releaseModEdit(win, m); return; }   // 编辑页开着：松手交给它
     g_sliders.handleRelease(win, m);   // 松手：系统清拖动（hover 保留到下次移动）
     // 多选：单击「已选中块」= 从多选里摘掉（按住拖动才是整组移动）
     //   用户口径 2026-12-07「多项情况下，再次点击选中选项无法取消」→ 这里按「有没有真拖动」判。
@@ -169,7 +162,6 @@ void releaseModPage(WindowInstance& win, const Vec2& m) {    using namespace mod
 bool wheelModPage(WindowInstance& win, const Vec2& m, float delta) {
     using namespace modpage;
     State& st = win.getState<State>();
-    if (st.editOpen) return wheelModEdit(win, m, delta);   // 编辑页开着：滚轮交给它
     // 布局页：整页沙盘的滚轮/Shift+滚轮/Ctrl+滚轮全交系统
     if (st.itemMode == 2 && !st.wiEditId.empty()) {
         // 属性面板：只接管「下拉弹层内」的滚轮；面板主体交 RegionSystem 滚（之前这里 return false，
@@ -207,7 +199,6 @@ bool wheelModPage(WindowInstance& win, const Vec2& m, float delta) {
     }
     // 模板编写页（itemMode = 2 但没有具体条目）：没有沙盘视图，右栏列表/面板一样要能滚轮上下。
     if (st.itemMode == 2) return g_regions.handleWheel(win, m, delta);
-    if (st.itemMode == 3) return g_regions.handleWheel(win, m, delta);   // 【模组】页卡片网格
     if (st.itemMode != 0) return false;
     const float inS = 6.0f * g_uiCtx.scale;
     const float headH = (kRegionHeadH - 6.0f) * g_uiCtx.scale;

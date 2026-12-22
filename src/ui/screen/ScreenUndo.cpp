@@ -150,5 +150,27 @@ void clearUndo() {
     undo::svc().clear();
 }
 
+// 右键菜单·合并一侧：快照撤销（applyScreenDef 重建；push 前清栈，同 undoMerge 口径）
+bool undoMergeSide(Screen& scr, int splitId, bool absorbSecond) {
+    const ScreenDef before = scr.def;
+    const int beforeMax = scr.maximized;
+    if (!screenMergeSide(scr, splitId, absorbSecond)) return false;
+    const ScreenDef after = scr.def;
+    undo::svc().clear();
+    undo::svc().push(std::make_unique<ScreenLayoutCmd>(&scr, before, beforeMax, after, scr.maximized));
+    return true;
+}
+
+// 右键菜单·互换两侧：快照撤销
+bool undoSwapSplitSides(Screen& scr, int splitId) {
+    const ScreenDef before = scr.def;
+    const int beforeMax = scr.maximized;
+    if (!screenSwapSplitSides(scr, splitId)) return false;
+    const ScreenDef after = scr.def;
+    undo::svc().clear();
+    undo::svc().push(std::make_unique<ScreenLayoutCmd>(&scr, before, beforeMax, after, scr.maximized));
+    return true;
+}
+
 } // namespace screen
 } // namespace ui

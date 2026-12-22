@@ -1,0 +1,20 @@
+一句话：第五批（收尾）——删掉 ModMeta / ModRow / ModGrid 结构体与 State 里全部模组缓存/清单/悬停字段，模组卡片菜单 openModCardMenu 改空壳提示，各引用点改惰性默认。
+
+改动：
+- ModPage_Types.h：删 struct ModMeta / ModRow / ModGrid；删 State 字段 modCacheWs/modCacheTab/modCacheRev/modIds/modMetaWs/modMetaCache/modOnWs/modOn/modCntWs/modCntSelf/modCntCover/modInfoHover/modRows/modCardRects/modCardDirs/modSel/modMulti/modHover/modHoverPart/modBarHover/modCoverHover/modCoverPath；删已删头文件 include（ContentRegistry/FaceTextures/IsoIcon）与 editOpen 字段
+- ModPage_Interact_Click.cpp：清 st.modCacheWs / st.modCacheTab / st.modCntWs 赋值
+- ModPage_Render.cpp：modPageEditClosed 只留 (void)st
+- ModPage_Interact_Hover.cpp：删 st.modHover/modHoverPart/modBarHover 清零与模组设置页按钮悬停块（modEnableBtnRect/modEditBtnRect/modInfoHover/modCoverHover）
+- WinHandlers_Graphics_Model.cpp：g_modNav 直接取目录名、副行只留启用文字、g_modInfoHold 用默认占位，不再读 ModMeta/modEnabledOfDir
+- WinHandlers_PageOps.cpp：删 mod 缓存失效赋值、rename 弹窗的 ModMeta 读取改空串；openModCardMenu 改空壳（只弹 tip「（模组功能已删除）」）
+
+事故与恢复：
+- 脚本删除 Types.h 时锚点未命中导致误删文件头 → 从 F:\0-Plume-UI\备份\Plume-UI-engine-20261221-v1.1.0\src\ui\win\ModPage_Types.h 恢复，再去掉已删头文件 include 与 editOpen，重编验证通过。
+
+验证：
+- Release 重编 0 error / 0 warning；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION；assets 下 PNG 508 个未动。
+- 未编译 Debug；未 commit、未 push。
+
+仍为死代码（未注册入口、不可达，运行无影响）：
+- WinHandlers_Graphics_Model.cpp 的 kModVariant / refreshModPages / rowsModParams（设置变体已无注册入口，仅 buildRows 里 &v==&kModVariant 判断）；WinHandlers_PageOps.cpp 的 openModEdit/openModEditDir/openModDelete 与 page_rename/page_delete 的模组分支；ModPage_Types.h 的 mod_page.state 持久化里可能还有旧 mod 字段名。
+- 可视化编辑页仍需的 Lua 部分（ModPage_LuaDoc.cpp / ControlMeta_Lua.cpp / deps/lua-5.4 / pages/*.lua / controls.lua）保留不动。

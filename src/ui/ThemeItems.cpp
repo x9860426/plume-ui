@@ -112,4 +112,18 @@ int colorGroupSize(int groupIndex) {
 }
 
 } // namespace theme
+
+// ---- 55 色项表旧接口名（调色板 / 元素属性面板 / 字体标记复用；实现转发到 theme 表）----
+Color ThemeColors::*ColorItemMember(int itemIndex) { return theme::colorItemMember(itemIndex); }
+int ColorItemCount() { return theme::colorItemCount(); }
+const char* ColorItemName(int itemIndex) { return theme::colorItemName(itemIndex); }
+Color ColorItemValueAt(const ThemeColors& c, int itemIndex) {
+    return theme::colorItemValueAt(c, itemIndex);
+}
+Color ColorItemValue(int itemIndex) { return ColorItemValueAt(currentColors(), itemIndex); }
+int ColorItemGroupCount() { return theme::colorGroupCount(); }
+const char* ColorItemGroupName(int groupIndex) { return theme::colorGroupName(groupIndex); }
+int ColorItemGroupStart(int groupIndex) { return theme::colorGroupStart(groupIndex); }
+int ColorItemGroupSize(int groupIndex) { return theme::colorGroupSize(groupIndex); }
+
 } // namespace ui

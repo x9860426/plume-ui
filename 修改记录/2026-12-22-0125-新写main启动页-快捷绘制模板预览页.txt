@@ -1,0 +1,22 @@
+一句话：新写启动主页 "main" 预览页（ui/TemplatePreview.*），一页网格预览全部 24 个快捷绘制模板（wctl::drawCtl）
+
+改动：
+- 新增 src/ui/TemplatePreview.h / .cpp（新写，不沿用旧 MainUI/Pages）：
+  - "main" 内容处理器 = 快捷绘制模板预览：标题行「快捷绘制模板预览（24 项）」+ 卡片网格，卡片数 = wctl::ctlCount()，
+    每张卡按 ctlOrder(i) → ctlDef(kind) 取模板元数据，用与编辑器「交互模板」面板同一口径调 wctl::drawCtl 画预览 + 模板名；
+    CTL_SUPER_BTN / CTL_OPTION_SWITCH 占位参数与 ModPage_Tpl_WinTpl.cpp 同一份。
+  - 布局：内容区 = 逻辑尺寸扣除 appTitleBarH + 安全区 + 16dp 留白；列数按可用宽自适应（卡片最小宽 200dp、高 140dp、间隔 12dp）；
+    滚动/裁剪/滚动条全部走系统 RegionSystem（虚拟窗 id -90000、负值不与真实窗冲突；RegionRequest id "tpl_preview_main"），
+    update 里接 handleWheel / handlePress / handleDrag / endDrag / updateHover；颜色全取主题令牌/派生（surfaceCard / groupBorder / title）。
+  - collectText 收集标题 + 全部模板名/示例文字，预热字库。
+- src/app/AppContent.cpp：include TemplatePreview.h；加回 mainInit/Shutdown/Resize/Update/Render/CollectText 包装并
+  registerAppContent("main", ...)；kDefaultAppContent 仍为 "main"。
+- 踩坑（已处理）：CTL_OPTION_SWITCH 的占位选项若写成 if 里局部指针数组，gcc -O2 会把初始化漏掉（反汇编证实
+  ps.listItems 指向的栈槽里没有写入任何字面量地址），drawCtl 里 b24 解引用读到 -1 崩溃（ACCESS_VIOLATION，crash.log rva 0x3C43D3）；
+  改成文件级常量表 kOptionDemo 后正常。
+
+验证：
+- Release 重编 EXIT=0，0 error、本工程 0 warning（0-Release\build_rewrite.log，含 TemplatePreview.cpp 编译、Plume-UI.exe 重链）。
+- 默认启动冒烟 4 秒：alive=True responding=True、[E] 0 行、无 crash.log；日志出现
+  `[preview] main page ready: 24 quick-draw templates (wctl::drawCtl)`。
+- 未肉眼验收；未 commit、未 push。

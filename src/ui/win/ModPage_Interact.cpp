@@ -3,7 +3,7 @@
 // 四件事互不牵连，改点击不必再看悬停 700 行。
 // 共享声明见 WinHandlers_ModPage.h。
 #include "WinHandlers_ModPage.h"
-#include "WinHandlers.h"                    // modcreate / pageops 的入口声明
+#include "WinHandlers.h"                    // pageops 的入口声明
 #include "FilePick.h"                       // 选择模式保活（文件管理标签在场）
 #include "platform/iface/IFileDialog.hpp"   // 设置卡 16:9 预览图：系统选图
 
@@ -35,11 +35,6 @@ static bool modPageTickPre(WindowInstance& win, float dt, modpage::State& st) {
     // 保证没进【页面】页之前 id 就已经是新格式，属性面板/卡片不会先看到 page_1。
     if (!st.wiPageInited) wiPagesLoadAll(st);
 
-    // 编辑页开着：整帧推进交给编辑页（它自己会退出编辑 → 下一帧回本页）
-    if (st.editOpen) {
-        updateModEdit(win, dt);
-        if (st.editOpen) return false;
-    }
     layerset::updateDrop(st.layerDrop, dt);   // 层级下拉：列表惯性滚动衰减（真实 dt）
     assetpick::updateDrop(st.assetDrop, dt);  // 素材下拉：同上
 

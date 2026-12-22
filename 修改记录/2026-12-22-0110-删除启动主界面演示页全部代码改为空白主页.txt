@@ -1,0 +1,16 @@
+一句话：删除启动主界面（"main" 演示页：MainUI 框架 + 5 个页面处理器 + 底栏/配置表）全部代码，改为只铺主题背景的空白主页
+
+原因：用户原话「运行打开的这个页面全部代码删除了就显示空页面」——启动页整套演示 UI 不要了。
+
+改动：
+- 删除文件：src/ui/MainUI.h、src/ui/MainUI.cpp、src/ui/page/PageHandler.h、PageHandler.cpp、PageConfig.h、Pages.h、Pages_Overview.cpp、Pages_Directory.cpp、Pages_Directory_Internal.h、Pages_Splitter.cpp、Pages_Sandbox.cpp、Pages_Options.cpp
+  （保留 src/ui/page/PageControls.h/.cpp：pctl 控件库仍被 ControlDraw / ThemeStudio / AppWindow 等模块共用）
+- src/app/AppContent.cpp：去掉 MainUI include，内置 "main" 处理器重写为空白主页——
+  init/shutdown/resize 空实现；update 只推进 updateDynamicBg(frameDt*1000)；render 只画主题背景 drawBackground + drawDynamicBg；collectText 空。
+- AppWindow.cpp/h（上一轮同任务已改）：appBarH() 改按声明 frameMode 计算；syncWindowFrame 统一同步顶栏占位并通知内容重排；内容层不再自行驱动 winMgr.frame（宿主唯一层表：内容→顶栏→悬浮窗→HUD）。
+- CMake `ui/page/*.cpp` glob 自动只剩 PageControls.cpp；未改 CMakeLists。
+
+验证：
+- Release 重编（cmake --build 0-Release -j 8）：EXIT=0，0 error、本工程 0 warning；check_rules PASS 违规 0 条（日志 0-Release\build_rewrite.log）。
+- 冒烟（默认启动 4 秒）：alive=True responding=True、[E] 日志 0 行；日志 `app 1 ready: content=main`、`frame mode -> 2`。
+- 未肉眼验收；Debug 未编译；未 commit、未 push。

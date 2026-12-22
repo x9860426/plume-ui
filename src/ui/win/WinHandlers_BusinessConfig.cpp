@@ -5,7 +5,6 @@
 #include "UiHotkeys.h"
 #include "LayerStack.h"
 #include "WindowManager.h"
-#include "../screen/ScreenFloatWin.h"   // P2.3：悬浮窗 "screen_float" 内容区=Screen（动态配置 + 处理器）
 #include "../focus/FocusManager.h"       // P3.1：统一焦点管理器（Tab/Shift+Tab 遍历 + Enter/Space 激活）
 #include "../undo/UndoStack.h"           // P3.4：统一命令栈（Ctrl+Z 撤销 / Ctrl+Y 重做）
 
@@ -59,42 +58,12 @@ static void RegisterBusinessWindowConfigs() {
       2.0f, 20.0f, 245.0f, 13.0f, 22.0f, ANCHOR_CENTER,
       u8"设置→字体→「打开数据窗」；点一行即更换 · × 删文件 · 导入/导出/改昵称；点窗外 / × 关" });
 
-    RegisterWindowConfig({ "dev_panel", "开发工具条",
-      WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR | WIN_AUTO_ZORDER | WIN_PAGE_BOUND |
-      WIN_HUD_PANEL,
-      344, 68, 50, 68, CLOSE_BUTTON_ONLY, 0, "handler_dev_panel", 0,
-      {0,0,0,0}, LAYER_PLAYER, true, 68.0f, false, 0.0f, 0.0f,
-      0.0f, 0.0f, 240.0f, 14.0f, 22.0f, ANCHOR_FREE, u8"常驻左上角；ESC 不关（走界面入口）" });
-
-    RegisterWindowConfig({ "view_panel", "查看",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR |
-      WIN_AUTO_ZORDER | WIN_HAS_CLOSE | WIN_PAGE_BOUND,
-      560, 400, 360, 260, CLOSE_BUTTON_ONLY, 0, "handler_view_panel", 0,
-      {12,12,12,12}, LAYER_DEV, true, 44.0f, false, 0.0f, 0.0f,
-      0.0f, 0.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER });
-
     RegisterWindowConfig({ "mod_page", "开发引擎",
       WIN_FULLSCREEN | WIN_TRANSPARENT | WIN_NO_TITLE_BAR | WIN_AUTO_ZORDER |
       WIN_NO_FOCUS_RAISE | WIN_EXCLUSIVE_PAGE,
       880, 540, 700, 420, CLOSE_BUTTON_ONLY, 0, "handler_mod_page", 0,
       {0,0,0,0}, LAYER_DEV, true, 36.0f, false, 0.0f, 0.0f,
       0.0f, 0.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER, u8"工具条「开发引擎」/ F5 打开；左侧关闭钮或 ESC 关" });
-
-    RegisterWindowConfig({ "mod_new", "新建",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR | WIN_HAS_CLOSE | WIN_AUTO_ZORDER |
-      WIN_PAGE_BOUND,
-      320, 236, 280, 210, CLOSE_OUTSIDE_CLICK, 0, "handler_mod_new", 0,
-      {10,10,10,10}, LAYER_DEV, true, 36.0f, false, 0.0f, 0.0f,
-      0.0f, 0.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER, u8"开发引擎页【+】打开；三个入口暂未开放" });
-
-    // 宽屏首次提示（handler_wide_hint）：设备比例 >16:9 时首次进游戏告知
-    // 「已把界面缩放设为 120%」，两个按钮：同意 / 不同意（改回原档）。
-    // 警告层级 + 模态：压在所有窗上面，外部点击被遮罩吸收，只能点按钮。
-    RegisterWindowConfig({ "wide_hint", "屏幕比例提示",
-      WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      460, 260, 460, 260, CLOSE_MODAL, 0, "handler_wide_hint", 140,
-      {12,12,12,12}, LAYER_GLOBAL, false, 36.0f, false, 230.0f, 60.0f,
-      2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER });
 
     RegisterWindowConfig({ "ui_float", "沙盘设置",
       WIN_DRAGGABLE | WIN_FLOATING | WIN_SIDE_TABS | WIN_HAS_CLOSE,
@@ -105,7 +74,6 @@ static void RegisterBusinessWindowConfigs() {
 
 void RegisterBusinessHandlers() {
     RegisterBusinessWindowConfigs();
-    screen::screenRegisterFloatingWindow();   // P2.3：登记共享窗口悬浮窗（配置 "screen_float" + handler_screen_float）
 
 
     {
@@ -119,16 +87,6 @@ void RegisterBusinessHandlers() {
         f.update = updateFontData;
         g_handlers.registerHandler("handler_font_data", f);
     }
-
-    g_handlers.registerHandler("handler_wide_hint", {
-        widehint::renderWideHint, widehint::clickWideHint, widehint::hoverWideHint });
-
-    g_handlers.registerHandler("handler_dev_panel", {
-        renderDevPanel, clickDevPanel, hoverDevPanel });
-
-    g_handlers.registerHandler("handler_view_panel", {
-        renderViewPanel, clickViewPanel, hoverViewPanel,
-        dragViewPanel, releaseViewPanel, wheelViewPanel });
 
     {
         // 显式字段写法：模组页多挂一条 ball（悬浮球自绘声明位，引擎只按声明转交）
@@ -146,33 +104,15 @@ void RegisterBusinessHandlers() {
         g_handlers.registerHandler("handler_mod_page", h);
     }
 
-    g_handlers.registerHandler("handler_mod_new", {
-        renderModNew, clickModNew, hoverModNew });
-
-    // 新建模组（mod_create）：【模组】页网格第一张卡「新建」打开的可视化表单（名称/目录/版本/简介/16:9 预览图）。
-    // 与上面那枚条目菜单同名不同窗：这枚建磁盘实体，走 modpage::modCreate 单份落地。
-    // 模组是统称（用户口径 2026-12-09），表单里不再有材质包/方块包/界面包的类型三选。
-    RegisterWindowConfig({ "mod_create", "新建模组",
-      WIN_DRAGGABLE | WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_MODAL,
-      460, 416, 460, 416, CLOSE_BUTTON_ONLY, 0, "handler_mod_create", 140,
-      {12,12,12,12}, LAYER_GLOBAL, false, 36.0f, false, 235.0f, 100.0f,
-      3.0f, 30.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER });
-    {
-        WinHandler h;
-        h.render = modcreate::renderModCreate;
-        h.click  = modcreate::clickModCreate;
-        h.hover  = modcreate::hoverModCreate;
-        h.update = modcreate::updateModCreate;
-        g_handlers.registerHandler("handler_mod_create", h);
-    }
-
     g_handlers.registerHandler("handler_ui_float", {
         renderUIFloat, clickUIFloat, hoverUIFloat,
         dragUIFloat, releaseUIFloat, wheelUIFloat });
 
+    // update = updateGameSettings（gset::update）：全屏形态每帧钉几何 —— 只在用 gset::State
+    // 的这扇 F4 设置窗上挂（误挂到 handler_settings 的 settings::State 窗口 → 类型混淆崩溃）。
     g_handlers.registerHandler("handler_game_settings", {
         renderGameSettings, clickGameSettings, hoverGameSettings,
-        dragGameSettings, releaseGameSettings, wheelGameSettings });
+        dragGameSettings, releaseGameSettings, wheelGameSettings, updateGameSettings });
 }
 
 std::vector<KeyBinding> buildBusinessKeyTable(AppWindow* app) {

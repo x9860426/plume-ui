@@ -1,7 +1,5 @@
 #include "WinHandlers_Graphics_Internal.h"
 #include "UiTime.h"   // 时间单源 ui::nowSec()
-#include "WinHandlers_ModPage.h"   // wsModNames / modMetaOfDir / modEnabledOfDir（模组参数页的清单来源）
-#include "../../app/ContentRegistry.h"   // 模组效果声明与开关（唯一读写点）
 #include <cstdint>                 // intptr_t（效果行下标塞进 Row::self）
 #include "UiKernelApi.h"    // themeNames / themeCount / themeIndex / setThemeIndex（主题单源）
 #include "../Theme.h"       // OpenThemesDir / RescanThemes（主题目录）
@@ -13,6 +11,7 @@
 #include <cstdio>                   // snprintf（读出行）
 #include <ctime>                    // localtime_s / strftime（另存为的文件名时间戳）
 #include <chrono>
+#include <map>
 
 namespace ui {
 
@@ -52,70 +51,6 @@ const SettingsVariant kDebugVariant = {
     u8"调试", "gset_debug_content", false
 };
 
-// ============================================================
-// 模组参数（ESC 菜单 →「模组参数」/ F3）
-//
-// 左边一页 = 磁盘上 userdata/mods 里的一个模组（页名 = mod.lua 的 name，
-// 副行 = 启用状态 · 类型 · 版本）；右边 = 这个模组暴露给界面的参数。
-// 页表在 refreshModPages() 里扫盘生成：模组加/删/改名/启停之后不用改任何代码，
-// 也不需要写死模组名 —— 界面只认「磁盘上有什么」。
-// ============================================================
-static PageDef      g_modPages[MAX_PAGES];
-static std::string  g_modNav[MAX_PAGES];    // PageDef 存的是指针，文字得自己留一份
-static std::string  g_modSub[MAX_PAGES];
-static std::vector<std::string> g_modDirs;  // 第 i 页对应的模组目录名
-SettingsVariant kModVariant = { g_modPages, 0, u8"模组参数", "gset_mod_content", true };
-
-const std::string& modPageDir(int page) {
-    static const std::string kNoPage;
-    if (page < 0 || page >= (int)g_modDirs.size()) return kNoPage;
-    return g_modDirs[(size_t)page];
-}
-
-void refreshModPages() {
-    // 扫盘有成本：没到间隔就不扫（启停/改名最慢半秒后反映到页签上）
-    static double lastScan = -1.0;
-    const double now = ui::nowSec();
-    if (lastScan >= 0.0 && now - lastScan < 0.5) return;
-    lastScan = now;
-
-    const std::vector<std::string> dirs = modpage::wsModNames();
-    const int n = ((int)dirs.size() < MAX_PAGES) ? (int)dirs.size() : MAX_PAGES;
-    bool same = ((int)g_modDirs.size() == n);
-    for (int i = 0; same && i < n; i++)
-        if (g_modDirs[(size_t)i] != dirs[(size_t)i]) same = false;
-
-    // 目录没变也未必没变化：改名 / 改版本 / 启停都会动副行文字，所以逐项比一遍算出来的页名 + 副行
-    for (int i = 0; same && i < n; i++) {
-        const modpage::ModMeta m = modpage::modMetaOfDir(dirs[(size_t)i]);
-        const bool on = modpage::modEnabledOfDir(dirs[(size_t)i]);
-        if ((m.name.empty() ? dirs[(size_t)i] : m.name) != g_modNav[i]) same = false;
-        std::string sub = on ? u8"已启用" : u8"未启用";
-        if (!m.type.empty())    { sub += u8" · "; sub += m.type; }
-        if (!m.version.empty()) { sub += u8" v";  sub += m.version; }
-        if (sub != g_modSub[i]) same = false;
-    }
-    if (same) return;
-
-    g_modDirs = std::vector<std::string>(dirs.begin(), dirs.begin() + n);
-    for (int i = 0; i < n; i++) {
-        const modpage::ModMeta m = modpage::modMetaOfDir(g_modDirs[(size_t)i]);
-        const bool on = modpage::modEnabledOfDir(g_modDirs[(size_t)i]);
-        g_modNav[i] = m.name.empty() ? g_modDirs[(size_t)i] : m.name;
-        std::string sub = on ? u8"已启用" : u8"未启用";
-        if (!m.type.empty())    { sub += u8" · "; sub += m.type; }
-        if (!m.version.empty()) { sub += u8" v";  sub += m.version; }
-        g_modSub[i] = sub;
-    }
-    // 文字全部写好之后再取指针：中途赋值 std::string 可能重分配，
-    // 指针留到这一步统一挂上，页表里就不会有指向旧缓冲的悬空串。
-    for (int i = 0; i < n; i++) {
-        g_modPages[i].nav = g_modNav[i].c_str();
-        g_modPages[i].sub = g_modSub[i].c_str();
-        g_modPages[i].key = nullptr;
-    }
-    kModVariant.pageCount = n;
-}
 
 const char* const MODE_LABELS[] = {u8"系统应用窗口", u8"无边框", u8"引擎边框"};
 const char* const THREAD_LABELS[] = {u8"单线程", u8"双线程", u8"四线程",
@@ -241,7 +176,7 @@ static int rowsWindow(Row* r, State& st) {
                   u8"把窗口压回屏内（内容按实际大小重排），不会画到屏幕外。";
         r[n++] = h; }
     {   Row s; s.kind = RK_SLIDER; s.label = u8"窗口圆润值";
-        s.ftarget = &g_uiCtx.windowRound; s.fmin = 0.0f; s.fmax = 2.0f;
+        s.ftarget = &g_uiCtx.windowRound; s.fmin = 0.0f; s.fmax = UiContext::WINDOW_ROUND_MAX;
         s.vscale = UiContext::WINDOW_ROUND_BASE; s.fmt = "%.0fpx";
         s.key = "win.round";
         r[n++] = s; }
@@ -422,137 +357,9 @@ int buildPlayerRows(Row* r, State& st) {
     return buildUiRows(r, st);
 }
 
-// ------------------------------------------------------------
-// 模组参数页的行表：上半「这个模组是谁」（只读），下半「能调什么」。
-// 只读行的文字指向本帧的静态缓冲 —— 行表每帧重建，渲染完就丢，不需要额外生命周期。
-// ------------------------------------------------------------
-static std::string g_modInfoHold[6];
-static void readModInfo(void* p, char* buf, int cap) {
-    const std::string* s = (const std::string*)p;
-    std::snprintf(buf, (size_t)cap, "%s", (s && !s->empty()) ? s->c_str() : "-");
-}
-
-// ---- 模组参数页的「启动 / 效果」行（2026-12-13）----
-// 启动：一个开关写启用名单；效果：按 mod.lua 的 effects 声明逐项生成开关。
-// 目录/效果 id 放静态表里，行表每帧重建时重填，get/set 只认下标。
-static std::string g_modRowDir;
-static constexpr int kModEffMax = 16;
-static std::string g_modEffDirs[kModEffMax];
-static std::string g_modEffIds[kModEffMax];
-static std::string g_modEffNames[kModEffMax];
-
-static float getModParamsEnabled(void*) {
-    return modpage::modEnabledOfDir(g_modRowDir) ? 1.0f : 0.0f;
-}
-static void setModParamsEnabled(void*, float v) {
-    if (g_modRowDir.empty()) return;
-    modpage::modSetEnabledDir(g_modRowDir, v > 0.5f);
-}
-static float getModParamsEffect(void* self) {
-    const int i = (int)(intptr_t)self - 1;
-    if (i < 0 || i >= kModEffMax) return 1.0f;
-    return ui::content::modEffectOn(g_modEffDirs[i], g_modEffIds[i]) ? 1.0f : 0.0f;
-}
-static void setModParamsEffect(void* self, float v) {
-    const int i = (int)(intptr_t)self - 1;
-    if (i < 0 || i >= kModEffMax) return;
-    ui::content::setModEffectDir(g_modEffDirs[i], g_modEffIds[i], v > 0.5f);
-}
-
-static int rowsModParams(Row* r, int page) {
-    int n = 0;
-    const std::string& dir = modPageDir(page);
-    if (dir.empty()) {
-        Row h; h.kind = RK_HINT;
-        h.label = u8"userdata/mods 下还没有模组：把模组目录丢进去（每个目录一份 mod.lua），"
-                  u8"回到这一页就会多出一格。";
-        r[n++] = h;
-        return n;
-    }
-    const modpage::ModMeta m = modpage::modMetaOfDir(dir);
-    const bool on = modpage::modEnabledOfDir(dir);
-    g_modInfoHold[0] = m.name.empty() ? dir : m.name;
-    g_modInfoHold[1] = std::string(u8"v") + (m.version.empty() ? std::string(u8"未标注") : m.version)
-                     + (m.type.empty() ? std::string() : (u8" · " + m.type));
-    g_modInfoHold[2] = "userdata/mods/" + dir;
-    g_modInfoHold[3] = on ? u8"已启用（脚本已加载）" : u8"未启用（只占位，不跑脚本）";
-    g_modInfoHold[4] = m.desc.empty() ? std::string(u8"（mod.lua 里没写 desc）") : m.desc;
-
-    r[n++] = {RK_GROUP, u8"模组"};
-    {   Row ro; ro.kind = RK_READOUT; ro.label = u8"名称"; ro.read = readModInfo; ro.self = &g_modInfoHold[0];
-        r[n++] = ro; }
-    {   Row ro; ro.kind = RK_READOUT; ro.label = u8"版本"; ro.read = readModInfo; ro.self = &g_modInfoHold[1];
-        r[n++] = ro; }
-    {   Row ro; ro.kind = RK_READOUT; ro.label = u8"目录"; ro.read = readModInfo; ro.self = &g_modInfoHold[2];
-        r[n++] = ro; }
-    {   Row ro; ro.kind = RK_READOUT; ro.label = u8"状态"; ro.read = readModInfo; ro.self = &g_modInfoHold[3];
-        r[n++] = ro; }
-    {   Row ro; ro.kind = RK_READOUT; ro.label = u8"简介"; ro.read = readModInfo; ro.self = &g_modInfoHold[4];
-        r[n++] = ro; }
-    {   Row h; h.kind = RK_HINT;
-        h.label = u8"启停 / 改名 / 简介在 F5 开发引擎页的【模组】卡片里改；"
-                  u8"这一页只管「调参数」，改完立刻生效。注意：模组每次进世界会按自己的配置"
-                  u8"（scripts/mod/sky_light.lua 的 CFG）重置一遍，想长期改就改那份配置。";
-        r[n++] = h; }
-
-    // ---- 启动：这一个模组开不开（写启用名单，唯一写点走内容层）----
-    r[n++] = {RK_GROUP, u8"启动"};
-    {
-        g_modRowDir = dir;
-        Row t; t.kind = RK_TOGGLE;
-        t.label = u8"启用这个模组";
-        t.get = getModParamsEnabled;      // get/set 都从 g_modRowDir 取目录
-        t.set = setModParamsEnabled;
-        t.key = nullptr;                  // 状态落在 _enabled.txt，不重复落设置文件
-        r[n++] = t;
-    }
-    {   Row h; h.kind = RK_HINT;
-        h.label = u8"启用 = 名单里有它，进世界时脚本按顺序加载；停用 = 只占位不跑脚本。"
-                  u8"多个模组可以同时启用，效果按下面的开关各自叠加。";
-        r[n++] = h; }
-
-    // ---- 效果：模组在 mod.lua 里声明的「有什么效果」，逐项开关 ----
-    r[n++] = {RK_GROUP, u8"效果"};
-    {
-        const std::vector<ui::content::ModEffect> effs = ui::content::modEffectsOfDir(dir);
-        if (effs.empty()) {
-            Row h; h.kind = RK_HINT;
-            h.label = u8"这个模组没在 mod.lua 里声明 effects（没有可单独开关的效果）："
-                      u8"要么它是纯资源包（贴图/模型整包替换），要么参数在别处（光影 → 上方参数行）。";
-            r[n++] = h;
-        } else {
-            const int cnt = (int)effs.size() > 16 ? 16 : (int)effs.size();
-            for (int i = 0; i < cnt; i++) {
-                g_modEffIds[i]  = effs[i].id;
-                g_modEffDirs[i] = dir;
-                Row t; t.kind = RK_TOGGLE;
-                g_modEffNames[i] = effs[i].name.empty() ? effs[i].id : effs[i].name;
-                t.label = g_modEffNames[i].c_str();
-                t.self = (void*)(intptr_t)(i + 1);   // 行序号 → 效果表下标
-                t.get = getModParamsEffect;
-                t.set = setModParamsEffect;
-                t.key = nullptr;                     // 状态落在模组目录 effects.txt
-                r[n++] = t;
-            }
-            Row h; h.kind = RK_HINT;
-            h.label = u8"每项关掉 = 这一类效果不做（其它照旧），状态存在模组目录的 effects.txt，"
-                      u8"下次进来还是这个样子。";
-            r[n++] = h;
-        }
-    }
-
-    r[n++] = {RK_GROUP, u8"参数"};
-    {   Row h; h.kind = RK_HINT;
-        h.label = u8"这个模组没有向引擎登记可调参数（纯脚本 / 纯资源模组）："
-                  u8"它的行为写在模组目录的 mod.lua 与 scripts 里，改文件即可，界面这边没有滑条可拖。";
-        r[n++] = h; }
-    return n;
-}
-
 int buildRows(Row* r, State& st, int page, const SettingsVariant& v) {
     if (page < 0 || page >= v.pageCount) page = 0;
     if (&v == &kSandboxVariant) return buildSandboxRows(r, st, page);
-    if (&v == &kModVariant) return rowsModParams(r, page);
     if (&v == &kDebugVariant) return buildDebugRows(r, st, page);
     if (&v == &kPlayerVariant) {
         return buildUiRows(r, st);                    // 界面：UI 引擎侧（仅此一页）

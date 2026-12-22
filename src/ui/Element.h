@@ -101,6 +101,8 @@ void drawArcEllipse(RenderDevice* dev, float cx, float cy, float rx, float ry, f
 void drawDiagonalGradientRect(RenderDevice* dev, const Rect& r, const Color& c1, const Color& c2);
 void drawHorizontalGradientRect(RenderDevice* dev, const Rect& r, const Color& left, const Color& right);
 void fillRadialGradientCircle(RenderDevice* dev, float cx, float cy, float maxR, const Color& centerColor, const Color& edgeColor);
+// 带偏心圆洞的圆盘（OrbMenu 环形盘唯一实现：盘内 ∩ 洞外，三角带网格）
+void fillRadialDiscWithHole(RenderDevice* dev, float cx, float cy, float R, float holeCx, float holeCy, float holeR, const Color& color);
 
 
 

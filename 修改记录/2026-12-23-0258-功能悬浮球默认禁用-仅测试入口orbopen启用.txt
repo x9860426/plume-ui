@@ -1,0 +1,24 @@
+一句话：功能悬浮球（OrbMenu）默认禁用——它只是测试入口，只有 --orbopen（或显式 setEnabled(true)）才启用
+
+原因：用户口径「功能悬浮球默认禁用，他就是个测试」。
+
+改动：
+- src/ui/win/OrbMenuSystem.h · OrbMenuSystem：
+  · 新增总开关 `bool enabled_ = false;` + `void setEnabled(bool v)`（关闭时清 open_/dormant_/down_/dragging_/itemDown_）+ `bool isEnabled() const`
+  · `openNow()` 改为 `enabled_ = true; wantOpen_ = true;`（--orbopen = 启用并展开）
+- src/ui/win/OrbMenuSystem.cpp：
+  · handleInput 首行 `if (!enabled_) return false;`（不接管任何输入）
+  · update 首行 `if (!enabled_) return;`（不推进、不摆位）
+  · render 首行 `if (!enabled_ || !dev) return;`（不绘制）
+  · rescale 首行 `if (!enabled_) return;`
+- src/ui/win/WindowManager.h / .cpp 注释、src/UiMain.cpp --orbopen 注释：写明默认禁用、测试入口
+- 引擎模块清单.md / 平台 系统派发清单.md 的「环形菜单悬浮球」行补「默认禁用（--orbopen 启用并展开）」
+
+验证：
+- Release 增量编译 EXIT=0，0 error 0 warning（0-Release\build_orb_disable.log）；check_rules PASS 违规 0。
+- 默认启动 4s 冒烟：alive=True resp=True 无 [E]/VIOLATION，日志 [orb] 行数 = 0（无球、无交互）。
+- --orbopen 4s：alive=True resp=True 无 [E]，日志 [orb] expand 1 条（启用 + 展开正常）。
+- 未编 Debug；未肉眼验收；未 commit、未 push。
+
+遗留：
+- 没有做设置页开关（用户说就是测试）；要临时看：Plume-UI.exe --orbopen。要接正式开关再在 gset 加一行调用 setEnabled。

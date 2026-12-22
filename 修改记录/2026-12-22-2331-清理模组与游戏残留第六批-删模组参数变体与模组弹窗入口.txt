@@ -1,0 +1,20 @@
+一句话：第六批（最后一批）——删除「模组参数」设置变体的整段死代码（kModVariant/refreshModPages/modPageDir/rowsModParams/g_mod*），并删除页面操作里的模组弹窗入口（openModEdit/openModEditDir/openModDelete/openModCardMenu）与 wsModNames。
+
+改动：
+- WinHandlers_Graphics_Model.cpp（816→656 行）：删模组参数段（PageDef g_modPages/g_modNav/g_modSub/g_modDirs/kModVariant/modPageDir/refreshModPages 约 57 行）；删模组参数行表段（g_modInfoHold/readModInfo/g_modRowDir/g_modEff*/getModParamsEnabled/setModParamsEnabled/rowsModParams 约 99 行）；buildRows 去掉 &v==&kModVariant 分支；删除 #include "WinHandlers_ModPage.h"；补 #include <map>（g_sess 所在段原依赖此 include）
+- WinHandlers_Graphics_Internal.h：删 kModVariant/refreshModPages/modPageDir 声明块
+- WinHandlers_PageOps.cpp（617→570 行）：删 openModEdit/openModEditDir/openModDelete/openModCardMenu 四个函数
+- WinHandlers.h：删对应 4 条声明
+- ModPage_Chips.cpp（260→255 行）：删 wsModNames 空函数；ModPage_Interact_Click.cpp 改 st.wsMods.clear()；WinHandlers_ModPage.h 删 wsModNames 声明
+
+事故与恢复：
+- 删行区间时误带走 Graphics_Model 中 g_sess 段前的 #include <map>，编译报 'map' does not name a type；已补回 #include <map>，重编通过。
+
+验证：
+- Release 重编 0 error / 0 warning；check_rules PASS（违规 0）；ui_core_test 4 用例 / 36 断言全过；screen_demo 冒烟 4 秒 alive=True、无 [E]/VIOLATION；assets PNG 508 个未动。
+- 未编译 Debug；未 commit、未 push。
+
+仍存（未删、不影响运行）：
+- WinHandlers_PageOps.cpp 里 page_rename / page_delete 窗内的旧模组分支（g_renameField/g_renameMod/g_renameAny/g_deleteModDirs 等，已无入口可触发，仅为两窗自身逻辑）。
+- ModPage_Types.h 里 baseWS/baseGroup/wsMods/hoverWS 等「工作区下拉」UI 字段（可视化编辑页仍渲染该控件）。
+- 可视化编辑页所需 Lua（ModPage_LuaDoc.cpp / ControlMeta_Lua.cpp / deps/lua-5.4 / pages/*.lua / controls.lua）保留。

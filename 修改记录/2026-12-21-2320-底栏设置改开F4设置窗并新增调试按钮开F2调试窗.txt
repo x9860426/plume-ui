@@ -1,0 +1,31 @@
+一句话：主界面底栏「设置」改开 F4 设置窗（game_settings），并新增「调试」按钮开 F2 调试设置窗（debug_settings）
+
+原因：用户反馈（截图 + 原话「应该打开f4设置，然后你添加f2打开调试啊」）：
+底栏「设置」原来 open:settings 开的是旧模板窗（settings，handler_settings：名称/语言/音量表单），
+应改为打开 F4 那扇设置窗；并按 F2 的调试设置窗增加一个底栏入口。
+
+改动：
+- src/ui/MainUI.h · BOTTOM_BTNS · 「设置」行 action：`open:settings` → `open:game_settings`
+  （= UiHotkeys.cpp:52 附近 F4 `toggleWindow("game_settings", "settings")` 的同一 config id；
+  handler_game_settings / gset kPlayerVariant，即刚才修过 update 接线的那扇窗）。
+- src/ui/MainUI.h · BOTTOM_BTNS · 新增一行 `{u8"调试", "open:debug_settings", false}`，排在「设置」之后
+  （= UiHotkeys.cpp:52 F2 `toggleWindow("debug_settings", ...)` 的同一 config id；handler_debug_settings；次按钮样式）。
+- 布局 / 绘制 / 命中 / 派发零改动：computeLayout（MainUI.cpp:143-147）、drawBottomBar、hitRectList、
+  runBottomAction 全按 BOTTOM_BTN_COUNT 遍历。6 个按钮：x = w - mx - 110*scale*(6-i)，1280 宽下最左按钮 x≈600*scale，
+  不压主题标签(140*scale)和快捷键提示文案。
+
+验证：
+- Release 重编（cmake --build 0-Release）：exit 0、零警告（重编 MainUI.cpp / AppContent.cpp 等 8 个 TU，warning 0 行）；
+  check_rules PASS 违规 0 条。日志：0-Release\build_bottom_settings_debug.log
+- exe 字符串核对：open:game_settings ×1、open:debug_settings ×1；open:settings 0 处（已替换干净）。
+- gdb 实测（重编后 exe）：`--open game_settings` 6 秒 updateGameSettings 命中 37、无异常；
+  `--open debug_settings` 6 秒 renderDebugSettings 命中 30 帧、无异常（两个新 action 的目标 config 都能正常开窗渲染）。
+- verify.ps1（0-Release\verify_bottom_settings_debug.log）：产物比源码新 / 进程存活 / 窗口响应 / 日志无 [E] / 切后端 GL→VK /
+  世界+切后端不崩 均 PASS；8 项 FAIL 为已知基线（engine/blocks、models、textures、items、icons、VU 世界出图、
+  .mod 业务通路、运行时页面窗 —— 沙盒时代陈旧检查，见 引擎模块清单.md §3）。
+- 未肉眼验收（请点一下底栏「设置」「调试」确认）；Debug 未编译。
+
+遗留：
+- 底栏动作是 open: 语义（窗已开再点是置前，不是 F2/F4 的开关式关窗），与「可视化UI」「自定义颜色」既有按钮一致；
+  若要开关式语义需在 runBottomAction 另加动作类型，未做。
+- 旧模板窗（settings / about）仍在「其他」页模板墙里，可用（上一处 update 误挂已修）。

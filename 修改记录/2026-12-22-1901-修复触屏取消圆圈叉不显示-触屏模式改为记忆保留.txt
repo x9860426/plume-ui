@@ -1,0 +1,11 @@
+一句话：修复触屏模式底部圆圈×取消按钮不显示——原来触屏模式只在「手指正按着」的帧为真，触摸点完菜单松手后立刻掉回光标模式导致不画；改为记忆保留：菜单是触摸点开/选区域态期间出现过触点就一直是触屏模式，直到退出选区域态。
+
+改动（ScreenSystem.cpp）：
+- screenUpdate 顶部：placeOp != 0 时若有触点 / placeTouch / in.lastPointerWasTouch() → placeTouchMode 置 true（只置真不清假，粘滞）。
+- 选区域态分支：去掉每帧覆盖赋值 scr.placeTouchMode = (hasTouch || scr.placeTouch)，改为只置真。
+- 右键弹菜单处（分割线菜单/外缘菜单）：打开前把 placeTouchMode 记为 (hasTouch || in.lastPointerWasTouch())，供随后 screenMenuPick 继承。
+- screenMenuPick 分割项：clearSplitPlace 前保存 keepTouchMode，清态后回填，避免触摸点菜单进入时被重置为光标模式。
+
+验证：
+- 重编前关闭运行中 Plume-UI 实例；Release 重编 EXIT=0；check_rules PASS；ui_core_test 4/36 全过；screen_demo 冒烟 4 秒 alive=True。
+- 未编译 Debug；未 commit、未 push。

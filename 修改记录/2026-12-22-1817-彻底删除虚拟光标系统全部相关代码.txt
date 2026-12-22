@@ -1,0 +1,19 @@
+一句话：按维护者要求，把「虚拟光标系统」相关代码彻底删除干净（目录/API/接入/测试/白名单/清单/构建残留全清），工程回到无虚拟光标状态。
+
+改动（删除/还原）：
+- 删除整个目录 src/ui/cursor/（VirtualCursor.h / VirtualCursor.cpp）。
+- CMakeLists.txt：删 "${SRC}/ui/cursor/*.cpp" glob 行。
+- tools/check_rules_whitelist.txt：删虚拟光标系统注释行 + no-static-var|src/ui/cursor/VirtualCursor.cpp 一行。
+- src/core/Input.h / .cpp：删 overridePointer 声明/注释与实现（Input 回到原样）。
+- src/app/AppWindow.h / .cpp：删 VirtualCursor.h include；删 rawTouchContacts（touchContacts 恢复原实现，无 consumesTouch 判定）；删 AppWindow::frame 里 vcursor::frame 块与 vcursor::render 行；删 AppWindow.h 里 rawTouchContacts 声明与注释。
+- src/ui/screen/Screen.h：删 touchTempPending / touchTempPos 字段与 screenTouchMenuOpen 声明。
+- src/ui/screen/ScreenSystem.cpp：删 VirtualCursor.h include、checkTouchLongPress（触屏长按弹菜单）、screenTick 里的调用、touchTempPending 检查块；applyCtxOp / screenMenuPick / screenCtxCancel 分支 / screenMenuForget 里的 touchTemp*/vcursor 调用全删；openSplitMenu(swapItem) + screenTouchMenuOpen 还原成原 screenMenuOpen（固定 5 项含互换区域）；screenUpdate 恢复原顺序（screenTick → bounds → m → floatOnTop）。
+- tests/ui_core_test.cpp：删 TEST_CASE("vcursor limited/temp") 与两行 include（回到 4 用例 / 36 断言）。
+- 清单回填：平台 系统派发清单.md 删「虚拟光标」行、「分割线新模式」行还原为不含临时光标/触屏长按的表述；项目根 引擎模块清单.md 删虚拟光标行（§1 与 §2 登记）。
+- 0-Release 构建残留：清掉 CMakeFiles 下 ui_engine.dir/src/ui/cursor 缓存目录（若存在）。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）；ui_core_test 4 用例 / 36 断言全过。
+- 冒烟：`--content screen_demo` 5 秒 alive=True responding=True、无 [E]、无 VIOLATION。
+- 残留 grep（src/tests/tools 的 *.h/*.cpp/*.txt/*.ps1/*.md）：vcursor|VirtualCursor|touchTemp|screenTouchMenuOpen|overridePointer|rawTouchContacts|checkTouchLongPress|openSplitMenu = 0 命中。
+- 未编译 Debug；未 commit、未 push。

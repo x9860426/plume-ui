@@ -1,0 +1,10 @@
+一句话：把换 FreeType 之前的旧版自研字体渲染代码（Font.cpp 512 行 + Font.h + 配套 stb_truetype.h）复制到项目根 `备用\旧字体渲染-stb_truetype\` 留档备用，不参与编译。
+
+原因：用户指令「不是我的字体渲染代码删了吗，保留备用，我写出来的」。
+
+改动（仅新增留档，不动任何源码/构建）：
+- 新建 `备用/旧字体渲染-stb_truetype/`：Font.cpp、Font.h（取自 `备份\Plume-UI-engine-20261221-two-lines\src\ui\`，P0-A 换 FreeType 前最后版本）、stb_truetype.h（同备份 deps/stb-src）、说明.txt（来源 + 恢复方法）。
+
+验证：未编译（目录不在 CMake glob/build 内）；当前 `src/ui/Font.cpp` 仍是 FreeType 2.13.3 版未受影响。
+
+遗留：无。清理残留一事已由 18:30 记录完成，本条目只补留档。

@@ -1,0 +1,12 @@
+一句话：删掉刚刚搬进 SplitterSystem 的分割线预览代码（drawSplitterPreview / previewDashedLine / previewDashedRect 及预览常量）；Screen 分割线只调系统原有 drawSplitterVisual（拖线预览时同一条系统线按 previewRatio 画，不再有虚线/百分比/合并虚线框等自写视觉）
+
+改动：
+- SplitterSystem.h/.cpp：删 drawSplitterPreview 声明与实现、previewDashedLine / previewDashedRect、kPreview* / kMergeHintPx 常量；恢复只保留系统原有 drawSplitterVisual（居中 2dp 细条 + 三态色）。
+- ScreenSystem.cpp：screenRender 分割线循环里不再有预览自画分支；所有分割线（含拖拽预览位置 = previewRatio）统一调 drawSplitterVisual；
+  删合并虚线框 / 「松开合并」/ 百分比文字绘制。
+
+验证：
+- Release 重编 EXIT=0；check_rules PASS（违规 0 条）。
+- `--content screen_demo` 4 秒冒烟 alive=True responding=True、无 [VIOLATION]、无 [E]、无 crash.log；
+  日志 `[screen] demo ready: areas=3 splits=2 (2 system splitters, blank areas)`。
+- 未肉眼验收；未 commit、未 push。

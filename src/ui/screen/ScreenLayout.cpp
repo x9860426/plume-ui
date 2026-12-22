@@ -44,15 +44,12 @@ bool startsWith(const std::string& s, const char* prefix) {
 int migrateScreen(ScreenDef& def, int fromVersion) {
     int v = fromVersion;
     if (v < 1) {
-        // v0（没写 version 行的旧档 / 手写最小档）：缺 spaceType 的 Area 补默认页，空页补一整块
-        for (AreaDef& a : def.areas) {
-            if (a.spaceType.empty()) a.spaceType = "view.3d";
-        }
+        // v0（没写 version 行的旧档 / 手写最小档）：空页默认不挂 Space（旧演示 "view.3d" 已删除）
         if (def.areas.empty()) {
             AreaDef a;
             a.id = 0;
             a.name = "main";
-            a.spaceType = "view.3d";
+            a.spaceType = "";
             def.areas.push_back(a);
         }
         UI_LOG_INFO("[screen] migrateScreen: '%s' v%d -> v1", def.id.c_str(), fromVersion);
