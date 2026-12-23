@@ -150,10 +150,12 @@ static void placeWindow(WindowInstance& win, const WindowConfig* cfg,
             float off = (float)(countInLayer % 8) * toPx(kLayerCascadeStep, scale).v;   // Dp→Px
             win.x = 120.0f * scale + off;
             win.y = 80.0f * scale + off;
-            win.x = std::min(win.x, std::max(0.0f, (float)g_uiCtx.winW - win.w));
-            win.y = std::min(win.y, std::max(0.0f, (float)g_uiCtx.winH - win.h));
-            // 尺寸兜底（旧路径只有位置 clamp）：超屏时压进屏幕，别让右/下沿出界
-            clampWindowToScreen(win, (float)g_uiCtx.winW, (float)g_uiCtx.winH, g_uiCtx.scale);
+            if (g_uiCtx.clampWindows) {   // 屏幕边界夹取（嵌入子窗「模拟底」置 false：虚拟屏不是限制，不夹/不压窗）
+                win.x = std::min(win.x, std::max(0.0f, (float)g_uiCtx.winW - win.w));
+                win.y = std::min(win.y, std::max(0.0f, (float)g_uiCtx.winH - win.h));
+                // 尺寸兜底（旧路径只有位置 clamp）：超屏时压进屏幕，别让右/下沿出界
+                clampWindowToScreen(win, (float)g_uiCtx.winW, (float)g_uiCtx.winH, g_uiCtx.scale);
+            }
             return;
         }
         // 相对坐标默认位：锚点对应格位 + 归一化级联偏移（模态族居中 =
@@ -177,7 +179,8 @@ static void placeWindow(WindowInstance& win, const WindowConfig* cfg,
     }
     win.applyAnchor((float)g_uiCtx.winW, (float)g_uiCtx.winH);
     // 建窗兜底：默认尺寸 × scale 必须在屏内（缩放过档/极小屏时不让窗直接出屏）
-    clampWindowToScreen(win, (float)g_uiCtx.winW, (float)g_uiCtx.winH, g_uiCtx.scale);
+    // 嵌入子窗「模拟底」置 clampWindows=false → 不按 Area 尺寸缩窗/夹位
+    if (g_uiCtx.clampWindows) clampWindowToScreen(win, (float)g_uiCtx.winW, (float)g_uiCtx.winH, g_uiCtx.scale);
 }
 
 // ============================================================

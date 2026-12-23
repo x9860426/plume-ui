@@ -1,0 +1,28 @@
+一句话：Space 注册表加「共享标记」（SpaceType.shared）；被标记共享的 Space（debug）全进程同类型宿主共用一个 SpaceInstance（一份状态，一处改处处同步），ScreenShare 系统新增共享实例表管引用计数
+
+原因：用户口径（2026-12-23）：要被标记共享的才有用；改完走系统派发 + 模块化。
+
+改动：
+- src/ui/screen/SpaceRegistry.h：SpaceType 末尾追加 bool shared = false（共享标记：true=共享型 Space，全进程同类型宿主共用一个 SpaceInstance；false=每个宿主 Area 独立实例）
+- src/ui/screen/ScreenShare.cpp：
+  · ScreenService 新增 sharedSpaces（共享标记 Space 的唯一实例表，按 SpaceType 查）
+  · 新增 acquireSharedSpace(type, area)（58）：表里已有同 type → refs++ 共用（日志 shared space 'X': join instance N refs=K）；没有 → new SpaceInstance（refs=1、shared=true、type->init）入表（日志 new instance N refs=1）
+  · 新增 forgetSharedSpace(inst)（81）：引用归零时从共享实例表摘除
+  · initAreaSpace（149）：a.space->shared → acquireSharedSpace；否则原独立实例路径不变
+  · releaseAreaInstance（177）：refs 归零时 forgetSharedSpace → shutdown → delete
+- src/ui/screen/SpaceDebug.cpp：kSpaceDebug 标 shared=true（位置初始化 ..., nullptr, nullptr, nullptr, true）；头注释同步
+- tests/ui_core_test.cpp：新增 TEST_CASE("shared space") 4 断言（debug 已标 shared、ime.test 未标；两 Area 同实例 refs=2 shared=true；shutdown 后重建 refs=1 新实例）
+- 文档：项目根 + 平台 引擎模块清单.md（内置 Space 行补 shared 共享标记）；平台 系统派发清单.md 页面骨架行补共享标记说明
+
+验证：
+- Release 重编 EXIT=0，0 warning；check_rules PASS（违规 0 条）
+- ui_core_test：5 用例 / 40 断言全过
+- 冒烟 `--content screen_demo` 5 秒 alive=True responding=True、无 [E]/[VIOLATION]/crash.log；
+  日志 `shared space 'debug': new instance 1 refs=1 (area 0)` → `join instance 1 refs=2 (area 1)` → `refs=3 (area 2)`；
+  `--screensplit 2` 后第 4 区 join refs=4；screenShareLog 四区全 `instance=1 refs=4 shared=1`
+- 默认启动 4 秒 alive=True responding=True、无 [E]、无 crash.log
+- 未肉眼验收；未编译 Debug（默认不编）；未 commit、未 push
+
+遗留：
+- 共享 Space 的状态含 hoverTab（悬停某区页签，共用实例的其他区域同索引也高亮；无功能影响）
+- 「标记共享」目前只在 SpaceType 注册表声明（代码层）；还没做界面上的标记 / 取消入口

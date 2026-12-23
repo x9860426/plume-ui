@@ -517,11 +517,14 @@ void GLDevice::setViewport(int x, int y, int w, int h) {
 void GLDevice::setScissorRect(int x, int y, int w, int h) {
     flushBatch();                     // 裁剪状态变化拆批（GL 全局状态，批内必须恒定）
     // 逻辑坐标 → 离屏光栅像素坐标 + GL 左下原点 Y 翻转（基准=光栅高 ph_）
+    // 嵌入子窗口：裁剪矩形按 scissorOffset 平移到区域内屏幕坐标（默认 0 零影响）
     const float sx = pixelSx(), sy = pixelSy();
-    const int px = (int)(x * sx + 0.5f);
+    const float fx = (float)x + scissorOffX_;
+    const float fy = (float)y + scissorOffY_;
+    const int px = (int)(fx * sx + 0.5f);
     const int pw = (int)(w * sx + 0.5f);
     const int ph = (int)(h * sy + 0.5f);
-    const int py = (int)((float)ph_ - (y + h) * sy + 0.5f);
+    const int py = (int)((float)ph_ - (fy + (float)h) * sy + 0.5f);
     if (rec_) {
         // 变换在录制侧完成，回放器直接 glScissor——两路径参数逐位一致
         FramePacket::Cmd c{}; c.kind = FramePacket::Cmd::SetScissor;

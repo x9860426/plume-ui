@@ -232,6 +232,10 @@ struct UiContext {
     int   overdrawLayers = 0;          // 层叠粗估（内容 1 + 顶栏 + 可见悬浮窗数）
     float frameBudgetForceMs = 0.0f;   // 自测强制预算（--perftest；>0 时覆盖派生预算）
     float segFontMs = 0.0f;            // 字体烘焙段（bakeFontsIfNeeded）
+    // ---- 末尾追加：悬浮窗边界夹取（WindowManager 拖窗/缩放、LayerStack 建窗兜底读）----
+    // true（默认）= 按 winW/winH 当屏幕边界把窗夹回屏内 / 限最大尺寸；
+    // false = 不夹（嵌入子窗「模拟底」：虚拟屏不是边界限制 → 窗口自由摆放；见 AppWindow::createEmbedded 置 false）
+    bool  clampWindows = true;
 };
 
 // 旧全局单例 g_uiCtx：多应用架构后由 AppFwd.h 宏转发到当前应用的

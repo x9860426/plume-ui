@@ -53,7 +53,7 @@ void screenImeTestInit(AppWindow* app) {
 void screenImeTestShutdown(AppWindow* app) {
     ImeTestHost* host = hostOf(app);
     if (!host) return;
-    clearUndo();                 // P3.4：宿主销毁前清 undo 栈
+    clearUndo();                 // P3.4：宿主销毁前清 undo 栈（嵌入子窗由系统护栏忽略）
     screenShutdown(host->scr);   // 内部 Space shutdown 会 blurAll 摘文本焦点（防焦点悬垂）
     delete host;
     app->setContentData(nullptr);

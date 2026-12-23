@@ -8,6 +8,7 @@
 //   · 引用计数：最后一个宿主关闭（或取消绑定）才调 SpaceType::shutdown；关掉一个宿主其余照常。
 #include "Screen.h"
 #include "../diag/ViolationSystem.h"
+#include "../win/UiEngineContext.h"   // appEmbedded()：嵌入子窗（模拟底）的 Screen 不登记主屏
 #include "../../core/Log.h"
 #include <algorithm>
 #include <cstring>
@@ -26,7 +27,9 @@ struct ScreenService {
     bool sharedMode = false;                 // 共享模式开关
     Screen* primary = nullptr;               // 主 Screen（底内容层；共享目标）
     std::vector<SharedHost> hosts;           // 共享宿主登记（悬浮窗等）
+    std::vector<SpaceInstance*> sharedSpaces; // 共享标记 Space（SpaceType::shared=true）的唯一实例表（按 type 查；refs 归零即摘除）
     int nextInstId = 1;                      // SpaceInstance id 分配器
+    int nextEmbedWinId = 900000;             // 内嵌窗口号分配器（Space 内嵌 WindowInstance 用；避开 LayerStack 实例 id）
     bool rendering = false;                  // screenRender 进行中（期间改布局 = 违规，见 screenSetRendering）
     // 分割线右键菜单目标（进程唯一 ctxmenu 窗一次只开一枚：打开时锁定 Screen + 分割线）
     Screen* menuScr = nullptr;
@@ -50,6 +53,38 @@ AreaId findAreaByType(const Screen& scr, const char* spaceType) {
 
 const char* typeNameOf(const SpaceInstance* inst) {
     return (inst && inst->type && inst->type->id) ? inst->type->id : "?";
+}
+
+// 共享标记 Space（SpaceType::shared=true）：全进程同类型共用一个实例（一份状态）——
+// 首个宿主建实例（refs=1），后续宿主导入同一实例（refs++）；最后释放者 refs 归零才摘表 + shutdown。
+SpaceInstance* acquireSharedSpace(const SpaceType* type, Area& a) {
+    ScreenService& s = svc();
+    for (SpaceInstance* inst : s.sharedSpaces) {
+        if (inst && inst->type == type) {
+            inst->refs++;
+            UI_LOG_INFO("[screen] shared space '%s': join instance %d refs=%d (area %d)",
+                        typeNameOf(inst), inst->id, inst->refs, a.id);
+            return inst;
+        }
+    }
+    SpaceInstance* inst = new SpaceInstance();   // 实例工厂（§6 允许：screen 系统实现内部）
+    inst->id = s.nextInstId++;
+    inst->type = type;
+    inst->refs = 1;
+    inst->shared = true;
+    if (type && type->init) inst->state = type->init(a);
+    s.sharedSpaces.push_back(inst);
+    UI_LOG_INFO("[screen] shared space '%s': new instance %d refs=1 (area %d)",
+                typeNameOf(inst), inst->id, a.id);
+    return inst;
+}
+
+// 共享实例释放：从共享实例表摘除（非共享实例不在表里，循环空跑）
+void forgetSharedSpace(SpaceInstance* inst) {
+    std::vector<SpaceInstance*>& v = svc().sharedSpaces;
+    for (int i = (int)v.size() - 1; i >= 0; --i) {
+        if (v[(size_t)i] == inst) { v.erase(v.begin() + i); return; }
+    }
 }
 
 void bindHost(SharedHost& h) {
@@ -125,11 +160,16 @@ void initAreaSpace(Area& a) {
                      a.spaceType.c_str());
         return;
     }
-    SpaceInstance* inst = new SpaceInstance();  // 实例工厂（§6 允许：screen 系统实现内部）
-    inst->id = svc().nextInstId++;
-    inst->type = a.space;
-    inst->refs = 1;
-    if (a.space->init) inst->state = a.space->init(a);
+    SpaceInstance* inst = nullptr;
+    if (a.space->shared) {
+        inst = acquireSharedSpace(a.space, a);  // 共享标记 Space：全进程同类型宿主共用一个实例（一份状态、处处同步）
+    } else {
+        inst = new SpaceInstance();  // 实例工厂（§6 允许：screen 系统实现内部）
+        inst->id = svc().nextInstId++;
+        inst->type = a.space;
+        inst->refs = 1;
+        if (a.space->init) inst->state = a.space->init(a);
+    }
     a.inst = inst;
     a.state = inst->state;
 }
@@ -147,6 +187,7 @@ void releaseAreaInstance(Area& a) {
                     inst->id, typeNameOf(inst), inst->refs);
         return;
     }
+    forgetSharedSpace(inst);   // 共享标记 Space：引用归零 → 从共享实例表摘除，下次再建新实例
     if (inst->type && inst->type->shutdown) inst->type->shutdown(a, inst->state);
     UI_LOG_INFO("[screen] space instance %d (%s) refs=0 shutdown", inst->id, typeNameOf(inst));
     delete inst;
@@ -208,6 +249,9 @@ void screenSetRendering(bool on) { svc().rendering = on; }
 bool screenIsRendering() { return svc().rendering; }
 
 void setPrimaryScreen(Screen* scr) {
+    // 系统护栏：嵌入子窗（「模拟底」，AppWindow::createEmbedded）里的 Screen 不登记主屏——
+    // 主屏（共享模式/诊断入口的目标）只归真窗口。调用方不用各自判断。
+    if (appEmbedded()) return;
     ScreenService& s = svc();
     s.primary = scr;
     UI_LOG_INFO("[screen] primary screen -> %s (sharedMode=%d)",
@@ -279,6 +323,10 @@ void screenPrimaryGone(Screen& scr) {
 }
 
 Screen* primaryScreen() { return svc().primary; }
+
+// Space 内嵌 WindowInstance（如「调试」Space 复用调试设置窗 handler）用的内部窗口号：
+// 从 900000 起递增，避开 LayerStack 的实例 id（区域滚动 / 沙盘等系统状态按 win.id 存）。
+int screenAllocEmbedWinId() { return svc().nextEmbedWinId++; }
 
 void setSharedMode(bool on) {
     ScreenService& s = svc();

@@ -1,4 +1,5 @@
 #include "WinHandlers.h"
+#include "DebugPageShared.h"   // 共用页面本体声明（SpaceDebug.cpp 同用）
 #include "UiContext.h"
 #include "../diag/ViolationSystem.h"
 #include "RegionSystem.h"
@@ -117,6 +118,184 @@ static int sameTypeWindowCount(const WindowInstance& self) {
     return n;
 }
 
+
+// ============================================================
+// 页面本体（唯一实现）：「调试」悬浮窗（RegionSystem 区域）与 Screen 的“调试” Space
+// （SpaceDebug.cpp）共用这一份绘制；只画内容，不碰裁剪 / 滚动。
+// ============================================================
+void drawPageBody(RenderDevice* dev, int page, float clipX, float clipY, float contentW, float scrollY,
+                  float alpha, int winCount) {
+    const ThemeColors& c = currentColors();
+    const float sc = g_uiCtx.scale;
+    const float lineH = 22.0f * sc;
+    const float rowX = clipX + 8.0f * sc;
+    float y = clipY + 6.0f * sc - scrollY;
+    char buf[64];
+
+    if (page == 0) {
+        // 性能页：4 行键值 + 帧耗时曲线 + 统计行（参考 L1831-1852 扩展）
+        snprintf(buf, sizeof(buf), "%d", g_uiCtx.fps);
+        drawRow(dev, rowX, y, 60.0f * sc, "FPS", buf, alpha); y += lineH;
+        // 帧时间直接显示实测值（ctx.frameMs = 本帧耗时）：与下方曲线同源，
+        // 旧实现用 1000/fps 反推——fps 每秒才更新，卡顿秒内反推值与实测
+        // 曲线自相矛盾（用户看到"帧数与描述不匹配"的口径根源之一）
+        snprintf(buf, sizeof(buf), "%.1fms", g_uiCtx.frameMs);
+        drawRow(dev, rowX, y, 60.0f * sc, "帧时间", buf, alpha); y += lineH;
+        snprintf(buf, sizeof(buf), "%d×%d", g_uiCtx.winW, g_uiCtx.winH);
+        drawRow(dev, rowX, y, 70.0f * sc, "窗口尺寸", buf, alpha); y += lineH;
+        snprintf(buf, sizeof(buf), "%.2f", g_uiCtx.scale);
+        drawRow(dev, rowX, y, 70.0f * sc, "缩放系数", buf, alpha); y += lineH;
+        // ---- P3.8 性能门限：帧预算（按目标帧率派生）/ 超支项 / 层叠粗估（overdraw）----
+        if (g_uiCtx.frameBudgetMs > 0.0f) snprintf(buf, sizeof(buf), "%.1fms", g_uiCtx.frameBudgetMs);
+        else snprintf(buf, sizeof(buf), "%s", "无上限");
+        drawRow(dev, rowX, y, 70.0f * sc, "帧预算", buf, alpha); y += lineH;
+        {
+            static const char* const kName[6] = { "无", "内容层", "悬浮窗层", "HUD", "字体烘焙", "present" };
+            const int it = g_uiCtx.frameOverrunItem;
+            drawRow(dev, rowX, y, 70.0f * sc, "超支项",
+                    (it >= 1 && it <= 5) ? kName[it] : kName[0], alpha); y += lineH;
+        }
+        snprintf(buf, sizeof(buf), "%d 层", g_uiCtx.overdrawLayers);
+        drawRow(dev, rowX, y, 70.0f * sc, "层叠(overdraw)", buf, alpha);
+        y += lineH + 6.0f * sc;
+
+        // ---- 帧耗时曲线（环形历史 64 样本；按 head 逆序展开，最旧在左最新在右） ----
+        float gx = rowX;
+        float gw = contentW - 16.0f * sc;
+        float gh = 60.0f * sc;
+        float gy = y;
+        drawRoundedRect(dev, Rect(Vec2(gx, gy), Vec2(gw, gh)),
+                        Color(c.tabBg.r, c.tabBg.g, c.tabBg.b,
+                              60.0f / 255.0f * alpha), 4.0f * sc);
+        int n = g_uiCtx.frameMsCount;
+        if (n > 0) {
+            float vals[64];
+            float vmax = 0.0f, vmin = 1e9f, vsum = 0.0f;
+            for (int i = 0; i < n; i++) {
+                float v = g_uiCtx.frameMsHist[(g_uiCtx.frameMsHead - n + i + 64) % 64];
+                vals[i] = v;
+                if (v > vmax) vmax = v;
+                if (v < vmin) vmin = v;
+                vsum += v;
+            }
+            // Y 轴自适应：峰值×1.2，下限 20ms 保 60fps 参考线可见
+            float yMax = vmax * 1.2f;
+            if (yMax < 20.0f) yMax = 20.0f;
+            float pad = 3.0f * sc;
+            float gInX = gx + pad, gInW = gw - pad * 2.0f;
+            float gInB = gy + gh - pad, gInH = gh - pad * 2.0f;
+            // 参考线：60fps / 30fps（超出量程跳过）
+            Color refC(c.text.r, c.text.g, c.text.b, 120.0f / 255.0f * alpha);
+            const char* refNames[2] = {"60fps", "30fps"};
+            float refMs[2] = {16.7f, 33.3f};
+            for (int k = 0; k < 2; k++) {
+                if (refMs[k] > yMax) continue;
+                float ry = gInB - refMs[k] / yMax * gInH;
+                drawLine(dev, gInX, ry, gInX + gInW, ry, 1.0f * sc, refC);
+                wctl::drawTextScaled(dev, g_uiCtx.font, refNames[k],
+                                     Rect(Vec2(gInX + 4.0f * sc, ry - 13.0f * sc),
+                                          Vec2(40.0f * sc, 11.0f * sc)), refC, 8.0f, 0);
+            }
+            // 折线：相邻样本连线（accent 实线；单样本画圆点）
+            Color lineC(c.accent.r, c.accent.g, c.accent.b, alpha);
+            auto pxOf = [&](int i) {
+                return n > 1 ? gInX + (float)i / (float)(n - 1) * gInW
+                             : gInX + gInW * 0.5f;
+            };
+            auto pyOf = [&](float v) { return gInB - (v / yMax) * gInH; };
+            if (n == 1) {
+                fillCircle(dev, pxOf(0), pyOf(vals[0]), 1.5f * sc, lineC);
+            } else {
+                for (int i = 0; i + 1 < n; i++)
+                    drawLine(dev, pxOf(i), pyOf(vals[i]),
+                             pxOf(i + 1), pyOf(vals[i + 1]), 1.5f * sc, lineC);
+            }
+            // 统计行：均值 / 最大 / 抖动（最大-最小）
+            y += gh + 6.0f * sc;
+            char sbuf[96];
+            snprintf(sbuf, sizeof(sbuf), "均值 %.1fms   最大 %.1fms   抖动 %.1fms",
+                     vsum / n, vmax, vmax - vmin);
+            wctl::drawTextScaled(dev, g_uiCtx.font, sbuf,
+                                 Rect(Vec2(rowX, y),
+                                      Vec2(contentW - 16.0f * sc, 18.0f * sc)),
+                                 Color(c.text.r, c.text.g, c.text.b,
+                                       160.0f / 255.0f * alpha), 10.0f, 0);
+        } else {
+            y += gh + 6.0f * sc;
+            wctl::drawTextScaled(dev, g_uiCtx.font, "采样中…",
+                                 Rect(Vec2(rowX, y),
+                                      Vec2(contentW - 16.0f * sc, 18.0f * sc)),
+                                 Color(c.text.r, c.text.g, c.text.b,
+                                       140.0f / 255.0f * alpha), 10.0f, 0);
+        }
+    } else if (page == 1) {
+        // 状态页（参考 L1853-1876；本项目参数映射：主题/厚度/抗锯齿/渐变背景）
+        drawRow(dev, rowX, y, 60.0f * sc, "主题",
+                currentTheme().name.c_str(), alpha); y += lineH;
+        drawRow(dev, rowX, y, 60.0f * sc, "抗锯齿",
+                c.antialias ? "开启" : "关闭", alpha); y += lineH;
+        drawRow(dev, rowX, y, 70.0f * sc, "渐变背景",
+                c.useGradient ? "开启" : "关闭", alpha);
+    } else if (page == 2) {
+        // 输入页（参考 L1877-1904；数据源 = UiContext 镜像单源）
+        static const char* TAB_NAMES[] = {"概览", "目录", "其他"};
+        snprintf(buf, sizeof(buf), "%d", (int)g_uiCtx.mouseX);
+        drawRow(dev, rowX, y, 60.0f * sc, "鼠标X", buf, alpha); y += lineH;
+        snprintf(buf, sizeof(buf), "%d", (int)g_uiCtx.mouseY);
+        drawRow(dev, rowX, y, 60.0f * sc, "鼠标Y", buf, alpha); y += lineH;
+        int t = g_uiCtx.mainTabSel;
+        drawRow(dev, rowX, y, 60.0f * sc, "标签页",
+                t >= 0 && t < 3 ? TAB_NAMES[t] : "-", alpha); y += lineH;
+        snprintf(buf, sizeof(buf), "%d个", winCount);
+        drawRow(dev, rowX, y, 70.0f * sc, "调试窗口", buf, alpha);
+    } else if (page == 3) {
+        // 日志页（参考 L1905-1907 静态"暂无日志"；本项目有日志则逐行展示）
+        if (logs().empty()) {
+            wctl::drawTextScaled(dev, g_uiCtx.font, "暂无日志",
+                                 Rect(Vec2(rowX, y),
+                                      Vec2(contentW - 16.0f * sc, 18.0f * sc)),
+                                 Color(c.text.r, c.text.g, c.text.b,
+                                       140.0f / 255.0f * alpha), 10.0f, 0);
+        } else {
+            for (const std::string& entry : logs()) {
+                wctl::drawTextScaled(dev, g_uiCtx.font, entry.c_str(),
+                                     Rect(Vec2(rowX, y),
+                                          Vec2(contentW - 16.0f * sc, 18.0f * sc)),
+                                     Color(c.text.r, c.text.g, c.text.b,
+                                           200.0f / 255.0f * alpha), 10.0f, 0);
+                y += lineH;
+            }
+        }
+    } else {
+        // 违规页：运行期自检记录（ViolationSystem：累计次数 / 去重条目 / 屏幕红条开关；最新在上）
+        char head[160];
+        snprintf(head, sizeof(head), "累计 %d 次 / 去重 %d 条 / 红条:%s",
+                 violation::totalCount(), violation::uniqueCount(),
+                 violation::toastEnabled() ? "开" : "关");
+        wctl::drawTextScaled(dev, g_uiCtx.font, head,
+                             Rect(Vec2(rowX, y), Vec2(contentW - 16.0f * sc, 18.0f * sc)),
+                             Color(c.text.r, c.text.g, c.text.b, 220.0f / 255.0f * alpha), 10.0f, 0);
+        y += lineH;
+        const std::vector<violation::Record>& recs = violation::records();
+        if (recs.empty()) {
+            wctl::drawTextScaled(dev, g_uiCtx.font, "暂无违规（干净）",
+                                 Rect(Vec2(rowX, y), Vec2(contentW - 16.0f * sc, 18.0f * sc)),
+                                 Color(c.text.r, c.text.g, c.text.b, 140.0f / 255.0f * alpha), 10.0f, 0);
+        } else {
+            for (int i = (int)recs.size() - 1; i >= 0; --i) {
+                const violation::Record& r = recs[(size_t)i];
+                char line[512];
+                snprintf(line, sizeof(line), "[%s] %s (%s x%d)",
+                         r.code.c_str(), r.msg.c_str(), r.where.c_str(), r.hits);
+                wctl::drawTextScaled(dev, g_uiCtx.font, line,
+                                     Rect(Vec2(rowX, y), Vec2(contentW - 16.0f * sc, 18.0f * sc)),
+                                     Color(1.0f, 0.72f, 0.72f, 210.0f / 255.0f * alpha), 10.0f, 0);
+                y += lineH;
+            }
+        }
+    }
+}
+
 } // namespace dbg
 
 void AddDebugLog(const char* utf8) {
@@ -187,209 +366,32 @@ static void dbgDrawExtendBtn(RenderDevice* dev, const dbg::Layout& L, const dbg:
 }
 #endif
 
-// 性能页：4 行键值 + 帧耗时曲线 + 统计行（参考 L1831-1852 扩展）
+// ---- 窗口侧薄壳：RegionSystem 区域 → 共用本体 drawPageBody → 提交内容总高 ----
 static void dbgPagePerf(RenderDevice* dev, RegionHandle h, float alpha) {
-    const ThemeColors& c = currentColors();
-    const float sc = g_uiCtx.scale;
-    const float lineH = 22.0f * sc;
-    const float rowX = h.clipX + 8.0f * sc;
-    float y = h.clipY + 6.0f * sc - h.scrollY;
-    char buf[64];
-    // 性能页：4 行键值 + 帧耗时曲线 + 统计行（参考 L1831-1852 扩展）
-    snprintf(buf, sizeof(buf), "%d", g_uiCtx.fps);
-    dbg::drawRow(dev, rowX, y, 60.0f * sc, "FPS", buf, alpha); y += lineH;
-    // 帧时间直接显示实测值（ctx.frameMs = 本帧耗时）：与下方曲线同源，
-    // 旧实现用 1000/fps 反推——fps 每秒才更新，卡顿秒内反推值与实测
-    // 曲线自相矛盾（用户看到"帧数与描述不匹配"的口径根源之一）
-    snprintf(buf, sizeof(buf), "%.1fms", g_uiCtx.frameMs);
-    dbg::drawRow(dev, rowX, y, 60.0f * sc, "帧时间", buf, alpha); y += lineH;
-    snprintf(buf, sizeof(buf), "%d×%d", g_uiCtx.winW, g_uiCtx.winH);
-    dbg::drawRow(dev, rowX, y, 70.0f * sc, "窗口尺寸", buf, alpha); y += lineH;
-    snprintf(buf, sizeof(buf), "%.2f", g_uiCtx.scale);
-    dbg::drawRow(dev, rowX, y, 70.0f * sc, "缩放系数", buf, alpha); y += lineH;
-    // ---- P3.8 性能门限：帧预算（按目标帧率派生）/ 超支项 / 层叠粗估（overdraw）----
-    if (g_uiCtx.frameBudgetMs > 0.0f) snprintf(buf, sizeof(buf), "%.1fms", g_uiCtx.frameBudgetMs);
-    else snprintf(buf, sizeof(buf), "%s", "无上限");
-    dbg::drawRow(dev, rowX, y, 70.0f * sc, "帧预算", buf, alpha); y += lineH;
-    {
-        static const char* const kName[6] = { "无", "内容层", "悬浮窗层", "HUD", "字体烘焙", "present" };
-        const int it = g_uiCtx.frameOverrunItem;
-        dbg::drawRow(dev, rowX, y, 70.0f * sc, "超支项",
-                     (it >= 1 && it <= 5) ? kName[it] : kName[0], alpha); y += lineH;
-    }
-    snprintf(buf, sizeof(buf), "%d 层", g_uiCtx.overdrawLayers);
-    dbg::drawRow(dev, rowX, y, 70.0f * sc, "层叠(overdraw)", buf, alpha);
-    y += lineH + 6.0f * sc;
-
-    // ---- 帧耗时曲线（环形历史 64 样本；按 head 逆序展开，最旧在左最新在右） ----
-    float gx = rowX;
-    float gw = h.contentW - 16.0f * sc;
-    float gh = 60.0f * sc;
-    float gy = y;
-    drawRoundedRect(dev, Rect(Vec2(gx, gy), Vec2(gw, gh)),
-                    Color(c.tabBg.r, c.tabBg.g, c.tabBg.b,
-                          60.0f / 255.0f * alpha), 4.0f * sc);
-    int n = g_uiCtx.frameMsCount;
-    if (n > 0) {
-        float vals[64];
-        float vmax = 0.0f, vmin = 1e9f, vsum = 0.0f;
-        for (int i = 0; i < n; i++) {
-            float v = g_uiCtx.frameMsHist[(g_uiCtx.frameMsHead - n + i + 64) % 64];
-            vals[i] = v;
-            if (v > vmax) vmax = v;
-            if (v < vmin) vmin = v;
-            vsum += v;
-        }
-        // Y 轴自适应：峰值×1.2，下限 20ms 保 60fps 参考线可见
-        float yMax = vmax * 1.2f;
-        if (yMax < 20.0f) yMax = 20.0f;
-        float pad = 3.0f * sc;
-        float gInX = gx + pad, gInW = gw - pad * 2.0f;
-        float gInB = gy + gh - pad, gInH = gh - pad * 2.0f;
-        // 参考线：60fps / 30fps（超出量程跳过）
-        Color refC(c.text.r, c.text.g, c.text.b, 120.0f / 255.0f * alpha);
-        const char* refNames[2] = {"60fps", "30fps"};
-        float refMs[2] = {16.7f, 33.3f};
-        for (int k = 0; k < 2; k++) {
-            if (refMs[k] > yMax) continue;
-            float ry = gInB - refMs[k] / yMax * gInH;
-            drawLine(dev, gInX, ry, gInX + gInW, ry, 1.0f * sc, refC);
-            wctl::drawTextScaled(dev, g_uiCtx.font, refNames[k],
-                                 Rect(Vec2(gInX + 4.0f * sc, ry - 13.0f * sc),
-                                      Vec2(40.0f * sc, 11.0f * sc)), refC, 8.0f, 0);
-        }
-        // 折线：相邻样本连线（accent 实线；单样本画圆点）
-        Color lineC(c.accent.r, c.accent.g, c.accent.b, alpha);
-        auto pxOf = [&](int i) {
-            return n > 1 ? gInX + (float)i / (float)(n - 1) * gInW
-                         : gInX + gInW * 0.5f;
-        };
-        auto pyOf = [&](float v) { return gInB - (v / yMax) * gInH; };
-        if (n == 1) {
-            fillCircle(dev, pxOf(0), pyOf(vals[0]), 1.5f * sc, lineC);
-        } else {
-            for (int i = 0; i + 1 < n; i++)
-                drawLine(dev, pxOf(i), pyOf(vals[i]),
-                         pxOf(i + 1), pyOf(vals[i + 1]), 1.5f * sc, lineC);
-        }
-        // 统计行：均值 / 最大 / 抖动（最大-最小）
-        y += gh + 6.0f * sc;
-        char sbuf[96];
-        snprintf(sbuf, sizeof(sbuf), "均值 %.1fms   最大 %.1fms   抖动 %.1fms",
-                 vsum / n, vmax, vmax - vmin);
-        wctl::drawTextScaled(dev, g_uiCtx.font, sbuf,
-                             Rect(Vec2(rowX, y),
-                                  Vec2(h.contentW - 16.0f * sc, 18.0f * sc)),
-                             Color(c.text.r, c.text.g, c.text.b,
-                                   160.0f / 255.0f * alpha), 10.0f, 0);
-    } else {
-        y += gh + 6.0f * sc;
-        wctl::drawTextScaled(dev, g_uiCtx.font, "采样中…",
-                             Rect(Vec2(rowX, y),
-                                  Vec2(h.contentW - 16.0f * sc, 18.0f * sc)),
-                             Color(c.text.r, c.text.g, c.text.b,
-                                   140.0f / 255.0f * alpha), 10.0f, 0);
-    }
+    dbg::drawPageBody(dev, 0, h.clipX, h.clipY, h.contentW, h.scrollY, alpha, 0);
     g_regions.end(dev, h, dbg::pageContentH(0));
 }
 
-// 状态页（参考 L1853-1876；本项目参数映射：主题/厚度/抗锯齿/渐变背景）
 static void dbgPageState(RenderDevice* dev, RegionHandle h, float alpha) {
-    const ThemeColors& c = currentColors();
-    const float sc = g_uiCtx.scale;
-    const float lineH = 22.0f * sc;
-    const float rowX = h.clipX + 8.0f * sc;
-    float y = h.clipY + 6.0f * sc - h.scrollY;
-    dbg::drawRow(dev, rowX, y, 60.0f * sc, "主题",
-                 currentTheme().name.c_str(), alpha); y += lineH;
-
-    dbg::drawRow(dev, rowX, y, 60.0f * sc, "抗锯齿",
-                 c.antialias ? "开启" : "关闭", alpha); y += lineH;
-    dbg::drawRow(dev, rowX, y, 70.0f * sc, "渐变背景",
-                 c.useGradient ? "开启" : "关闭", alpha);
+    dbg::drawPageBody(dev, 1, h.clipX, h.clipY, h.contentW, h.scrollY, alpha, 0);
     g_regions.end(dev, h, dbg::pageContentH(1));
 }
 
-// 输入页（参考 L1877-1904；数据源 = UiContext 镜像单源）
 static void dbgPageInput(RenderDevice* dev, WindowInstance& win, RegionHandle h, float alpha) {
-    const float sc = g_uiCtx.scale;
-    const float lineH = 22.0f * sc;
-    const float rowX = h.clipX + 8.0f * sc;
-    float y = h.clipY + 6.0f * sc - h.scrollY;
-    char buf[64];
-    static const char* TAB_NAMES[] = {"概览", "目录", "其他"};
-    snprintf(buf, sizeof(buf), "%d", (int)g_uiCtx.mouseX);
-    dbg::drawRow(dev, rowX, y, 60.0f * sc, "鼠标X", buf, alpha); y += lineH;
-    snprintf(buf, sizeof(buf), "%d", (int)g_uiCtx.mouseY);
-    dbg::drawRow(dev, rowX, y, 60.0f * sc, "鼠标Y", buf, alpha); y += lineH;
-    int t = g_uiCtx.mainTabSel;
-    dbg::drawRow(dev, rowX, y, 60.0f * sc, "标签页",
-                 t >= 0 && t < 3 ? TAB_NAMES[t] : "-", alpha); y += lineH;
-    snprintf(buf, sizeof(buf), "%d个", dbg::sameTypeWindowCount(win));
-    dbg::drawRow(dev, rowX, y, 70.0f * sc, "调试窗口", buf, alpha);
+    dbg::drawPageBody(dev, 2, h.clipX, h.clipY, h.contentW, h.scrollY, alpha, dbg::sameTypeWindowCount(win));
     g_regions.end(dev, h, dbg::pageContentH(2));
 }
 
-// 日志页（参考 L1905-1907 静态"暂无日志"；本项目有日志则逐行展示）
 static void dbgPageLogs(RenderDevice* dev, RegionHandle h, float alpha) {
-    const ThemeColors& c = currentColors();
+    dbg::drawPageBody(dev, 3, h.clipX, h.clipY, h.contentW, h.scrollY, alpha, 0);
     const float sc = g_uiCtx.scale;
     const float lineH = 22.0f * sc;
-    const float rowX = h.clipX + 8.0f * sc;
-    float y = h.clipY + 6.0f * sc - h.scrollY;
-    // 日志页（参考 L1905-1907 静态"暂无日志"；本项目有日志则逐行展示）
-    if (dbg::logs().empty()) {
-        wctl::drawTextScaled(dev, g_uiCtx.font, "暂无日志",
-                             Rect(Vec2(rowX, y),
-                                  Vec2(h.contentW - 16.0f * sc, 18.0f * sc)),
-                             Color(c.text.r, c.text.g, c.text.b,
-                                   140.0f / 255.0f * alpha), 10.0f, 0);
-        g_regions.end(dev, h, dbg::pageContentH(3));
-    } else {
-        for (const std::string& entry : dbg::logs()) {
-            wctl::drawTextScaled(dev, g_uiCtx.font, entry.c_str(),
-                                 Rect(Vec2(rowX, y),
-                                      Vec2(h.contentW - 16.0f * sc, 18.0f * sc)),
-                                 Color(c.text.r, c.text.g, c.text.b,
-                                       200.0f / 255.0f * alpha), 10.0f, 0);
-            y += lineH;
-        }
-        g_regions.end(dev, h, (float)dbg::logs().size() * lineH + 12.0f * sc);
-    }
+    g_regions.end(dev, h, dbg::logs().empty() ? dbg::pageContentH(3)
+                                              : (float)dbg::logs().size() * lineH + 12.0f * sc);
 }
 
-// 违规页：运行期自检记录（ViolationSystem：累计次数 / 去重条目 / 屏幕红条开关；最新在上）
 static void dbgPageViolations(RenderDevice* dev, RegionHandle h, float alpha) {
-    const ThemeColors& c = currentColors();
-    const float sc = g_uiCtx.scale;
-    const float lineH = 22.0f * sc;
-    const float rowX = h.clipX + 8.0f * sc;
-    float y = h.clipY + 6.0f * sc - h.scrollY;
-    char head[160];
-    snprintf(head, sizeof(head), "累计 %d 次 / 去重 %d 条 / 红条:%s",
-             violation::totalCount(), violation::uniqueCount(),
-             violation::toastEnabled() ? "开" : "关");
-    wctl::drawTextScaled(dev, g_uiCtx.font, head,
-                         Rect(Vec2(rowX, y), Vec2(h.contentW - 16.0f * sc, 18.0f * sc)),
-                         Color(c.text.r, c.text.g, c.text.b, 220.0f / 255.0f * alpha), 10.0f, 0);
-    y += lineH;
-    const std::vector<violation::Record>& recs = violation::records();
-    if (recs.empty()) {
-        wctl::drawTextScaled(dev, g_uiCtx.font, "暂无违规（干净）",
-                             Rect(Vec2(rowX, y), Vec2(h.contentW - 16.0f * sc, 18.0f * sc)),
-                             Color(c.text.r, c.text.g, c.text.b, 140.0f / 255.0f * alpha), 10.0f, 0);
-    } else {
-        for (int i = (int)recs.size() - 1; i >= 0; --i) {
-            const violation::Record& r = recs[(size_t)i];
-            char line[512];
-            snprintf(line, sizeof(line), "[%s] %s (%s x%d)",
-                     r.code.c_str(), r.msg.c_str(), r.where.c_str(), r.hits);
-            wctl::drawTextScaled(dev, g_uiCtx.font, line,
-                                 Rect(Vec2(rowX, y), Vec2(h.contentW - 16.0f * sc, 18.0f * sc)),
-                                 Color(1.0f, 0.72f, 0.72f, 210.0f / 255.0f * alpha), 10.0f, 0);
-            y += lineH;
-        }
-    }
+    dbg::drawPageBody(dev, 4, h.clipX, h.clipY, h.contentW, h.scrollY, alpha, 0);
     g_regions.end(dev, h, dbg::pageContentH(4));
 }
 

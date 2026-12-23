@@ -55,6 +55,13 @@ public:
     virtual void pushScissorRect(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
     virtual void popScissorRect() {}
 
+    // ---- 裁剪矩形平移（嵌入子窗口用：分割区里画一份「底」时，内容按本地坐标设裁剪，
+    //   需平移到区域内的屏幕坐标；顶点/SDF 由 setVertexProjector + setPageTransform 平移）。
+    //   (0,0) = 不偏移（默认，其他窗口零影响）；作用域用完必须复位 (0,0)。----
+    void setScissorOffset(float dx, float dy) { scissorOffX_ = dx; scissorOffY_ = dy; }
+    float scissorOffsetX() const { return scissorOffX_; }
+    float scissorOffsetY() const { return scissorOffY_; }
+
     // SDF 软边抗锯齿总开关（主题工作室实时切换；默认开）
     virtual void setAAEnabled(bool on) {}
     // 当前 AA 状态（默认开）。业务要对单个图元临时关 AA 时先读它、画完再恢复，
@@ -255,6 +262,7 @@ protected:
     void* projectUser_ = nullptr;         // 投影参数（业务模块私有）
     bool  pageOn_ = false;                // 页面坐标系 SDF 开关
     float pageInv_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // 屏幕 → 页面 逆单应（行主序）
+    float scissorOffX_ = 0.0f, scissorOffY_ = 0.0f;   // 裁剪矩形平移（嵌入子窗口用；0 = 不偏移）
     uint32_t externalTexId_   = 0;   // 本设备持有的逻辑纹理 id（GL 纹理归调用者）
     uint32_t lastExternalTex_ = 0;
     int      lastExternalW_   = 0;

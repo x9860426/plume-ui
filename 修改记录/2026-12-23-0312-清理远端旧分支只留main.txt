@@ -1,0 +1,10 @@
+一句话：按用户指令清理远端分支：删除旧分支 `cpp-engine`、`python-binding`，x9860426/plume-ui 只剩 `main`（HEAD=82580cc）
+
+原因：用户「网站全部清理了分支，我重新上传，就上传这个」
+
+改动：
+- `git push origin --delete cpp-engine python-binding`（临时空仓库 `F:\software\_temp\plume_ui_branch_clean` 执行后已删）
+- 核对远端 main 文件清单 vs 本地 Plume-UI+：差异仅 `themes\theme_05.json.bak`（被 .gitignore `*.bak` 忽略）与推送后新写的 `修改记录\2026-12-23-0306-…txt`，其余本地文件（除字体/0-Release/备用/发布用）全部一致。
+
+验证：
+- `git ls-remote` 清理前含 cpp-engine/python-binding/main；清理后：`HEAD` 与 `refs/heads/main` 均 `82580cc23fc3968825b4629799aedc86fd4e56fc`，无其他分支。

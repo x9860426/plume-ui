@@ -96,6 +96,9 @@ enum WindowFlags : uint64_t {
                                        //   页关掉由底页绑定(followContent)恢复，系统不替它置回 true
     WIN_CONTEXT_MENU    = 1ULL << 26,  // 右键上下文菜单：右键点空白时系统收起它（取最上面那枚），
                                        //   替代原来 findWindowByConfig("file_menu")
+    WIN_SHARED          = 1ULL << 27,  // 共享窗（可挂进屏幕分割区）：注册时屏幕系统自动登记一个同名 Space，
+                                       //   id = "win." + 配置 id（sharedWindowSpaceId）——任何 Area 的 spaceType 填它
+                                       //   就显示本窗 handler 的内容（同源不同实例：每区一份独立内嵌窗，各自交互）
     // （原 WIN_CENTER_ON_OPEN 已删除：居中改由九宫格锚点 ANCHOR_CENTER
     //  在配置表声明——同一能力两套机制 = 残留半套，收编进锚点系统）
 };
@@ -303,7 +306,7 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
     // 第四代这里是 kDebugVariant 的 430×320 小窗，用户口径要「跟设置差不多」，故取设置窗尺寸。
     { "debug_settings", "调试",
       WIN_FLOATING | WIN_NO_TITLE_BAR | WIN_SIDE_TABS | WIN_HAS_CLOSE |
-      WIN_DRAGGABLE | WIN_RESIZABLE,
+      WIN_DRAGGABLE | WIN_RESIZABLE | WIN_SHARED,
       713, 486, 430, 320, CLOSE_BUTTON_ONLY, 0, "handler_debug_settings", 0,
       // 2026-11-20：F2 调试窗升到「警告层级」——它是维护入口，必须永远压在最上，
       // 否则被常驻 dev_panel 等开发窗盖住，第一次点页签只做「聚焦」不切换（用户：

@@ -116,10 +116,18 @@ private:
 
     const char* id_ = "layergraph";
 
-    // 右侧 chrome 的渲染快照（命中侧拿不到 req，用上帧渲染写入的这段）
-    const char* lastId_ = "layergraph";
-    Rect  lastView_{};
-    float lastMin_ = 0.3f, lastMax_ = 2.0f;
+    // 右侧 chrome 的渲染快照（命中侧拿不到 req，用上帧渲染写入的这段）——**按 win.id 各存一份**：
+    //   同一帧可有多个窗口各画一张层级图（如 screen_demo 分割区里每区一个「调试」Space 内嵌窗），
+    //   以前单份快照会被最后渲染的窗覆盖 → 其它窗的「刷/归/滑条」命中错位（点到别的区坐标）拖不动。
+    struct ChromeSnap {
+        int    winId = 0;
+        std::string id;          // req.id（沙盘状态键）
+        Rect   viewRect{};
+        float  minZoom = 0.3f;
+        float  maxZoom = 2.0f;
+    };
+    std::vector<ChromeSnap> chrome_;            // 按 win.id 线性查（窗口数量极少）
+    ChromeSnap* chromeOf(int winId);
     int   zoomDragWin_ = 0;      // 正在拖滑条的窗口 id（0=无）
 };
 

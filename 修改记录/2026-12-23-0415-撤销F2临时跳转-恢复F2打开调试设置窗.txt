@@ -1,0 +1,13 @@
+一句话：撤销上一轮 F2 临时跳转（切 screen_demo 底页）——F2 恢复原样：打开「调试」悬浮窗（debug_settings 调试设置窗）
+
+原因：用户反馈「f2 打开的悬浮窗去哪里，怎么跳转了」——上一轮把 F2 改成切底页是改错方向，立即撤回。
+
+改动：
+- src/ui/win/UiHotkeys.cpp · buildUiKeyTable：F2（291）绑定原样恢复为 toggleWindow("debug_settings", "debug_settings")；删掉上一轮的 requestContentSwitch 临时绑定
+
+验证：
+- Release 重编 EXIT=0，0 warning；check_rules PASS（违规 0 条）
+- 默认启动 4 秒 alive=True responding=True、无 [E]/[VIOLATION]、无 crash.log
+- 启动日志 keyrouter：`[A 全局 ] key=291 reason=UI：F2 调试设置窗（层级维护页…）`
+- 编译前用户进程占用 Plume-UI.exe（Permission denied）→ 关进程后链接成功
+- 未肉眼验收；未编 Debug；未 commit、未 push

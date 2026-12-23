@@ -736,6 +736,12 @@ bool screenUpdate(Screen& scr, Input& in, float scale, float dt,
             screenPointerEvent(scr, ev, scr.scale, 0.0f);
         }
     }
+    // 3) 每帧 Space 更新（末尾追加的 SpaceType::tick）：内嵌 AppContent 底页这类需要每帧 update 的 Space。
+    //    放在指针派发之后：同帧 click/release/wheel 已写进各自 Space 状态；blocked = 悬浮窗层盖住 → 不投指针。
+    for (Area& a : scr.areas) {
+        if (!a.visible || !a.space || !a.space->tick) continue;
+        a.space->tick(a, areaState(a), in, dt, floatOnTop);
+    }
     return scr.layoutDirty;
 }
 

@@ -1,0 +1,21 @@
+一句话：悬浮窗不再嵌套——嵌入子窗（模拟底）里 openWindow 直接转给宿主窗口的悬浮窗层（appEmbeddedOpenWindow），开出来就是真悬浮窗：全窗居中、最上层渲染、自由拖；子窗自己不再有自己的悬浮窗层
+
+原因：用户「怎么还是显示得分割居中，渲染层级也不一样，直接调用悬浮窗，悬浮窗为什么要搞嵌套」。
+
+做法：
+- 子窗 AppWindow 记宿主指针 embedHost_（createEmbedded 写）；UI 引擎层加两个注入接口 appEmbeddedOpenWindow / appEmbeddedOpenWarning（AppWindow.cpp 实现：currentApp 为嵌入子窗 → 临时 setCurrent(host) 调 host->winMgr.openWindow/openWarning → 还原；返回 -1 = 非嵌入/无宿主回落自己 layerStack）。
+- WindowManager::openWindow / openWarning 开头：appEmbedded() → 先走 appEmbeddedOpenWindow / appEmbeddedOpenWarning，成功直接返回。
+- 子窗 layerStack 因此常空：SpaceAppContent render 里 winMgr.frame 只在子窗真有窗时才调；blocked 分支补一个「指针离开」MouseMove(-1e6) 清子窗 hover。
+
+改动（第三轮）：
+- src/app/AppWindow.h：+ `AppWindow* embedHost() const { return embedHost_; }`（187 行附近）；private + `AppWindow* embedHost_ = nullptr;`
+- src/app/AppWindow.cpp：createEmbedded 里 `app->embedHost_ = host;`；+ `int appEmbeddedOpenWindow(const char* configId)` / `int appEmbeddedOpenWarning(const char* title, const char* msg)`（约 99 行起）
+- src/ui/win/UiEngineContext.h：+ 声明 `int appEmbeddedOpenWindow(const char* configId);` `int appEmbeddedOpenWarning(const char* title, const char* msg);`
+- src/ui/win/WindowManager.cpp：`int WindowManager::openWindow(const char* configId)`（44）开头 appEmbedded → appEmbeddedOpenWindow；`int WindowManager::openWarning(const char* title, const char* msg)`（50）同
+- src/ui/screen/SpaceAppContent.cpp：render 的 `sub->winMgr.frame(dev, st->dt)` 改为仅 `!sub->layerStack.allWindows().empty()` 时调；blocked 分支改为 MouseMove(-1e6) 清 hover + 仍按着补 MouseUp；顶部注释改「悬浮窗不嵌套」
+
+验证：
+- Release 重编 EXIT=0、0 warning；check_rules PASS（违规 0，白名单 55）
+- ui_core_test 5 用例 42 断言全过
+- 自动冒烟 --content screen_demo：存活 8s、VIOLATION 0、embed main/ime_test 子窗照常创建（427x689）
+- 未肉眼验收；未编 Debug；未 commit 未 push

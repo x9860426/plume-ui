@@ -40,6 +40,10 @@ SplitterSystem& appSplitters();
 SandboxSystem&  appSandboxes();
 
 bool appSuspendWindows();
+bool appEmbedded();   // 当前 AppWindow 是否嵌入子窗口（分割区「模拟底」；见 AppWindow::createEmbedded）
+// 嵌入子窗里开悬浮窗 → 直接转宿主那层（真悬浮窗，不嵌套）；返回 -1 = 非嵌入/无宿主（回落自己的 layerStack）
+int appEmbeddedOpenWindow(const char* configId);
+int appEmbeddedOpenWarning(const char* title, const char* msg);
 bool appBackendIsVulkan();
 bool appVulkanAvailable();
 

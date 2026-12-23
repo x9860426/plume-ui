@@ -178,6 +178,17 @@ public:
     // 布局逻辑尺寸 = 宿主窗口客户区物理尺寸（画质只改光栅像素，不改布局）
     void logicSize(int& lw, int& lh) const;
 
+    // ---- 嵌入子窗口（「模拟底」：分割区 Space 里跑一份独立 AppContent，见 ui/screen/SpaceAppContent.cpp）----
+    // 不建平台窗口/设备/字体：共用宿主设备与字体指针，自带一份 ctx / 悬浮窗栈 / 区域系统 / 内容状态；
+    // 逻辑尺寸 = 区域内尺寸（logicSize 覆盖 + logicW_/logicH_），渲染由宿主 Space 平移进区域矩形、
+    // 输入由宿主 Space 合成一份本地 Input（见 SpaceAppContent.cpp）。不进 AppManager。
+    static AppWindow* createEmbedded(AppWindow* host, const char* contentName, int w, int h);
+    static void destroyEmbedded(AppWindow* app);     // 先内容 shutdown 再释放
+    bool isEmbedded() const { return embedded_; }
+    AppWindow* embedHost() const { return embedHost_; }   // 嵌入子窗的宿主（openWindow 直接开宿主那层，不嵌套）
+    void setEmbeddedSize(int w, int h);              // 区域尺寸变化：改逻辑尺寸并通知内容 resize
+    void setFrameDt(float dt) { frameDt_ = dt; }     // 嵌入子窗帧步长（宿主 Space 每帧下发）
+
     // 世界页多指：原始触点表（客户区像素 → 逻辑坐标，与 Input::mouse 同一口径）。
     // 返回本帧按着的手指数；pos/ids 可为空（只数数量）。世界页靠它做
     // 「一根手指推摇杆 + 另一根手指转视角」这类并发手势，UI 层仍走合成鼠标。
@@ -216,6 +227,7 @@ public:
 private:
     AppWindow(int id, int w, int h, const char* title, Backend backend,
               int parentId, bool allowSuspendWindows, int frameMode);
+    AppWindow(int embedId, int w, int h);   // 嵌入子窗口构造（不建平台窗口；embedded_=true，逻辑尺寸 w×h）
 
     // ---- 应用级自绘标题栏（frameMode=2 引擎边框时生效；单一实现，零页面改动） ----
     float appChromeScale() const;              // 顶栏布局缩放单源（与 MainUI 同基准）
@@ -240,6 +252,10 @@ private:
     void syncQuality();
     int  id_ = 0;
     Backend backend_;
+    // ---- 嵌入子窗口（无平台窗口；见 createEmbedded / SpaceAppContent.cpp）----
+    bool embedded_ = false;
+    int  logicW_ = 0, logicH_ = 0;   // 逻辑尺寸覆盖（0 = 用平台窗口尺寸）
+    AppWindow* embedHost_ = nullptr; // 嵌入子窗的宿主（createEmbedded 写；见 appEmbeddedOpenWindow）
 
     std::unique_ptr<Window> window_;
     std::unique_ptr<RenderDevice> device_;

@@ -184,6 +184,7 @@ void  screenPrimaryGone(Screen& scr);                        // 主 Screen 关�
 void  screenSetRendering(bool on);
 bool  screenIsRendering();
 void  screenShareLog(const Screen& scr, const char* tag);    // 共享/拓扑诊断日志（检查证据）
+int   screenAllocEmbedWinId();                               // Space 内嵌 WindowInstance 用的内部窗口号（从 900000 起，避开 LayerStack 实例 id）
 
 // ---- 输入 / 渲染（统一指针路由 + 逐 Area 裁剪；P2.2/P2.3）----
 // 单指针事件入口（悬浮窗宿主 / 外部宿主直接调；多指 = 多次调用，各自 id 独立捕获）

@@ -1,0 +1,29 @@
+一句话：嵌入子窗（模拟底）去掉「虚拟屏 = 边界限制」—— 分割区里打开的悬浮窗不再被 Area 尺寸夹死位置/缩尺寸（自由拖动/缩放）；触屏来源 / 双指手势 / 字符流 / 右键·中键照实透传给子窗（触碰类功能在区内恢复）
+
+原因：用户「只是虚拟 不是限制，分割线区域打开的悬浮窗怎么还锁位置，还有触碰部分功能在区域内失效」。
+
+做法：
+- 锁位置：子窗 ctx.winW/winH = Area 尺寸 → WindowManager::applyWindowMove 的 clamp、MODE_RESIZE 的 maxW/maxH、LayerStack::placeWindow 的 clampWindowToScreen（还会把大窗缩到 Area 宽）把窗口钉死。→ 新增 UI 引擎接口 `appEmbedded()`，WindowManager / LayerStack 遇到嵌入子窗全部跳过这些限制（虚拟屏不是限制；显示仍由所属 Area 裁剪）。
+- 触碰失效：合成给子窗的 Input 之前丢了来源信息 → 触屏(pointerTouch)/双指手势(chars/TouchPan)/右键/中键/字符串流全没传。
+  现在 tick 里：MouseMove/MouseDown/MouseUp 带 `touch = hostIn.lastPointerWasTouch()`；透传 `TouchPan`（pan/pinch/fingers）；本区内右键(b=1)/中键(b=2) 合成 MouseDown，held 时释放补 MouseUp；子窗文本框有焦点时把 hostIn.chars() 转 Char 事件（点本区外 → sub textInput.blurAll() 让出焦点，宿主/子窗不抢字）。
+
+改动（第二轮）：
+- src/ui/win/UiEngineContext.h：+ `bool appEmbedded();`（43）
+- src/app/AppWindow.cpp：+ `bool appEmbedded()`（98，currentApp()->isEmbedded()；同 appSuspendWindows 口径）
+- src/ui/win/WindowManager.cpp：
+  - `void WindowManager::applyWindowMove(WindowInstance& win, float nx, float ny)`（383）：`if (!appEmbedded())` 才做 winW/winH clamp（嵌入子窗自由移动，rel 照写）
+  - `MODE_RESIZE`（557-571）：`if (appEmbedded()) { maxW = maxH = 1.0e6f; }`（不按 Area 尺寸封顶）
+- src/ui/win/LayerStack.cpp：`placeWindow`（130）：ANCHOR_FREE 分支与末尾 `clampWindowToScreen` 都 `if (!appEmbedded())` 跳过（不缩窗、不夹位）
+- src/ui/screen/SpaceAppContent.cpp `void appContentTick(Area& a, void* s, Input& hostIn, float dt, bool blocked)`（139）：
+  - 合成 MouseMove / MouseDown / MouseUp：`e.touch = hostIn.lastPointerWasTouch()`
+  - 本区内右键/中键：`for b=1..2` hostIn.mousePressed(b) && a.content.contains(hostIn.mouse()) → MouseDown(b)；`hostIn.mouseReleased(b) && st->in.mouseDown(b)` → MouseUp(b)
+  - `if (hostIn.touchPanning())` → Event TouchPan（mouse=local、pan=touchPan、pinch=touchZoom、fingers=touchFingers、touch=true）
+  - `if (hostIn.mousePressed(0) && !st->downPending && sub->winMgr.textInput().hasFocus()) sub->winMgr.textInput().blurAll();` 然后焦点在时把 hostIn.chars() 逐字符转 EventKind::Char apply 进子窗 Input
+
+验证：
+- Release 重编 EXIT=0、0 warning；check_rules PASS（违规 0 条，白名单 55 条）
+- ui_core_test 5 用例 42 断言全过；texttag_test 44 断言过
+- 自动冒烟 --content screen_demo：存活 8s、VIOLATION 0 条、embed main/ime_test 子窗照常创建（427x689）
+- 未肉眼验收；未编 Debug；未 commit 未 push
+
+备份说明：本轮改到的 WindowManager.cpp / LayerStack.cpp / UiEngineContext.h 未单独拷改前件（第一轮备份里没有这三个文件）；改前内容 = 去掉本轮「第二轮」列出的几处即可（注释里都写了「嵌入子窗」标记，可直接搜「appEmbedded」倒查）。

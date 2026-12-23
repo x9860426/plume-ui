@@ -46,3 +46,5 @@ no-bare-new|src/ui/screen/ScreenTestHost.cpp|Screen 宿主视图随 AppContent i
 no-static-var|src/ui/focus/FocusManager.cpp|显式 service 单例：统一焦点管理器（宿主 provider 表 / 焦点 / 快照，进程唯一）
 no-bare-new|src/ui/screen/SpaceImeTest.cpp|Space 私有状态由 SpaceType::init 工厂分配/shutdown 释放（§6 允许：screen 系统实现内部）
 no-bare-new|src/ui/screen/ScreenImeTest.cpp|Screen 宿主视图随 AppContent init/shutdown 分配释放（§6 允许：screen 系统实现内部）
+no-bare-new|src/ui/screen/SpaceSharedWin.cpp|共享窗 Space 私有状态（内嵌 WindowInstance）由 SpaceType::init 工厂分配/shutdown 释放（§6 允许：screen 系统实现内部）
+no-bare-new|src/ui/screen/SpaceAppContent.cpp|底页 Space 私有状态（嵌入子窗口 AppWindow）由 SpaceType::init 工厂分配/shutdown 释放（§6 允许：screen 系统实现内部）

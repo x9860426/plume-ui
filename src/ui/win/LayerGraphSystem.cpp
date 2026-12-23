@@ -671,15 +671,21 @@ void LayerGraphSystem::drawZoomChrome(RenderDevice* dev, WindowInstance& win, co
     const ThemeColors& c = currentColors();
     const float s = g_uiCtx.scale;
     {
-        lastId_   = req.id;
-        lastView_ = h.viewRect;
-        lastMin_  = req.minZoom;
-        lastMax_  = req.maxZoom;
+        ChromeSnap* cs = chromeOf(win.id);
+        if (!cs) {
+            chrome_.push_back(ChromeSnap{});
+            cs = &chrome_.back();
+            cs->winId = win.id;
+        }
+        cs->id       = (req.id && req.id[0]) ? req.id : id_;
+        cs->viewRect = h.viewRect;
+        cs->minZoom  = req.minZoom;
+        cs->maxZoom  = req.maxZoom;
         // 有限沙盘的 minZoom 由系统按 fit 抬高（req.minZoom 是请求下限），
         // 滑条必须用**运行时真值**，否则底部一段拖了没反应
         if (const SandboxState* stt = g_sandboxes.find(win.id, req.id)) {
-            lastMin_ = stt->minZoom;
-            lastMax_ = stt->maxZoom;
+            cs->minZoom = stt->minZoom;
+            cs->maxZoom = stt->maxZoom;
         }
 
         const ZoomBarGeo g = zoomBarGeo(h.viewRect, s);
@@ -696,7 +702,7 @@ void LayerGraphSystem::drawZoomChrome(RenderDevice* dev, WindowInstance& win, co
         const float tw = g.track.size.x;
         drawRoundedRect(dev, g.track, withAlpha(c.bg1, alpha), tw * 0.5f);
 
-        const float lo = lastMin_, hi = lastMax_;
+        const float lo = cs->minZoom, hi = cs->maxZoom;
         const float t = (hi > lo) ? std::min(1.0f, std::max(0.0f, (h.zoom - lo) / (hi - lo))) : 1.0f;
         const float th = g.track.size.y;
         const float fillH = th * t;
@@ -724,17 +730,25 @@ void LayerGraphSystem::drawZoomChrome(RenderDevice* dev, WindowInstance& win, co
     }
 }
 
+// 按窗口取 chrome 快照（渲染时写入；还没画过的窗口 = 无快照）
+LayerGraphSystem::ChromeSnap* LayerGraphSystem::chromeOf(int winId) {
+    for (ChromeSnap& s : chrome_) if (s.winId == winId) return &s;
+    return nullptr;
+}
+
 bool LayerGraphSystem::handlePress(WindowInstance& win, const Vec2& m) {
-    const ZoomBarGeo g = zoomBarGeo(lastView_, g_uiCtx.scale);
+    ChromeSnap* cs = chromeOf(win.id);
+    if (!cs) return false;                        // 该窗口未渲染过快照 → 不接 chrome 命中
+    const ZoomBarGeo g = zoomBarGeo(cs->viewRect, g_uiCtx.scale);
     if (g.rbtn.contains(m)) {                     // 刷新：彻底重算（丢沙盘状态 → 下一步重建+fit）
         zoomDragWin_ = 0;
         g_sandboxes.removeWindow(win.id);         // zoom/pan/world/minZoom 全部丢弃，不留旧值
-        lastMin_ = 0.0f; lastMax_ = 0.0f;         // 下一帧由 begin 重新算出真值
+        cs->minZoom = 0.0f; cs->maxZoom = 0.0f;   // 下一帧由 begin 重新算出真值
         return true;
     }
     if (g.btn.contains(m)) {                      // 归位：pan/zoom 回初始居中
         zoomDragWin_ = 0;
-        g_sandboxes.resetView(win, lastId_);
+        g_sandboxes.resetView(win, cs->id.c_str());
         return true;
     }
     if (zoomBarHit(g).contains(m)) {              // 滑条：按下即跳到该位置并进入拖动
@@ -759,13 +773,15 @@ void LayerGraphSystem::endDrag() {
 }
 
 void LayerGraphSystem::applyZoomFromY(WindowInstance& win, float screenY) {
-    const ZoomBarGeo g = zoomBarGeo(lastView_, g_uiCtx.scale);
+    ChromeSnap* cs = chromeOf(win.id);
+    if (!cs) return;
+    const ZoomBarGeo g = zoomBarGeo(cs->viewRect, g_uiCtx.scale);
     if (g.track.size.y <= 0.0f) return;
     // 顶部 = maxZoom、底部 = minZoom
     const float frac = (g.track.pos.y + g.track.size.y - screenY) / g.track.size.y;
     const float t = std::min(1.0f, std::max(0.0f, frac));
-    const float z = lastMin_ + (lastMax_ - lastMin_) * t;
-    g_sandboxes.setZoom(win, lastId_, z);
+    const float z = cs->minZoom + (cs->maxZoom - cs->minZoom) * t;
+    g_sandboxes.setZoom(win, cs->id.c_str(), z);
 }
 
 bool LayerGraphSystem::handleWheel(WindowInstance&, const Vec2&, float) {

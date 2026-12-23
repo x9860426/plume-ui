@@ -1,0 +1,20 @@
+一句话：把 Plume-UI+ 当前源码树推送到 https://github.com/x9860426/plume-ui main（commit 82580cc，94e0740..82580cc，push exit 0）
+
+原因：用户指令「推送」
+
+改动：
+- 克隆远端 main 到临时工作区 `F:\software\_temp\plume_ui_push`（depth 1，`core.autocrlf=false` 克隆后按默认 autocrlf 提交，文本统一 LF 入库）。
+- 清空克隆工作区（除 .git）→ 复制本地 `F:\0-Plume-UI\Plume-UI+` 全树，排除 `0-Release`、`备用`、`发布用`、`.git`；字体大文件 `assets/fonts/*.ttf/*.otf` 不入库（沿用 1.1.0 口径，仅进 README.txt/system.txt）。
+- 保留远端项：`README.md`、`LICENSE`、`docs/`、`历史文档/`、旧文档 md（操作文档/分割器手册/记忆×4/下拉按钮×2/引擎内核与升级清单/自研UI引擎规范/UI模板编号体系-计划）、远端版 `.gitignore`（含 `assets/fonts/*.ttf|*.otf` 字体忽略段）。
+- 旧 1.1.0 之后远端遗留的旧引擎文件、`scripts/core/*.lua`、`deps/stb-src`、`deps/tinyxml2` 等随整树替换一并删除（本次 323 项：新增 146 / 删除 112 / 修改 65，含最新 `OrbMenuSystem.*` 重写、`Element_Shapes.cpp`、`MainPreview.*`、6 枚 256 矢量图标 `assets/images/orb/*.png`、`tools/gen_orb_icons.py`、修改记录等）。
+- 提交：commit `82580cc` "MainPreview page, game/module residue cleanup, OrbMenu rewrite"（author x9860426 <x9860426@users.noreply.github.com>）；push `94e0740..82580cc main -> main` exit 0。
+- 清理临时目录 `F:\software\_temp\plume_ui_push`、`F:\software\_temp\plume_ui_keep`。
+
+验证：
+- `git ls-remote https://github.com/x9860426/plume-ui.git refs/heads/main` → `82580cc23fc3968825b4629799aedc86fd4e56fc refs/heads/main`。
+- 提交前 clone 内 staged=323、unstaged=0；push 返回 `94e0740..82580cc main -> main`，PUSH_EXIT=0。
+
+未做 / 遗留：
+- 字体大文件仍未进 Git（同旧口径，clone 后需自备 assets/fonts）。
+- 本地 `F:\0-Plume-UI\Plume-UI+\.gitignore` 未加字体忽略段（远端 .gitignore 被保留且含该段；本地与远端该文件仍不一致，下次推送若直接覆盖需注意）。
+- 未打 tag，未改版本号（当前 1.1.0）。

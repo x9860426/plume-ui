@@ -79,7 +79,7 @@ static void mainCollectText(AppWindow* app, std::string& out) { mainpreview::col
 
 // 内置 "game" 处理器（游戏主页面 GameHome）已删除（Plume-UI 移植：启动回 "main" 主绘制页）。
 
-// 内置 "screen_demo" 处理器：Screen 底页（3 空 Area + 2 条竖分割线，Screen 系统派发绘制）→ screen/ScreenDemo.*
+// 内置 "screen_demo" 处理器：Screen 底页（3 个「共享窗」Area，spaceType = 共享窗 Space "win.debug_settings" + 2 条竖分割线，Screen 系统派发绘制）→ screen/ScreenDemo.*
 // 内置 "start"（启动页 StartPage + account/AccountPanel + LocalAccount + 文字卡片 base_*）
 // 与内置 "test"（ScreenTestHost + Space "text.test"）已彻底删除。
 
@@ -89,7 +89,7 @@ void registerBuiltinAppContents() {
     done = true;
     registerAppContent({ "main", mainInit, mainShutdown, mainResize,
                          mainUpdate, mainRender, mainCollectText });
-    // screen_demo：Screen 底页（3 空 Area + 2 条竖分割线）
+    // screen_demo：Screen 底页（3 个「共享窗」Area（共享窗 Space "win.debug_settings"）+ 2 条竖分割线）
     registerAppContent({ "screen_demo", screen::screenDemoInit, screen::screenDemoShutdown, screen::screenDemoResize,
                          screen::screenDemoUpdate, screen::screenDemoRender, screen::screenDemoCollectText });
     // P3.2 IME 中文输入测试页（手工验收入口：--content ime_test；3 个输入框 + 实时 preedit/光标状态）

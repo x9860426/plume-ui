@@ -1,0 +1,38 @@
+一句话：新增「底页 Space」（配置表驱动，id="app."+底页名 → app.main / app.ime_test / app.screen_demo）——分割区里跑一份独立 AppContent（「模拟底」= 缩小版窗口：底 + 它自己的悬浮窗层），每区独立实例，悬停/按钮/滚轮容器全部按本区坐标正常交互；screen_demo 默认 3 区改为 app.main / app.ime_test / win.debug_settings
+
+原因：用户「底画分割线，分个性区域可以画底，模拟底，和显示悬浮窗」→「能正常交互啊，停留底，停留底区域（部分按钮或滚轮容器）可以正常识别交互」→「没问题就改吧」。
+
+做法（不重写底页，复用同一份 AppContent handler）：
+- 虚拟子窗口 AppWindow::createEmbedded（不建平台窗口/设备/字体，ctx/字体/缩放照宿主，逻辑尺寸=Area.content 取整，自带一份 contentData / layerStack / winMgr / regions …）→ 复用 init/update/render/resize/shutdown。
+- 渲染平移三件套（用完复位）：RenderDevice::setVertexProjector（顶点平移）+ setPageTransform（SDF 页面逆单应平移）+ setScissorOffset（裁剪矩形平移；GL/VK setScissorRect 吃偏移）。
+- 交互：SpaceType 末尾追加 tick(Area&, void*, Input&, float dt, bool blocked)，screenUpdate 尾每帧调一次（指针派发之后）：宿主 Input 换成本地坐标 Input（click/release/wheel 由本区回调暂存 → tick 合成 MouseDown/MouseUp/MouseWheel）→ 子窗 winMgr.beginHostFrame/handleInput → content->update；blocked（悬浮窗层盖住）只推进状态并补抬起防 held 卡死。
+- 子窗自己的悬浮窗层：render 里 content->render 之后 winMgr.frame(dev, dt) 叠在底上（同一平移/裁剪作用域）。
+- 每区独立实例（SpaceType.shared=false）；懒建在 tick 里（渲染期不许动 Screen 布局护栏）。
+
+改动：
+- src/app/AppWindow.h：public + `static AppWindow* createEmbedded(AppWindow* host, const char* contentName, int w, int h);`（185）/ `static void destroyEmbedded(AppWindow* app);`（186）/ `bool isEmbedded() const`（187）/ `void setEmbeddedSize(int w, int h);`（188）/ `void setFrameDt(float dt)`（189）；private + 嵌入构造 `AppWindow(int embedId, int w, int h);`（229）+ 字段 `bool embedded_ = false; int logicW_ = 0, logicH_ = 0;`（255-256）
+- src/app/AppWindow.cpp：`AppWindow::AppWindow(int embedId, int w, int h)`（495）；`AppWindow* AppWindow::createEmbedded(...)`（503，ctx=host->ctx 后 winW/winH=w/h、appTitleBarH/safe*=0、winMgr.init、currentApp 切子窗调 hd->init）；`void AppWindow::destroyEmbedded(AppWindow*)`（533）；`void AppWindow::setEmbeddedSize(int w, int h)`（543，改 logicW_/H_ + ctx + content_->resize）；析构 embedded_ 早退（578）；`void AppWindow::logicSize(...)`（595，嵌入返回 logicW_/H_）
+- src/ui/screen/SpaceRegistry.h：SpaceType 末尾追加字段 `void (*tick)(Area&, void*, Input& in, float dt, bool blocked) = nullptr;`（49）+ 前向 `class Input;`
+- src/ui/screen/ScreenSystem.cpp：screenUpdate 尾每帧 Space tick 循环（739-744）：`if (!a.visible || !a.space || !a.space->tick) continue; a.space->tick(a, areaState(a), in, dt, floatOnTop);`
+- src/ui/screen/SpaceAppContent.cpp（新增）：
+  - `AppWindow* ensureSub(Area& a, AppContentSpaceState& st)`（69，懒建 + 尺寸同步）
+  - `void* appContentInit(Area&)`（94）/ `void appContentShutdown(Area&, void*)`（101）/ `void appContentRender(Area&, void*, RenderDevice*)`（109，平移三件套 + content render + winMgr.frame + 复位）/ `void appContentTick(Area&, void*, Input&, float, bool)`（139）
+  - `bool appContentClick(...)`（200，downPending）/ `appContentHover`（208 空）/ `bool appContentWheel(...)`（213，wheel+=ev.scroll）/ `appContentDrag`（221 空）/ `appContentRelease`（225，upPending）/ `appContentCollect`（232）
+  - `std::string appContentSpaceId(const char* contentName)`（245）= "app."+名；`void registerAppContentSpaces()`（249）：registerBuiltinAppContents + listAppContents → 每个底页登记 Space（id=internSpaceId("app."+名)、name=internSpaceId("底 · "+名)、tick=appContentTick、shared=false、幂等）
+- src/ui/screen/BuiltinSpaces.h：+ `std::string appContentSpaceId(const char* contentName);`（26）、`void registerAppContentSpaces();`（28）
+- src/ui/screen/SpaceRegistry.cpp：`registerBuiltinSpaces()` 里 `registerAppContentSpaces();`（65）
+- src/ui/screen/ScreenDemo.cpp：`buildDefaultLayout`（56-60）3 区改 `app.main` / `app.ime_test` / `win.debug_settings`；`screenDemoInit`（82）`if (!app->isEmbedded()) setPrimaryScreen(&host->scr);`；`screenDemoShutdown` 嵌入时不碰 primaryScreen/clearUndo
+- src/ui/screen/ScreenImeTest.cpp：`screenImeTestShutdown`（56）`if (!app->isEmbedded()) clearUndo();`（嵌入不碰宿主 undo 栈）  ← 该文件未做改前备份，改动仅此一行
+- src/render/RenderDevice.h：+ `void setScissorOffset(float dx, float dy)`（61）+ 字段 `float scissorOffX_ = 0.0f, scissorOffY_ = 0.0f;`（265）
+- src/render/gl/GLDevice.cpp：`GLDevice::setScissorRect`（517）x/y 加 scissorOff 再换算像素（默认 0 零影响）
+- src/render/vk/VKDevice.cpp：`VKDevice::setScissorRect`（363）同样加 scissorOff
+- tests/ui_core_test.cpp：TEST_CASE("shared space") 断言 `findSpace("app.main")` 非共享 + tick 非空 + `appContentSpaceId("main")=="app.main"` + `app.ime_test` / `app.screen_demo` 已登记
+- tools/check_rules_whitelist.txt：+ no-bare-new|src/ui/screen/SpaceAppContent.cpp（Space 私有状态由 init 工厂分配）
+- 文档：F:\0-Plume-UI\Plume-UI+\引擎模块清单.md（line12 文件表 + 新增「底页 Space」行）、D:\0-工作规范\AI共用记忆平台\规范\按需\项目\Plume-UI\引擎模块清单.md（同）、系统派发清单.md（+ 底页 Space 行）
+- 备份（改前）：F:\0-Plume-UI\备份\Plume-UI-engine-20261223-appcontent-space\（13 文件；不含 ScreenImeTest.cpp 一行守卫改动，见上）
+
+验证：
+- Release 重编 EXIT=0、0 warning；check_rules PASS（违规 0 条，白名单压掉 55 条）
+- 单测：ui_core_test 5 用例 42 断言全过（+1 条底页 Space 断言）；texttag_test 44 断言过
+- 自动冒烟：`Plume-UI.exe --content screen_demo` 拉起 8s 存活、日志有「app content space registered: app.ime_test/app.main/app.screen_demo」「[embed] content 'main' embedded window created (427x689)」「[embed] content 'ime_test' embedded window created (427x689)」，VIOLATION 0 条、无 [E]；**无画面证据（未取截图）**
+- 未肉眼验收；未编 Debug；未 commit、未 push

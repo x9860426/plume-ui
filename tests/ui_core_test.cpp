@@ -13,6 +13,7 @@
 #include "ui/Units.h"
 #include "ui/screen/Screen.h"
 #include "ui/screen/SpaceRegistry.h"
+#include "ui/screen/BuiltinSpaces.h"
 #include "ui/undo/UndoStack.h"
 #include "ui/i18n/I18n.h"
 #include "core/Log.h"
@@ -136,6 +137,64 @@ TEST_CASE("screen") {
 
     screenShutdown(scr);
     screenShutdown(loaded);
+}
+
+TEST_CASE("shared space") {
+    registerBuiltinSpaces();
+    // 共享窗 Space（配置表驱动）：debug_settings 配置带 WIN_SHARED → 自动登记 "win.debug_settings"，不共享
+    const SpaceType* sw = findSpace("win.debug_settings");
+    CHECK_OK(sw && !sw->shared && sharedWindowSpaceId("debug_settings") == "win.debug_settings",
+             "shared space: window 'debug_settings' (WIN_SHARED) auto-registers Space 'win.debug_settings'");
+    const SpaceType* ime = findSpace("ime.test");
+    CHECK_OK(ime && !ime->shared, "shared space: 'ime.test' not marked shared");
+    // 底页 Space（配置表驱动）：AppContent 注册表里每个底页 → 自动登记 "app.<底页名>"，不共享（每区一份独立模拟底）
+    const SpaceType* appMain = findSpace("app.main");
+    CHECK_OK(appMain && !appMain->shared && appMain->tick != nullptr &&
+             appContentSpaceId("main") == "app.main" &&
+             findSpace("app.ime_test") && findSpace("app.screen_demo"),
+             "shared space: AppContent registry auto-registers 'app.<content>' spaces (tick set, not shared)");
+
+    // 共享窗 Space（非共享）：两个同类型 Area 各拿独立实例（各自一份内嵌窗状态）
+    Screen scr;
+    scr.def.id = "unit_shared";
+    scr.bounds = Rect(0.0f, 0.0f, 1000.0f, 600.0f);
+    scr.scale = 1.0f;
+    const AreaId a0 = addArea(scr, 0.0f, 0.0f, 1000.0f, 600.0f, "win.debug_settings");
+    const AreaId a1 = splitArea(scr, a0, DIR_VERTICAL, 0.5f, "win.debug_settings");
+    Area* p0 = findArea(scr, a0);
+    Area* p1 = findArea(scr, a1);
+    CHECK_OK(p0 && p1 && p0->inst && p1->inst && p0->inst != p1->inst &&
+             p0->inst->refs == 1 && p1->inst->refs == 1,
+             "shared space: non-shared 'win.debug_settings' areas get independent instances (refs=1 each)");
+    screenShutdown(scr);
+
+    // 共享标记 Space（配置表驱动）：同类型 Area 共用同一实例（refs 计数），全释放后可重建
+    static const SpaceType kSharedUnit = { "unit.shared", "shared unit", nullptr, nullptr, nullptr,
+                                           nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                           nullptr, nullptr, nullptr, true };
+    registerSpace(kSharedUnit);
+    Screen scr2;
+    scr2.def.id = "unit_shared2";
+    scr2.bounds = Rect(0.0f, 0.0f, 1000.0f, 600.0f);
+    scr2.scale = 1.0f;
+    const AreaId b0 = addArea(scr2, 0.0f, 0.0f, 1000.0f, 600.0f, "unit.shared");
+    const AreaId b1 = splitArea(scr2, b0, DIR_VERTICAL, 0.5f, "unit.shared");
+    Area* q0 = findArea(scr2, b0);
+    Area* q1 = findArea(scr2, b1);
+    CHECK_OK(q0 && q1 && q0->inst && q0->inst == q1->inst && q0->inst->shared && q0->inst->refs == 2,
+             "shared space: marked-shared type shares one instance (refs=2)");
+    screenShutdown(scr2);
+
+    // 全释放后再建 → 走新实例（旧实例 refs 归零已 shutdown 并摘表）
+    Screen scr3;
+    scr3.def.id = "unit_shared3";
+    scr3.bounds = Rect(0.0f, 0.0f, 1000.0f, 600.0f);
+    scr3.scale = 1.0f;
+    const AreaId c0 = addArea(scr3, 0.0f, 0.0f, 1000.0f, 600.0f, "unit.shared");
+    Area* r0 = findArea(scr3, c0);
+    CHECK_OK(r0 && r0->inst && r0->inst->shared && r0->inst->refs == 1,
+             "shared space: recreated after shutdown refs=1");
+    screenShutdown(scr3);
 }
 
 TEST_CASE("undo") {

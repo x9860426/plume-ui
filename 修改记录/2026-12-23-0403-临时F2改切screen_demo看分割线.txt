@@ -1,0 +1,17 @@
+一句话：临时把 F2 从「调试设置窗」改成切底页 screen_demo（有 2 条分割线 + 3 个调试页区域）：在 screen_demo → 回 main；否则 → 进 screen_demo。用完换回原绑定即可
+
+原因：用户口径（2026-12-23）：临时改 F2 调试，看看那个分割线。
+
+改动：
+- src/ui/win/UiHotkeys.cpp · buildUiKeyTable：F2（291）绑定临时改为 currentApp()->requestContentSwitch(当前是 screen_demo ? "main" : "screen_demo")；
+  日志 `ui hotkey: F2 temp switch content -> ...`；原 toggleWindow("debug_settings", ...) 注释保留在下一行（恢复时换回）
+  说明：debug_settings 窗不在 F2 打开（临时）；其他入口不变
+
+验证：
+- Release 重编 EXIT=0，0 warning；check_rules PASS（违规 0 条）
+- 默认启动 4 秒 alive=True responding=True、无 [E]/[VIOLATION]、无 crash.log
+- 启动日志 keyrouter 行已显示新绑定：`[A 全局 ] key=291 reason=临时：F2 切底页 screen_demo（看分割线）↔ main`
+- 未按 F2 实测切换（未肉眼验收）；未编 Debug；未 commit、未 push
+
+遗留：
+- 临时绑定；调试设置窗（debug_settings）暂时没有热键入口

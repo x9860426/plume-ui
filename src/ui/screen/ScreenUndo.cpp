@@ -5,6 +5,7 @@
 // ============================================================
 #include "ScreenUndo.h"
 #include "../undo/UndoStack.h"
+#include "../win/UiEngineContext.h"   // appEmbedded()：嵌入子窗（模拟底）不碰宿主那份全局撤销栈
 #include "../../core/Log.h"
 #include <memory>
 #include <string>
@@ -147,6 +148,8 @@ bool undoSetSplitRatio(Screen& scr, int splitId, float ratio) {
 }
 
 void clearUndo() {
+    // 系统护栏：嵌入子窗（「模拟底」）的宿主销毁不清全局撤销栈——那是真窗口那份的
+    if (appEmbedded()) return;
     undo::svc().clear();
 }
 

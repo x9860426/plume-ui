@@ -1,0 +1,36 @@
+一句话：修「调试空间区」两个 bug——① 共享标记导致调分割线全区联动、沙盘交互串 → 「debug」Space 不共享，每区一份独立内嵌调试设置窗；② LayerGraphSystem 右侧 chrome 快照（刷/归/缩放滑条）原本全进程单份被最后渲染的区覆盖 → 改成按 win.id 各存一份；另补内嵌窗的沙盘滚轮派发
+
+原因：用户反馈「分割线，我调节怎么其他分割区域也同步，切沙盘无法交互，乱七八糟的你怎么写的代码」。
+根因：
+- debug Space 之前标 shared=true：screen_demo 的多个分割区共用同一个内嵌 WindowInstance / 同一 win.id →
+  几何与 g_regions / g_sandboxes 状态（viewRect）被最后一个渲染的区覆盖 → 拖分割线时各区互串、沙盘命中错位点不动。
+- LayerGraphSystem 的 lastId_/lastView_/lastMin_/lastMax_ 是单份成员（原设计只有 F2 一个层级图窗）→ 多区同帧各画一张时只剩最后一个区的快照，
+  其它区的 刷/归/滑条 命中用错矩形。
+- 内嵌窗不在 LayerStack → WindowManager::onWheel 不会兜底 g_sandboxes.handleWheel，区里沙盘滚轮无反应。
+
+改动（需求：显示 F2 打开的「调试」设置窗内容，不重写悬浮窗）：
+- src/ui/screen/Screen.h · 追加声明 `int screenAllocEmbedWinId();`（line 66 附近，screenShareLog 行后）
+- src/ui/screen/ScreenShare.cpp：ScreenService 加 `int nextEmbedWinId = 900000;`（line 31）；新函数 `int screenAllocEmbedWinId()`（line 325）——Space 内嵌 WindowInstance 的内部窗口号（避开 LayerStack 实例 id）
+- src/ui/screen/SpaceDebug.cpp（重写内容，仍名 kSpaceDebug / "debug"）：
+  - `DebugSpaceState{ WindowInstance win; }` 内嵌一个不进 LayerStack 的 WindowInstance；`syncGeom(st,a)` 每次调用前把 win.x/y/w/h 对齐当前 a.content（屏幕绝对坐标）
+  - `void* debugSpaceInit(Area& a)`（line 49）：`win.id = screenAllocEmbedWinId()`、`win.configIndex = FindWindowConfigIndex("debug_settings")`
+  - `void debugSpaceRender(Area&, void*, RenderDevice*)`（70）→ `renderDebugSettings(dev, st->win, 1.0f)`
+    `bool debugSpaceClick(...)`（77）→ `clickDebugSettings(st->win, ev.pos)`；hover（84）/drag（91）/release（98）同名 handler
+    `bool debugSpaceWheel(...)`（105）→ `wheelDebugSettings(...)`，返回 false 且页 0 时补 `g_sandboxes.handleWheel(st->win, ev.pos, ev.scroll, false, false)`（内嵌窗不进 onWheel 的兜底）
+    `void debugSpaceShutdown(...)`（58）：currentApp() 非空时 `g_regions.removeWindow(win.id)` + `g_sandboxes.removeWindow(win.id)`（headless 单测无 ctx 跳过）
+  - `const SpaceType kSpaceDebug`（123）末尾 shared = **false**（不共享：每区独立实例、独立窗口号、独立状态/沙盘）
+  - 复用 F2 调试设置窗同一套 handler 声明：WinHandlers.h:86-91（renderDebugSettings/clickDebugSettings/hoverDebugSettings/dragDebugSettings/releaseDebugSettings/wheelDebugSettings），未重写任何绘制
+- src/ui/win/LayerGraphSystem.h：成员 `lastId_/lastView_/lastMin_/lastMax_` 改为 `struct ChromeSnap{int winId; std::string id; Rect viewRect; float minZoom,maxZoom;}` + `std::vector<ChromeSnap> chrome_;` + `ChromeSnap* chromeOf(int winId);`（按 win.id 各存一份）
+- src/ui/win/LayerGraphSystem.cpp：
+  - `void LayerGraphSystem::drawZoomChrome(RenderDevice* dev, WindowInstance& win, const SandboxHandle& h, const LayerGraphRequest& req, float alpha)`（669）：渲染快照写/更新 chrome_ 中本 win.id 那一条
+  - `LayerGraphSystem::ChromeSnap* LayerGraphSystem::chromeOf(int winId)`（734，新）
+  - `bool LayerGraphSystem::handlePress(WindowInstance& win, const Vec2& m)`（739）：刷/归/滑条命中改用本窗口快照（无快照返回 false；刷清本窗口 min/max 槽；归位 resetView(win, cs->id)）
+  - `void LayerGraphSystem::applyZoomFromY(WindowInstance& win, float screenY)`（775）：用本窗口快照 viewRect/min/max/id
+- tests/ui_core_test.cpp · TEST_CASE("shared space")：改为断言 debug 已不共享（同类型两区拿独立实例 refs=1 each）；共享路径用本地 `SpaceType kSharedUnit`（shared=true）验 refs=2 与释放后重建 refs=1
+- src/ui/screen/BuiltinSpaces.h 注释同步；文档同步：F:\0-Plume-UI\Plume-UI+\引擎模块清单.md（line 42）、D:\0-工作规范\AI共用记忆平台\规范\按需\项目\Plume-UI\引擎模块清单.md（line 40）、系统派发清单.md（line 20）
+
+验证：
+- Release 重编 EXIT=0、0 warning；check_rules PASS（违规 0 条，白名单压掉 52 条）
+- 单测：ui_core_test 5 用例 41 断言全过（含 shared space 改后断言）；texttag_test 44 断言过
+- 自动冒烟：本机自动化拉起 Plume-UI.exe 仍停在启动第 43 行（连默认 main 页也一样，进程 alive、无 [E]、无 crash.log、未到 --content 1.5s 切页 tick——环境/窗口遮挡问题），**未取得运行时画面证据**
+- 未肉眼验收；未编 Debug；未 commit、未 push

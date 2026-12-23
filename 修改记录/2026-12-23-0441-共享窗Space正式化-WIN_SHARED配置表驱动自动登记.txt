@@ -1,0 +1,36 @@
+一句话：把「调试 Space」从演示变成正式机制——悬浮窗注册（WindowConfig.WIN_SHARED）标了共享的窗，屏幕系统按配置表自动登记共享窗 Space（id="win."+配置id），任何 Area / 分割区 spaceType 填它即显示该窗内容（每区一份独立内嵌实例、各自交互）；删掉演示用的 SpaceDebug.cpp / "debug" Space
+
+原因：用户确认「注册底或悬浮窗时候如果开启了共享是不是可以现在这样」→「要，意思是现在是演示」。
+做法：同源不同实例（不共享 SpaceInstance）：内嵌一份不进 LayerStack 的 WindowInstance，转调该窗 HandlerRegistry 同一套 handler（不重写悬浮窗），几何每次对齐 Area.content；每区独立窗口号（screenAllocEmbedWinId）→ 状态/几何/沙盘各自独立。
+
+改动：
+- src/ui/win/WindowConfig.h：WindowFlags 追加 `WIN_SHARED = 1ULL << 27`（line 99，共享窗：注册时屏幕系统自动登记 Space "win."+配置id）；`debug_settings` 配置 flags 加 `WIN_SHARED`（line 307-309）→ 自动得到 Space "win.debug_settings"
+- src/ui/screen/BuiltinSpaces.h：删 kSpaceDebug extern；加声明 `std::string sharedWindowSpaceId(const char* cfgId);`、`void registerSharedWindowSpaces();`
+- src/ui/screen/SpaceRegistry.h：加声明 `const char* internSpaceId(const std::string& id);`（生成型 id 长存指针）
+- src/ui/screen/SpaceRegistry.cpp：`spaceIdStore()`（line 19，file 已白名单 no-static-var）+ `const char* internSpaceId(const std::string& id)`（line 26，std::deque 长存）；`void registerBuiltinSpaces()`（line 59）：`if(!findSpace(kSpaceImeTest.id)) REGISTER_SPACE(kSpaceImeTest); registerSharedWindowSpaces();`
+- src/ui/screen/SpaceSharedWin.cpp（新增，取代 SpaceDebug.cpp；通用，无 if(id==) 分派）：
+  - `constexpr const char* kSharedWinPrefix = "win.";`；`std::string sharedWindowSpaceId(const char* cfgId)`（153）
+  - `int cfgIndexFromSpaceId(const std::string& spaceId)`（56）：剥 "win." 前缀 → FindWindowConfigIndex
+  - `const WinHandler* handlerOf(const WindowInstance& win)`（63）：cfg->handlerName → g_handlers.find
+  - `void* sharedWinInit(Area& a)`（69）：`win.id = screenAllocEmbedWinId()`、`win.configIndex = cfgIndexFromSpaceId(a.spaceType)`
+  - `void sharedWinShutdown(Area&, void*)`（78）：currentApp() 时 g_regions.removeWindow / g_sandboxes.removeWindow + delete
+  - `void sharedWinRender(Area&, void*, RenderDevice*)`（90）/ `bool sharedWinClick(...)`（98）/ `void sharedWinHover(...)`（106）/ `drag`（114）/ `release`（122）/ `bool sharedWinWheel(...)`（130）/ `void sharedWinCollect(Area&, void*, std::string&)`（142）：
+    每次 syncGeom(win 几何 = Area.content) 后转调 handler 的 render/click/hover/drag/release/wheel；
+    wheel 顺序同 WindowManager::onWheel：handler.wheel → g_regions.handleWheel → g_sandboxes.handleWheel(false,false)
+  - `void registerSharedWindowSpaces()`（157）：扫 WINDOW_CONFIGS + g_dynamicConfigs；flags 带 WIN_SHARED → `id=internSpaceId(sharedWindowSpaceId(cfg.id))`、name=cfg.title、回调如上、`shared=false` → registerSpace（幂等：findSpace(id) 已存在跳过），日志 `[screen] shared window space registered: 'win.debug_settings' (window config 'debug_settings', handler 'handler_debug_settings')`
+  - 未做（注释里写明）：窗框/标题栏拖动改尺寸、handler.update、键盘焦点链——面向无标题栏自绘内容窗
+- src/ui/screen/SpaceDebug.cpp：删除（演示版 "debug" Space 退役）
+- src/ui/screen/ScreenDemo.cpp：`void buildDefaultLayout(Screen& scr)`（50）spaceType 由 "debug" 改为 `sharedWindowSpaceId("debug_settings")`（53）；日志（73-75）改 shared-window space
+- src/app/AppContent.cpp：注释两处（82/92）「调试页 Area」→「共享窗 Area（共享窗 Space "win.debug_settings"）」
+- tests/ui_core_test.cpp：+`#include "ui/screen/BuiltinSpaces.h"`；TEST_CASE("shared space") 断言：`findSpace("win.debug_settings")` 存在且非共享、`sharedWindowSpaceId("debug_settings")=="win.debug_settings"`；两区填 "win.debug_settings" 拿独立实例 refs=1 each；unit.shared（shared=true）共享路径原断言保留
+- tools/check_rules_whitelist.txt：末条 SpaceDebug.cpp 的 no-bare-new 换成 SpaceSharedWin.cpp（理由同）
+- 文档同步：F:\0-Plume-UI\Plume-UI+\引擎模块清单.md（line 12 文件表、line 42 行）、D:\0-工作规范\AI共用记忆平台\规范\按需\项目\Plume-UI\引擎模块清单.md（line 12、line 40）、系统派发清单.md（line 20 页面骨架行）
+- 备份（改前）：F:\0-Plume-UI\备份\Plume-UI-engine-20261223-shared-win-space\（src/ui/screen、src/ui/win、tests、tools、引擎模块清单.md、AppContent.cpp）
+
+「底」页（AppContent）说明：AppContentHandler 回调签名是 (AppWindow*, …)，没有 AppWindow 就没法把底页内容嵌进 Area，本轮机置只对悬浮窗（WindowConfig WIN_SHARED）生效；底页要共享需要另做适配器，未改。
+
+验证：
+- Release 重编 EXIT=0、0 warning；check_rules PASS（违规 0 条，白名单压掉 53 条）
+- 单测：ui_core_test 5 用例 41 断言全过（含 "win.debug_settings" 自动登记断言）；texttag_test 44 断言过
+- 自动冒烟：本机自动化拉起 Plume-UI.exe 仍停在启动 43 行（连默认 main 页一样、进程 alive、无 [E]、无 crash.log、未跑到 --content 切页 tick——环境窗口遮挡所致），**无运行时画面证据**
+- 未肉眼验收；未编 Debug；未 commit、未 push

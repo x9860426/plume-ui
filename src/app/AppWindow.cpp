@@ -91,6 +91,37 @@ bool appSuspendWindows() {
     return a ? !a->allowSuspendWindows() : false;
 }
 
+// 当前应用是否嵌入子窗口（分割区「模拟底」，AppWindow::createEmbedded）：
+// 供 UI 引擎层（WindowManager 等）判断「虚拟屏不是边界限制」——不按 Area 尺寸 clamp 窗口
+bool appEmbedded() {
+    AppWindow* a = AppManager::current();
+    if (!a) a = AppManager::first();
+    return a && a->isEmbedded();
+}
+
+// 嵌入子窗（模拟底）里 openWindow：直接转给宿主窗口那套悬浮窗层 —— 不搞嵌套，
+// 开出来就是真悬浮窗（全窗居中 / 最上层 / 自由拖动 / 宿主输入路由）。
+// 返回 -1 = 非嵌入子窗 / 无宿主（调用方回落自己的 layerStack）。
+int appEmbeddedOpenWindow(const char* configId) {
+    AppWindow* a = AppManager::current();
+    if (!a || !a->isEmbedded() || !a->embedHost()) return -1;
+    AppWindow* host = a->embedHost();
+    AppManager::setCurrent(host);
+    const int id = host->winMgr.openWindow(configId);
+    AppManager::setCurrent(a);
+    return id;
+}
+
+int appEmbeddedOpenWarning(const char* title, const char* msg) {
+    AppWindow* a = AppManager::current();
+    if (!a || !a->isEmbedded() || !a->embedHost()) return -1;
+    AppWindow* host = a->embedHost();
+    AppManager::setCurrent(host);
+    const int id = host->winMgr.openWarning(title, msg);
+    AppManager::setCurrent(a);
+    return id;
+}
+
 bool appBackendIsVulkan() {
     AppWindow* a = AppManager::current();
     if (!a) a = AppManager::first();
@@ -488,6 +519,72 @@ AppWindow::AppWindow(int id, int w, int h, const char* title, Backend backend,
     window_->setHitTest([this](int cx, int cy) { return appChromeHitTest(cx, cy); });
 }
 
+// ============================================================
+// 嵌入子窗口（「模拟底」：分割区 Space 里跑一份独立 AppContent）
+// 见 AppWindow.h 注释 / ui/screen/SpaceAppContent.cpp
+// ============================================================
+AppWindow::AppWindow(int embedId, int w, int h)
+    : id_(embedId), backend_(Backend::OpenGL), embedded_(true),
+      logicW_(w > 0 ? w : 1), logicH_(h > 0 ? h : 1) {
+    appStartTime_ = std::chrono::steady_clock::now();
+    ctx.winW = logicW_;
+    ctx.winH = logicH_;
+}
+
+AppWindow* AppWindow::createEmbedded(AppWindow* host, const char* contentName, int w, int h) {
+    if (!host || !contentName || !*contentName) return nullptr;
+    registerBuiltinAppContents();
+    const AppContentHandler* hd = findAppContent(contentName);
+    if (!hd || !hd->init) {
+        UI_LOG_WARN("[embed] content '%s' not registered", contentName);
+        return nullptr;
+    }
+    AppWindow* app = new AppWindow(0, w, h);
+    app->backend_ = host->backend_;
+    app->embedHost_ = host;   // 宿主：子窗里 openWindow 直接开在宿主那层（真悬浮窗，不嵌套）
+    // 视觉参数 / 字体指针（ctx.font 等）/ 缩放等级照宿主（同一份 UI 观感）；
+    // 画布逻辑尺寸 = 区域大小；顶栏占位与安全区归零（区域里没有宿主窗框，整块都是内容区）。
+    app->ctx = host->ctx;
+    app->ctx.winW = app->logicW_;
+    app->ctx.winH = app->logicH_;
+    app->ctx.appTitleBarH = 0.0f;
+    app->ctx.safeL = app->ctx.safeT = app->ctx.safeR = app->ctx.safeB = 0.0f;
+    app->ctx.clampWindows = false;   // 虚拟屏不是边界限制：WindowManager/LayerStack 不按 Area 尺寸夹窗/缩窗
+    app->content_ = hd;
+    app->contentData_ = nullptr;
+    app->winMgr.init();
+    // 内容 init 期间 currentApp 指向子窗（g_uiCtx / g_layerStack 等宏走子窗自己的那套）
+    AppWindow* prev = AppManager::current();
+    AppManager::setCurrent(app);
+    hd->init(app);
+    AppManager::setCurrent(prev);
+    UI_LOG_INFO("[embed] content '%s' embedded window created (%dx%d)",
+                contentName, app->logicW_, app->logicH_);
+    return app;
+}
+
+void AppWindow::destroyEmbedded(AppWindow* app) {
+    if (!app || !app->embedded_) return;
+    AppWindow* prev = AppManager::current();
+    AppManager::setCurrent(app);
+    if (app->content_ && app->content_->shutdown && app->contentData_) app->content_->shutdown(app);
+    app->contentData_ = nullptr;
+    AppManager::setCurrent(prev);
+    delete app;   // embedded_ 分支析构只做收尾，不碰设备 / 平台窗口
+}
+
+void AppWindow::setEmbeddedSize(int w, int h) {
+    if (!embedded_) return;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (w == logicW_ && h == logicH_) return;
+    logicW_ = w;
+    logicH_ = h;
+    ctx.winW = w;
+    ctx.winH = h;
+    if (content_ && content_->resize) content_->resize(this, w, h);
+}
+
 void AppWindow::requestExitOrClose() {
     // X按钮关闭：1次打开退出确认窗，2次强制关闭
     // 自绘标题栏X和GLFW窗口X共用此逻辑（参考 UI参考 main.cpp L674-712）
@@ -508,8 +605,10 @@ AppWindow::~AppWindow() {
     // dev_->destroyTexture，设备必须存活且上下文 current——旧序
     // device 先死导致 Font 持悬空 dev_ 虚调用，堆布局变化后崩溃）
     // → 设备释放（GL 资源归属本应用上下文）→ 平台窗口（上下文载体最后死）
+    // 嵌入子窗口（embedded_）：无平台窗口/设备/字体，只剩内容视图要 shutdown。
     if (content_ && content_->shutdown && contentData_) content_->shutdown(this);
     contentData_ = nullptr;
+    if (embedded_) return;
     if (backend_ == Backend::OpenGL && window_ && window_->valid())
         glfwMakeContextCurrent(window_->handle());
     font_.reset(); smallFont_.reset(); bigFont_.reset();
@@ -529,6 +628,12 @@ AppWindow::~AppWindow() {
 void AppWindow::logicSize(int& lw, int& lh) const {
     // 画质只改「光栅像素尺寸」，不改布局逻辑坐标系：UI 元素位置、字号、
     // 命中测试、游戏底图铺满的画布尺寸全部恒定，选档前后视觉尺寸不变。
+    // 嵌入子窗口：逻辑尺寸 = 区域给的 w×h（无平台窗口可读）。
+    if (embedded_) {
+        lw = (logicW_ > 0) ? logicW_ : 1;
+        lh = (logicH_ > 0) ? logicH_ : 1;
+        return;
+    }
     lw = window_->width();
     lh = window_->height();
 }

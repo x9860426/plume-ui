@@ -1,0 +1,36 @@
+一句话：按规范整理「底页 Space / 嵌入子窗」这一摊——系统文件里的「是否嵌入」业务特判改成 UiContext 数据字段 + 注入接口；业务里 isEmbedded 判断收进系统护栏；SpaceAppContent 拆 helper + RAII；三份文档行改成现状
+
+整理项（行为不变）：
+1) WindowManager / LayerStack 去业务特判（红线5）：
+   - UiContext.h 末尾追加 `bool clampWindows = true;`（WindowManager 拖窗/缩放、LayerStack 建窗 clamp 读）
+   - AppWindow::createEmbedded 里 `app->ctx.clampWindows = false;`（「虚拟屏不是边界限制」知识收在造子窗这一处）
+   - WindowManager::applyWindowMove → `if (g_uiCtx.clampWindows) {...}`；MODE_RESIZE → `maxW/maxH = g_uiCtx.clampWindows ? ... : 1e6`
+   - LayerStack::placeWindow（ANCHOR_FREE 分支 + 末尾 clampWindowToScreen）→ `if (g_uiCtx.clampWindows)`
+   - WindowManager::openWindow/openWarning 不再先判 appEmbedded()：直接调注入接口 `appEmbeddedOpenWindow/openWarning`（返回 -1 = 非嵌入 → 走自己 layerStack）
+2) 业务不判断嵌入：ScreenDemo / ScreenImeTest 去掉 `if (!app->isEmbedded())` → 收进系统护栏：
+   - ScreenShare.cpp `setPrimaryScreen` 开头 `if (appEmbedded()) return;`（嵌入子窗的 Screen 不登记主屏）
+   - ScreenUndo.cpp `clearUndo` 开头 `if (appEmbedded()) return;`（嵌入子窗不清宿主全局撤销栈）
+3) SpaceAppContent.cpp 拆整：
+   - `SubScope` RAII（切 currentApp=子窗，离开还原；替换 4 处手写 prev/setCurrent/restore）
+   - `feedMouse/feedWheel/feedTouchPan/feedChars` 4 个合成事件 helper（替换 10 余处重复 Event 填字段块）
+   - `applyHostInput(Area&, AppContentSpaceState&, AppWindow*, const Input&, bool blocked)` 从 tick 里提出来（tick 只剩 15 行）
+   - 删空实现回调 appContentHover / appContentDrag（SpaceType 留空即不派发，ScreenSystem 调用点原本就有 null 判断）
+   - 删 init 里多余 `st->w=0; st->h=0;`
+4) 文档改现状：项目根 引擎模块清单.md、D: 引擎模块清单.md、D: 系统派发清单.md 的「底页 Space」行重写（不再写「自己的悬浮窗层」；写清 tick 透传 / openWindow 转宿主 / ctx.clampWindows / 系统护栏；写明不重写底页、不在 WindowManager/LayerStack 写特判）
+
+改动文件：
+- src/ui/win/UiContext.h（+clampWindows 末尾字段）
+- src/ui/win/WindowManager.cpp（applyWindowMove / MODE_RESIZE 读 ctx.clampWindows；openWindow/openWarning 直调注入接口）
+- src/ui/win/LayerStack.cpp（placeWindow 两处读 ctx.clampWindows）
+- src/app/AppWindow.cpp（createEmbedded 置 ctx.clampWindows=false）
+- src/ui/screen/ScreenShare.cpp（setPrimaryScreen 嵌入护栏 + include UiEngineContext.h）
+- src/ui/screen/ScreenUndo.cpp（clearUndo 嵌入护栏 + include UiEngineContext.h）
+- src/ui/screen/ScreenDemo.cpp（去 isEmbedded 判断/注释改现状）
+- src/ui/screen/ScreenImeTest.cpp（去 isEmbedded 判断）
+- src/ui/screen/SpaceAppContent.cpp（SubScope + feed* helpers + applyHostInput + 删空回调）
+- 引擎模块清单.md ×2、系统派发清单.md（底页 Space 行重写）
+
+验证：Release 重编 EXIT=0、0 warning；check_rules PASS（违规 0，白名单 55）；ui_core_test 42 断言过；texttag 44 断言过；冒烟 --content screen_demo 存活 8s、VIOLATION 0、embed main/ime_test 照常创建
+备份：F:\0-Plume-UI\备份\Plume-UI-engine-20261223-appcontent-tidy\
+未肉眼验收；未编 Debug；未 commit 未 push
+补充（继续检查）：WindowManager 1.0e6f → 命名常量 kResizeNoLimit（文件顶）; SpaceAppContent kAppPrefix 改 char[] + kAppPrefixLen=sizeof-1（无字面长度 4）; 12-参数速查.md 补 clampWindows 行; 系统派发清单 内置 Space 一句指向底页 Space 行。重编 EXIT=0 0 warning；check_rules PASS；ui_core_test 42 断言过；冒烟存活 VIOLATION 0。

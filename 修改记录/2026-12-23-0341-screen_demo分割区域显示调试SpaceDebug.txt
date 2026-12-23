@@ -1,0 +1,33 @@
+一句话：screen_demo 的分割区域默认显示「调试」页（新增 Space "debug"）；页体复用调试窗同一份绘制，每个 Area 一份独立页签状态（可各自切 性能/状态/输入/日志/违规）
+
+原因：用户口径（2026-12-23 探讨）：分割区域要能显示调试页 → 多份/多区各自不同状态、可交互对比；先用 screen_demo 做测试（暂无其他页面类型，不做切换入口）。
+
+改动：
+- 新增 src/ui/screen/SpaceDebug.cpp：SpaceType kSpaceDebug（"debug"，显示名「调试」）
+  · init/shutdown → DebugSpaceState{tabSel, hoverTab}（每个 Area 独立一份）
+  · render：顶部 5 页签（wctl::drawWindowTabItem，同调试窗）+ 内容底板（bg3@200 圆角 6*scale）+ dbg::drawPageBody(...)
+  · click：命中页签切 tabSel（日志 [screen] debug space: area=%d tab=%d (%s)）；hover：更新 hoverTab；collectText：输出页签名
+- 新增 src/ui/win/DebugPageShared.h：声明 dbg::drawPageBody(dev, page, clipX, clipY, contentW, scrollY, alpha, winCount)
+- src/ui/win/Basic_Debug.cpp：页体绘制收编为 dbg::drawPageBody 唯一实现（原 dbgPagePerf/State/Input/Logs/Violations 的绘制段搬入）；
+  原 5 个函数改薄壳：调 drawPageBody + g_regions.end（各页 contentH 口径不变）；+ #include "DebugPageShared.h"
+- src/ui/screen/BuiltinSpaces.h：+ extern kSpaceDebug
+- src/ui/screen/SpaceRegistry.cpp：registerBuiltinSpaces 幂等判断改两 Space 都查；REGISTER_SPACE(kSpaceDebug)
+- src/ui/screen/ScreenDemo.cpp：buildDefaultLayout 三个 Area spaceType "" → "debug"（菜单拆分继承目标区域 type → 新拆区域同样显示调试）；
+  注释/日志 "blank areas" → "debug spaces"
+- src/app/AppContent.cpp：screen_demo 注释同步（3 空 Area → 3 个「调试」页 Area）
+- tools/check_rules_whitelist.txt：+1 条 no-bare-new|src/ui/screen/SpaceDebug.cpp（Space 私有状态 init/shutdown 工厂，§6）
+- 文档：项目根 + 平台 引擎模块清单.md（Screen 骨架文件列表 / 内置 Space 行改成当前现状 + debug 说明）；平台 系统派发清单.md 页面骨架行补内置 Space 一句
+
+验证：
+- Release 重编 EXIT=0（0 error、本工程 0 warning）；check_rules PASS（违规 0 条，白名单压掉 50 条）
+- ui_core_test：4 用例 36 断言全过；texttag_test：44 断言全过
+- 冒烟：`--content screen_demo` 5 秒 alive=True responding=True、无 [E]、无 [VIOLATION]、无 crash.log；
+  日志 `[screen] demo ready: areas=3 splits=2 (2 system splitters, debug spaces)`
+  `--content screen_demo --screensplit 2`：`screensplit: primary area0 split -> 3 (debug)`，4 个 area 全为 `type=debug instance=1..4 refs=1`
+- 默认启动 4 秒 alive=True responding=True、无 [E]、无 crash.log
+- 未肉眼验收；未编译 Debug（默认不编）；未 commit、未 push
+
+遗留：
+- 区域里目前只有「调试」页（无页面切换入口；待有其他页面类型再补）
+- SpaceDebug 未接滚动（页面超高只画可见部分；调试悬浮窗仍走 RegionSystem 滚动）
+- 调试页签未接 Tab 焦点链（focus 收集暂未做）

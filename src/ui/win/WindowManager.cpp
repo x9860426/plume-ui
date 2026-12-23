@@ -26,6 +26,8 @@ static constexpr float BALL_DRAG_THRESHOLD = 6.0f;
 
 // 长按时长（秒）：按住不动到这么久就派发一次。手感常量，只此一处
 static constexpr double kLongPressSec = 0.5;
+// 嵌入子窗（clampWindows=false）缩放时的「不封顶」上限（够大即可，不做边界夹取）
+static constexpr float kResizeNoLimit = 1.0e6f;
 
 void WindowManager::init() {
     RegisterAllWindowHandlers();  // UI 引擎通用处理器
@@ -42,10 +44,16 @@ void WindowManager::beginHostFrame() {
 }
 
 int WindowManager::openWindow(const char* configId) {
+    // 嵌入子窗（模拟底）里开的悬浮窗 → 应用层注入接口转宿主窗口那层（真悬浮窗：全窗居中/最上层/自由拖，
+    // 不嵌套）；返回 -1 = 非嵌入子窗 → 走本应用自己的 layerStack
+    const int hid = appEmbeddedOpenWindow(configId);
+    if (hid >= 0) return hid;
     return g_layerStack.createWindow(configId);
 }
 
 int WindowManager::openWarning(const char* title, const char* msg) {
+    const int hid = appEmbeddedOpenWarning(title, msg);   // 嵌入子窗：警告窗同样转宿主那层
+    if (hid >= 0) return hid;
     int id = g_layerStack.createWindow("warning");
     if (WindowInstance* w = g_layerStack.findWindow(id)) {
         if (title) w->warningTitle = title;
@@ -384,9 +392,13 @@ void WindowManager::applyWindowMove(WindowInstance& win, float nx, float ny) {
     if (!win.isDraggable() || win.fixedSize) return;
     win.x = nx;
     win.y = ny;
-    const float hh = win.collapsed ? wbtn::titleBarHeight(win) : win.h;
-    win.x = std::max(0.0f, std::min(win.x, (float)g_uiCtx.winW - win.w));
-    win.y = std::max(0.0f, std::min(win.y, (float)g_uiCtx.winH - hh));
+    // 屏幕边界夹取（总开关 = g_uiCtx.clampWindows）：嵌入子窗「模拟底」置 false —— 虚拟屏不是
+    // 边界限制，窗口跟指针自由移动（显示由所属 Area 裁剪；rel 照写）。
+    if (g_uiCtx.clampWindows) {
+        const float hh = win.collapsed ? wbtn::titleBarHeight(win) : win.h;
+        win.x = std::max(0.0f, std::min(win.x, (float)g_uiCtx.winW - win.w));
+        win.y = std::max(0.0f, std::min(win.y, (float)g_uiCtx.winH - hh));
+    }
     win.syncRel((float)g_uiCtx.winW, (float)g_uiCtx.winH);
 }
 
@@ -559,9 +571,9 @@ void WindowManager::onMouseMove(const Vec2& m, bool anyButtonDown) {
             float minW = cfg ? cfg->minW * g_uiCtx.scale : 100.0f;
             float minH = cfg ? cfg->minH * g_uiCtx.scale : 80.0f;
             // 尺寸上限：右/下不得超出屏幕（悬浮窗大小不能超过屏幕），
-            // 极小屏兜底仍保配置最小尺寸
-            float maxW = (float)g_uiCtx.winW - w->x;
-            float maxH = (float)g_uiCtx.winH - w->y;
+            // 极小屏兜底仍保配置最小尺寸；嵌入子窗（clampWindows=false）不封顶
+            float maxW = g_uiCtx.clampWindows ? (float)g_uiCtx.winW - w->x : kResizeNoLimit;
+            float maxH = g_uiCtx.clampWindows ? (float)g_uiCtx.winH - w->y : kResizeNoLimit;
             w->w = std::max(minW, std::min(m.x - w->x + offX_, maxW));
             w->h = std::max(minH, std::min(m.y - w->y + offY_, maxH));
             break;

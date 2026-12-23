@@ -362,7 +362,8 @@ void VKDevice::setPixelSize(int w, int h) {
 
 void VKDevice::setScissorRect(int x, int y, int w, int h) {
     // 批量延迟：仅记录当前状态，present 录制时按 Cmd 快照生效
-    scCur_ = {x, y, w, h};
+    // 嵌入子窗口：裁剪矩形按 scissorOffset 平移到区域内的屏幕坐标（默认 0 零影响）
+    scCur_ = {(int)((float)x + scissorOffX_), (int)((float)y + scissorOffY_), w, h};
     scOn_ = true;
 }
 

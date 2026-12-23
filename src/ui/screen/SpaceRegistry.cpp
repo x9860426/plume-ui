@@ -3,6 +3,7 @@
 #include "BuiltinSpaces.h"
 #include "../diag/ViolationSystem.h"
 #include <cstring>
+#include <deque>
 
 namespace ui {
 namespace screen {
@@ -14,7 +15,18 @@ std::vector<SpaceType>& spaceTable() {
     return reg;
 }
 
+// 生成型 Space id 字符串长存区（deque：push_back 不失效已有元素引用 → c_str 指针长期有效）
+std::deque<std::string>& spaceIdStore() {
+    static std::deque<std::string> store;
+    return store;
+}
+
 } // namespace
+
+const char* internSpaceId(const std::string& id) {
+    spaceIdStore().push_back(id);
+    return spaceIdStore().back().c_str();
+}
 
 void registerSpace(const SpaceType& type) {
     if (!type.id || !type.id[0]) {
@@ -46,8 +58,11 @@ std::vector<std::string> listSpaceIds() {
 
 void registerBuiltinSpaces() {
     // 幂等：已登记过就不再重复（不另存 static 布尔，直接问注册表）
-    if (findSpace(kSpaceImeTest.id)) return;
-    REGISTER_SPACE(kSpaceImeTest);
+    if (!findSpace(kSpaceImeTest.id)) REGISTER_SPACE(kSpaceImeTest);
+    // 共享窗 Space（配置表驱动）：窗配置标了 WIN_SHARED → 自动登记 id "win.<配置id>" 的 Space（幂等，可重跑）
+    registerSharedWindowSpaces();
+    // 底页 Space（配置表驱动）：AppContent 注册表里的每个底页 → 自动登记 id "app.<底页名>" 的 Space（幂等，可重跑）
+    registerAppContentSpaces();
 }
 
 } // namespace screen
