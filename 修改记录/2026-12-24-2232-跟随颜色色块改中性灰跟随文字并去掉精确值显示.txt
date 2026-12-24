@@ -1,0 +1,8 @@
+2026-12-24-2232-跟随颜色色块改中性灰跟随文字并去掉精确值显示.txt
+
+用户：跟随颜色更乱了；跟随颜色色块应中间灰显示「跟随」；跟随的色 id 不是固定颜色；矢量图通用/专属颜色都是。
+修改（WinControls_Misc.cpp drawColorSwatch + ElemPropPanel_Body.cpp colorRow）：
+- drawColorSwatch 跟随态：改为整块中性灰（0.42 灰 85%）+ 描边 + 中间白字「跟随」；不再画跟随色外圈/跟随色圆点。
+- colorRow 跟随态的值文本：只显示「跟随」，不再拼「跟随 #RRGGBB」精确值。
+- 通用「颜色」行与专属「描边颜色」行共用同一套 colorRow + drawColorSwatch，矢量图两处同时生效。
+验证：Plume-UI+ EXIT=0（Plume-UI.exe 22:32:56）。未肉眼验收。

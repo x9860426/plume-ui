@@ -51,6 +51,26 @@ namespace ui {
 namespace wctl {
 using namespace detail;
 
+// ---- 滚轮容器滚动条几何发布（绘制 → 命中/拖动，单源）----
+// 一帧里可能画到多个滚轮容器（容器里再套容器），所以按 ownerId 各存一份；
+// 同一个 id 重复发布 = 覆盖成最新那份（隐藏滚动条时发布的是空几何，命中侧自然失效）。
+namespace {
+std::vector<ScrollBarHit> g_scrollBarHits;
+}
+void scrollboxBarPublish(const ScrollBarHit& hit) {
+    for (ScrollBarHit& h : g_scrollBarHits) {
+        if (h.ownerId == hit.ownerId) { h = hit; return; }
+    }
+    if (g_scrollBarHits.size() >= 16) g_scrollBarHits.erase(g_scrollBarHits.begin());
+    g_scrollBarHits.push_back(hit);
+}
+bool scrollboxBarLast(int ownerId, ScrollBarHit& out) {
+    for (const ScrollBarHit& h : g_scrollBarHits) {
+        if (h.ownerId == ownerId) { out = h; return true; }
+    }
+    return false;
+}
+
 void BCtx::b12() {
         const float side = std::max(8.0f, std::min(box.size.x, box.size.y));
         const Rect r(Vec2(box.pos.x + (box.size.x - side) * 0.5f,
@@ -285,17 +305,35 @@ void BCtx::b16() {
             }
 }
 
+// ---- 滚轮容器圆角半径单源（b17 画圆角底/描边、编辑器圆角裁剪共用这一份）----
+float scrollboxCornerRadius(const Rect& box, int roundMode, float roundVal, float unitScale) {
+    const ThemeColors& c = currentColors();
+    const float base = c.inputRadius * 2.0f * g_uiCtx.scale * g_uiCtx.radiusScale();
+    return ctlRoundOf(box, base, roundMode, roundVal * (unitScale > 1e-4f ? unitScale : 1.0f));
+}
+
 // ---- CTL_SCROLLBOX
 void BCtx::b17() {
-        const float rad3 = c.inputRadius * 2.0f * s * g_uiCtx.radiusScale();
+        const float rad3 = scrollboxCornerRadius(box, spec.roundMode, spec.roundVal, spec.unitScale);
+        // 外观（P_SB_SHOW）：0 底+描边（默认）/ 1 仅描边 / 2 仅底 / 3 都隐藏
+        const int sbShow = (spec.sbShow >= 0 && spec.sbShow <= 3) ? spec.sbShow : 0;
+        const bool showFill   = (sbShow == 0 || sbShow == 2);
+        const bool showBorder = (sbShow == 0 || sbShow == 1);
         // 内部编辑根：白可视区/灰扩展区由模块画布先铺好，模板这里只留边框与滚动条
-        if (!spec.sbEditorRoot)
+        if (!spec.sbEditorRoot && showFill)
             drawRoundedRect(dev, box, Color(c.tabBg.r, c.tabBg.g, c.tabBg.b, a), rad3);
-        drawBorder(dev, box,
-                   Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 160.0f / 255.0f * a),
-                   g_uiCtx.borderWidth());
+        if (showBorder)
+            drawRoundedBorder(dev, box,
+                              Color(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 160.0f / 255.0f * a),
+                              g_uiCtx.borderWidth(), rad3);   // 圆角描边（与圆角底同半径，不再直角方框）
         // ---- 滚动条：画法直接吃系统那一套（StyleTpl::scrollbar 单源几何），另有「隐藏」----
         // 0 跟随系统 / 1 系统默认（细轨）/ 2 胶囊·带上下按钮 / 3 胶囊·无按钮 / 4 隐藏
+        // 先发一份空几何：隐藏 / 早退时命中侧拿不到上一帧的旧矩形（不会「明明没画却还能拖」）
+        {
+            ScrollBarHit empty;
+            empty.ownerId = spec.sbOwnerId;
+            scrollboxBarPublish(empty);
+        }
         int barStyle = (spec.sbBar >= 0 && spec.sbBar <= 4) ? spec.sbBar : 0;
         if (barStyle == 4) return;                       // 隐藏：只留容器框，一条都不画
         const int dir = (spec.sbDir >= 0 && spec.sbDir <= 2) ? spec.sbDir : 0;
@@ -329,13 +367,25 @@ void BCtx::b17() {
                 drawLine(dev, cx + ext * sgn, cy + ext, cx - ext * sgn, cy, lw, ic);
             }
         };
+        // 圆角容器：滚动条内缩一小段，整条落在圆角内（不越过圆角拐角）
+        const float sbIn = std::min(rad3 * 0.35f, std::min(box.size.x, box.size.y) * 0.2f);
+        // 滑块长度/位置来自「内容 vs 视口」的真实比例（spec.sbThumbRatio/sbThumbPos）；
+        //   没接计算的业务（缺省 0.42 / 0）观感与以前一致。画完把实际矩形发布出去，
+        //   编辑器内嵌编辑的命中/拖动读这同一份几何，不再另算一套。
+        ScrollBarHit hit;
+        hit.ownerId = spec.sbOwnerId;
         if (vBar) {
-            const float top = box.pos.y + pad + btn;
-            const float hgt = std::max(barT * 1.6f, box.size.y - pad * 2.0f - btn * 2.0f - hArea);
-            const Rect track(Vec2(box.pos.x + box.size.x - barT - pad, top), Vec2(barT, hgt));
+            const float top = box.pos.y + pad + btn + sbIn;
+            const float hgt = std::max(barT * 1.6f, box.size.y - pad * 2.0f - btn * 2.0f - hArea - sbIn * 2.0f);
+            const Rect track(Vec2(box.pos.x + box.size.x - barT - pad - sbIn, top), Vec2(barT, hgt));
             drawRoundedRect(dev, track, trk, radB);
-            const Rect thumb(track.pos, Vec2(barT, std::max(barT * 1.6f, track.size.y * 0.42f)));
+            const float ratio = std::min(1.0f, std::max(0.05f, spec.sbThumbRatio));
+            const float thH   = std::max(barT * 1.6f, track.size.y * ratio);
+            const float posV  = std::min(1.0f, std::max(0.0f, spec.sbThumbPos));
+            const float travel = std::max(0.0f, track.size.y - thH);
+            const Rect thumb(Vec2(track.pos.x, track.pos.y + travel * posV), Vec2(barT, thH));
             drawRoundedRect(dev, thumb, thm, radB);
+            hit.vBar = true; hit.vTrack = track; hit.vThumb = thumb;
             if (btn > 0.0f) {
                 const Rect bu(Vec2(track.pos.x, box.pos.y + pad), Vec2(barT, btn));
                 const Rect bd(Vec2(track.pos.x, top + track.size.y), Vec2(barT, btn));
@@ -346,12 +396,17 @@ void BCtx::b17() {
             }
         }
         if (hBar) {
-            const float left = box.pos.x + pad + btn;
-            const float wid  = std::max(barT * 1.6f, box.size.x - pad * 2.0f - btn * 2.0f - vArea);
-            const Rect track(Vec2(left, box.pos.y + box.size.y - barT - pad), Vec2(wid, barT));
+            const float left = box.pos.x + pad + btn + sbIn;
+            const float wid  = std::max(barT * 1.6f, box.size.x - pad * 2.0f - btn * 2.0f - vArea - sbIn * 2.0f);
+            const Rect track(Vec2(left, box.pos.y + box.size.y - barT - pad - sbIn), Vec2(wid, barT));
             drawRoundedRect(dev, track, trk, radB);
-            const Rect thumb(track.pos, Vec2(std::max(barT * 1.6f, track.size.x * 0.42f), barT));
+            const float ratio = std::min(1.0f, std::max(0.05f, spec.sbThumbRatio));
+            const float thW   = std::max(barT * 1.6f, track.size.x * ratio);
+            const float posH  = std::min(1.0f, std::max(0.0f, spec.sbThumbPosH));
+            const float travel = std::max(0.0f, track.size.x - thW);
+            const Rect thumb(Vec2(track.pos.x + travel * posH, track.pos.y), Vec2(thW, barT));
             drawRoundedRect(dev, thumb, thm, radB);
+            hit.hBar = true; hit.hTrack = track; hit.hThumb = thumb;
             if (btn > 0.0f) {
                 const Rect bl(Vec2(box.pos.x + pad, track.pos.y), Vec2(btn, barT));
                 const Rect br(Vec2(left + track.size.x, track.pos.y), Vec2(btn, barT));
@@ -361,6 +416,7 @@ void BCtx::b17() {
                 chevron(br, false, false);
             }
         }
+        scrollboxBarPublish(hit);
 }
 
 // ---- CTL_SANDBOX
@@ -374,23 +430,28 @@ void BCtx::b18() {
         const bool finW = spec.sbW > 1.0f, finH = spec.sbH > 1.0f;
         const float ww = finW ? spec.sbW : box.size.x;
         const float wh = finH ? spec.sbH : box.size.y;
-        const Rect world(Vec2(box.pos.x + (box.size.x - ww) * 0.5f,
-                              box.pos.y + (box.size.y - wh) * 0.5f), Vec2(ww, wh));
-        // 世界与框的交集（世界比框大时只画看得见的那块）
-        const float vx0 = std::max(world.pos.x, box.pos.x), vy0 = std::max(world.pos.y, box.pos.y);
-        const float vx1 = std::min(world.pos.x + ww, box.pos.x + box.size.x);
-        const float vy1 = std::min(world.pos.y + wh, box.pos.y + box.size.y);
+        // 画面平移（编辑器拖沙盘 = 移画面）：世界原点 (0,0) 的屏幕位置整体偏 (sbOx, sbOy)。
+        const float gx = box.pos.x + (box.size.x - ww) * 0.5f + spec.sbOx;   // 世界 x=0 的屏幕 x
+        const float gy = box.pos.y + (box.size.y - wh) * 0.5f + spec.sbOy;   // 世界 y=0 的屏幕 y
+        const Rect world(Vec2(gx, gy), Vec2(ww, wh));
+        // 世界与框的交集（世界比框大时只画看得见的那块）。无限轴没有边：白底铺满框（偏移只挪网格相位）。
+        const float wx0 = finW ? world.pos.x : box.pos.x;
+        const float wy0 = finH ? world.pos.y : box.pos.y;
+        const float wx1 = finW ? world.pos.x + ww : box.pos.x + box.size.x;
+        const float wy1 = finH ? world.pos.y + wh : box.pos.y + box.size.y;
+        const float vx0 = std::max(wx0, box.pos.x), vy0 = std::max(wy0, box.pos.y);
+        const float vx1 = std::min(wx1, box.pos.x + box.size.x);
+        const float vy1 = std::min(wy1, box.pos.y + box.size.y);
         if (vx1 > vx0 && vy1 > vy0) {
             drawRect(dev, Rect(Vec2(vx0, vy0), Vec2(vx1 - vx0, vy1 - vy0)),
                      Color(1.0f, 1.0f, 1.0f, a));                     // 世界 = 白
             const float step = 48.0f * s;
             const Color gc(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 45.0f / 255.0f * a);
-            for (float x = world.pos.x + step; x < world.pos.x + ww - 1.0f; x += step)
-                if (x > vx0 && x < vx1)
-                    drawRect(dev, Rect(Vec2(x, vy0), Vec2(1.0f, vy1 - vy0)), gc);
-            for (float y = world.pos.y + step; y < world.pos.y + wh - 1.0f; y += step)
-                if (y > vy0 && y < vy1)
-                    drawRect(dev, Rect(Vec2(vx0, y), Vec2(vx1 - vx0, 1.0f)), gc);
+            // 网格以世界原点 (gx, gy) 为相位：画面平移时网格跟着走，不跳格
+            for (float x = gx + std::ceil((vx0 - gx) / step) * step; x < vx1 - 0.01f; x += step)
+                drawRect(dev, Rect(Vec2(x, vy0), Vec2(1.0f, vy1 - vy0)), gc);
+            for (float y = gy + std::ceil((vy0 - gy) / step) * step; y < vy1 - 0.01f; y += step)
+                drawRect(dev, Rect(Vec2(vx0, y), Vec2(vx1 - vx0, 1.0f)), gc);
             // 世界边线：只画真的落在框里的那几条（无限轴没有边）
             const Color wb(c.inputBorder.r, c.inputBorder.g, c.inputBorder.b, 130.0f / 255.0f * a);
             const float lw = g_uiCtx.borderWidth();

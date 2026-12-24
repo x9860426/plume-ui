@@ -637,12 +637,24 @@ float segAlphaAll  = 1.0f;      // 集体透明度（0..1，来自「透明度�
     // ---- 滚轮容器（CTL_SCROLLBOX）----
     int   sbDir = 0;      // 滚动方向 0 竖向（右侧条）/ 1 横向（底部条）/ 2 不限制（两条都出）
     int   sbBar = 0;      // 滚动条绘制 0 跟随系统（其余画法按用户口径陆续加）
+    int   sbShow = 0;     // 外观 0 底+描边（默认）/ 1 仅描边 / 2 仅底 / 3 都隐藏
     bool  sbEditorRoot = false; // 内部编辑时这层是当前编辑根：白可视区/灰扩展区已由模块画布铺好，模板不再叠灰底
+    // 滚动条滑块的**真实**比例 / 位置（0..1）：由「内容 vs 视口」算出来传进来（编辑器内嵌编辑用）。
+    //   缺省 0.42 / 0 = 没接计算时的旧观感（固定一段、钉在起点），不会画不出来。
+    float sbThumbRatio = 0.42f;
+    float sbThumbPos = 0.0f;    // 竖条滑块位置（0 = 贴顶，1 = 贴底）
+    float sbThumbPosH = 0.0f;   // 横条滑块位置（0 = 贴左，1 = 贴右）
+    // 这块滚轮容器的元素 id：绘制时把轨道/滑块矩形按它发布出去，命中/拖动读回同一份几何。
+    int   sbOwnerId = -1;
     // ---- 沙盘（CTL_SANDBOX）----
     // 世界宽/高：0 = 无限（该轴不封边，白世界铺到框边）；> 1 = 设定边长（设计像素）。
     // 两轴独立：框内世界之外的那圈就是「边缘灰」（用户口径「我设计的沙盘是边缘灰色的」）。
     float sbW = 0.0f;
     float sbH = 0.0f;
+    // 沙盘预览「画面平移」（屏幕像素，编辑器拖沙盘 = 移画面时由 wiDrawLayerContent 按世界偏移 × zoom 填进来）：
+    //   有限轴：世界矩形整体跟着偏；两轴：网格以「世界原点屏幕位置」为相位跟着走。运行时/未拖过恒为 0。
+    float sbOx = 0.0f;
+    float sbOy = 0.0f;
     // ---- 分割线（CTL_DIVIDER）= 二分容器（两个槽 + 中间一条缝，2026-11-30 恢复）----
     // divStyle 0 跟随系统（g_uiCtx.splitterStyle），1..5 = 内核 splitterStyle 内部编号 0..4
     //          （胶囊 / 细线 / 双线 / 点状 / 渐变，名表 = StyleTpl.h 的 tpl::splitter::NAMES）。
@@ -714,6 +726,22 @@ float segAlphaAll  = 1.0f;      // 集体透明度（0..1，来自「透明度�
     bool  hasSupNumHover = false; Color supNumHover{1, 1, 1, 1};
 };
 
+// ---- 滚轮容器滚动条几何：绘制发布、命中/拖动读回（同一份几何，禁止第二套算法）----
+// 之前滚动条只是「画上去的贴图」：滑块固定 42%、钉在起点、点不动也拖不动。
+// 现在绘制（ControlDraw_Bodies b17）按 sbThumbRatio/sbThumbPos 画，并把实际轨道/滑块矩形发布到这里；
+// 编辑器内嵌编辑的按下/拖动读同一份，滑块长度与位置跟内容/视图真实对应。
+struct ScrollBarHit {
+    int  ownerId = -1;          // 哪块滚轮容器（元素 id；-1 = 不关心）
+    bool vBar = false;          // 有竖条 / 横条
+    bool hBar = false;
+    Rect vTrack, vThumb;        // 屏幕像素
+    Rect hTrack, hThumb;
+};
+// 绘制侧每帧发布（先发一份空的再发真的：隐藏滚动条时不会留下上一次的几何）
+void scrollboxBarPublish(const ScrollBarHit& hit);
+// 命中侧按 ownerId 取回最近一次发布的几何；没有 = false
+bool scrollboxBarLast(int ownerId, ScrollBarHit& out);
+
 // 沙盘边缘灰（沙盘控件框内世界之外 / 布局页沙盘底，同一个值；用户口径「沙盘是边缘灰色的」）
 // 全项目只有这一处；别处要用请引用它，不许再写一个 0.42。
 constexpr float kSandboxEdgeGray = 0.42f;
@@ -737,6 +765,11 @@ constexpr float kSandboxGrayMaxFrac = 0.50f;
 //   mode 1 等比例圆润 → 封顶「短边一半」，拉多长都保持规整胶囊
 //   mode 2 拉伸圆润   → 再按「长边/短边」放大且不封顶（整块 UI 等比放大那种大圆润）
 float ctlRoundOf(const Rect& r, float baseRad, int mode, float roundVal);
+
+// 滚轮容器（CTL_SCROLLBOX）圆角半径**单源**：绘制（b17）与编辑器「圆角裁剪」共用，禁止各写一份。
+//   box = 容器屏幕矩形；roundMode/roundVal = 元素自己的圆润参数；unitScale = 元素缩放。
+//   引擎只有矩形裁剪（没有圆角裁剪），编辑器要按这个半径把子元素在圆角处切掉。
+float scrollboxCornerRadius(const Rect& box, int roundMode, float roundVal, float unitScale);
 
 // ====== 窗口按钮（CTL_WINBTNS）布局单源 ======
 // 绘制（drawCtlBody 的 CTL_WINBTNS）与运行时命中（页面窗点 ✕ 关闭）共用这一份，

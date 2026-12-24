@@ -31,6 +31,8 @@ void dragModPage(WindowInstance& win, const Vec2& m) {
 
     // ---- 布局页：调节模式拖动优先（拖元素/拉手柄/转圈），否则整页沙盘平移 ----
     if (st.itemMode == 2 && !st.wiEditId.empty()) {
+        // 拖滚动条：改容器的模拟滚动偏移（内容真的滚，不动画布视图）
+        if (wiScrollBarDrag(st, win, m)) return;
         if (st.sbRatio == 1) {                    // 模拟演示档：元素不许拖（只能平移沙盘）
             if (elemp::dragDrop(win, wiEditPageRect(win), st.elemProp, m)) return;
             if (wiEditGizmoDrag(st, win, m)) return;
@@ -126,6 +128,7 @@ void releaseModPage(WindowInstance& win, const Vec2& m) {    using namespace mod
         }
     }
     stEdit.wiGiz = 0;                  // 画板元素拖动（移动/拉伸/旋转）结束
+    wiScrollBarRelease(stEdit);        // 滚轮容器滚动条拖动结束
     stEdit.wiDragSnapDone = false;     // 下一次拖动重新压「拖动前」快照
     elemp::releaseDrop(stEdit.elemProp);   // 属性面板：拖动滚动结束
     if (stEdit.layerDrop.dragEdge || stEdit.layerDrop.listDrag)

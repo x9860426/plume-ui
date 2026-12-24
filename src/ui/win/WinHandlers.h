@@ -338,6 +338,7 @@ void BindColorPickerRole(int* roleTarget);
 // 反查当前绑定：调色板正绑着 target（+ roleTarget，可为空）时返回 true。
 // 消费方（元素属性面板等）只在 true 时才把取色缓冲写回，避免拿过期值顶掉元素颜色。
 bool ColorPickerBoundTo(const Color* target, const int* roleTarget);
+bool ColorPickerBoundToTarget(const Color* target);   // 只按颜色缓冲反查（忽略令牌目标）
 // 打开位置停靠：参考窗口右侧（越屏翻左、再越屏居中），仅新建/淡入期生效
 void SetColorPickerSpawnNear(int refWinId);
 void PollColorPickerBinding();
@@ -383,6 +384,17 @@ void  updateGameSettings(WindowInstance& win, float dt);
 // 调试设置（handler_debug_settings）随游戏内核删除（2026-11-17）：
 // 它的三个页（调试·世界 / 诊断 / 危险）全部由引擎侧设置行表驱动，
 // 内核删掉后没有一行可展示。
+
+// ---- 运行时页面窗（handler_ui_page）：编辑器左下【演示】把当前页内存层表交给它整页预览 ----
+// 与编辑器共用 wiDrawLayerContent（画什么）和 wiLayoutResolve（怎么摆），不另写一套。
+void  openPageWindow(const std::string& pageId);          // 排队打开 ui_page（脚本页 id）
+void  renderUIPage(RenderDevice* dev, WindowInstance& win, float alpha);
+bool  clickUIPage(WindowInstance& win, const Vec2& m);
+void  hoverUIPage(WindowInstance& win, const Vec2& m);
+void  dragUIPage(WindowInstance& win, const Vec2& m);     // 运行时页面：内容拖拽（沙盘平移 / 滑条拖动）
+void  releaseUIPage(WindowInstance& win, const Vec2& m);  // 运行时页面：松手复位
+// 元素 onClick 事件名 → 宿主回调（UI 层不直接依赖脚本）
+void  setPageEventSink(std::function<void(const char*)> sink);
 
 //   规则：F4 设置里每行带 key 的项自动存取（Row::key，见 WinHandlers_Graphics_Internal.h）。
 //   boot  启动早期读回一次（首帧就是上次的设置）；tick 每帧比对，变了且静默 0.6s 落盘；

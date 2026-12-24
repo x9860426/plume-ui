@@ -129,30 +129,29 @@ void VKDevice::presentImpl(const std::vector<Vertex>& verts,
         vkCmdBindVertexBuffers(cmd_, 0, 1, &vbo_, offsets);
         vkCmdBindIndexBuffer(cmd_, ibo_, 0, VK_INDEX_TYPE_UINT32);
 
-        // 布局与 UI.vert / UI.frag 的 PC 块逐字段一致（116 字节，偏移全部对齐）
+        // 布局与 UI.vert / UI.frag 的 PC 块逐字段一致（128 字节 = Vulkan 保底上限，偏移全部对齐）
         struct PushData {
             float resX, resY;                 // 0,4    uResolution
             int   sdfMode;                    // 8      uSDFMode
-            int   pageOn;                     // 12     uPageOn
+            int   flags;                      // 12     uFlags（bit0 pageOn / bits1-2 sdfKind / bit3 texAA / bit4 fontAA）
             float rectX, rectY, rectW, rectH; // 16..28 uRectPos / uRectSize
             float radiusTL, radiusTR, radiusBR, radiusBL;  // 32..44
             float borderThickness;            // 48
             float aaOn;                       // 52     uAAOn（强度倍数，0 = 硬边）
             float sdfRot;                     // 56     uSDFRot
             float pageInv[9];                 // 60..92 uPageInv[9]
-            int   sdfKind;                    // 96     uSdfKind（0 普通 / 1 图片 / 2 字体）
-            int   texAA;                      // 100    uTexAA
-            int   fontAA;                     // 104    uFontAA
-            float texAAStr;                   // 108    uTexAAStr
-            float fontAAStr;                  // 112    uFontAAStr
+            float texAAStr;                   // 96     uTexAAStr
+            float fontAAStr;                  // 100    uFontAAStr
+            float clipRadius;                 // 104    圆角裁剪半径（<=0 = 不裁）
+            float pad0;                       // 108
+            float clipX, clipY, clipW, clipH; // 112..124 uClipRect（vec4，16 字节对齐）
         } pd;
-        static_assert(sizeof(PushData) == 116, "push constant 布局必须与 UI.vert/UI.frag 的 PC 块一致");
+        static_assert(sizeof(PushData) == 128, "push constant 布局必须与 UI.vert/UI.frag 的 PC 块一致（128 字节上限）");
         pd.resX = (float)tw_;               // NDC 基准=离屏逻辑尺寸
         pd.resY = (float)th_;
-        pd.texAA = aaTex_ ? 1 : 0;          // 设备级状态：整帧同一份
-        pd.fontAA = aaFont_ ? 1 : 0;
         pd.texAAStr = aaTexStr_;
         pd.fontAAStr = aaFontStr_;
+        pd.pad0 = 0.0f;
         for (auto& c : cmds) {
             // 逻辑纹理 id → dset（渲染线程侧映射；0=白纹理；
             // 查不到回退白纹理，连白纹理都没有则丢弃该批——异常态防御）
@@ -178,9 +177,13 @@ void VKDevice::presentImpl(const std::vector<Vertex>& verts,
             pd.borderThickness = c.sdfThickness;
             pd.aaOn = c.aaOn;                 // 录制侧已合成为「强度倍数」，0 = 硬边
             pd.sdfRot = c.rot;
-            pd.pageOn = c.pageOn ? 1 : 0;
+            // 位打包：bit0 pageOn / bits1-2 sdfKind / bit3 texAA / bit4 fontAA（设备级 AA 开关整帧同一份）
+            pd.flags = (c.pageOn ? 1 : 0) | ((int)(c.sdfKind & 3) << 1) |
+                       (aaTex_ ? 8 : 0) | (aaFont_ ? 16 : 0);
             for (int mi = 0; mi < 9; ++mi) pd.pageInv[mi] = c.pInv[mi];
-            pd.sdfKind = c.sdfKind;
+            // 圆角裁剪（逐命令快照）：clipRadius<=0 = 不裁
+            pd.clipRadius = (c.clipRadius > 0.0f) ? c.clipRadius : -1.0f;
+            pd.clipX = c.clipX; pd.clipY = c.clipY; pd.clipW = c.clipW; pd.clipH = c.clipH;
             vkCmdPushConstants(cmd_, pipelineLayout_,
                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                0, sizeof(PushData), &pd);
@@ -360,36 +363,44 @@ void VKDevice::presentImpl(const std::vector<Vertex>& verts,
     si.pWaitDstStageMask = &wait;
     si.commandBufferCount = 1; si.pCommandBuffers = &cmd_;
     si.signalSemaphoreCount = 1; si.pSignalSemaphores = &renderFinished_;
-    vkQueueSubmit(queue_, 1, &si, fence_);
+    VkResult shotSubmit = vkQueueSubmit(queue_, 1, &si, fence_);
+    if (wantShot && shotSubmit != VK_SUCCESS)
+        UI_LOG_ERROR("[vk][shot] vkQueueSubmit failed: %d", (int)shotSubmit);
 
     VkPresentInfoKHR pi{}; pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &renderFinished_;
     pi.swapchainCount = 1; pi.pSwapchains = &swapchain_; pi.pImageIndices = &idx;
-    vkQueuePresentKHR(queue_, &pi);
+    VkResult shotPresent = vkQueuePresentKHR(queue_, &pi);
+    if (wantShot && shotPresent != VK_SUCCESS)
+        UI_LOG_ERROR("[vk][shot] vkQueuePresentKHR failed: %d", (int)shotPresent);
 
     // 截图读回：blit 已随本帧提交，等 fence（GPU 完成）后 map staging
     // → 按格式重排（B8G8R8A8 交换 R/B）+ 去 alpha → 公共 PNG 落盘
     if (wantShot && shotImg_ != VK_NULL_HANDLE) {
-        vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
-        void* mapped = nullptr;
-        if (vkMapMemory(device_, shotMem_, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS) {
-            const uint32_t w = extent_.width, h = extent_.height;
-            const bool bgra = (format_ == VK_FORMAT_B8G8R8A8_UNORM);
-            std::vector<uint8_t> rgb((size_t)w * h * 3);
-            const uint8_t* src = (const uint8_t*)mapped;
-            for (uint32_t y = 0; y < h; ++y) {
-                const uint8_t* row = src + (size_t)y * w * 4;
-                uint8_t* dst = rgb.data() + (size_t)y * w * 3;
-                for (uint32_t x = 0; x < w; ++x) {
-                    dst[x * 3 + 0] = row[bgra ? x * 4 + 2 : x * 4 + 0];
-                    dst[x * 3 + 1] = row[x * 4 + 1];
-                    dst[x * 3 + 2] = row[bgra ? x * 4 + 0 : x * 4 + 2];
-                }
-            }
-            vkUnmapMemory(device_, shotMem_);
-            writeScreenshotPNG(shotTag_, rgb.data(), (int)w, (int)h);
+        VkResult wr = vkWaitForFences(device_, 1, &fence_, VK_TRUE, 3000000000ULL);
+        if (wr != VK_SUCCESS) {
+            UI_LOG_ERROR("[vk][shot] wait fence failed/timeout: %d", (int)wr);   // 防卡死：超时放弃本张
         } else {
-            UI_LOG_ERROR("screenshot: staging map failed");
+            void* mapped = nullptr;
+            if (vkMapMemory(device_, shotMem_, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS) {
+                const uint32_t w = extent_.width, h = extent_.height;
+                const bool bgra = (format_ == VK_FORMAT_B8G8R8A8_UNORM);
+                std::vector<uint8_t> rgb((size_t)w * h * 3);
+                const uint8_t* src = (const uint8_t*)mapped;
+                for (uint32_t y = 0; y < h; ++y) {
+                    const uint8_t* row = src + (size_t)y * w * 4;
+                    uint8_t* dst = rgb.data() + (size_t)y * w * 3;
+                    for (uint32_t x = 0; x < w; ++x) {
+                        dst[x * 3 + 0] = row[bgra ? x * 4 + 2 : x * 4 + 0];
+                        dst[x * 3 + 1] = row[x * 4 + 1];
+                        dst[x * 3 + 2] = row[bgra ? x * 4 + 0 : x * 4 + 2];
+                    }
+                }
+                vkUnmapMemory(device_, shotMem_);
+                writeScreenshotPNG(shotTag_, rgb.data(), (int)w, (int)h);
+            } else {
+                UI_LOG_ERROR("screenshot: staging map failed");
+            }
         }
     }
 

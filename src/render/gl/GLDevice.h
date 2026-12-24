@@ -39,6 +39,9 @@ public:
     void resetScissorRect() override;
     void pushScissorRect(int x, int y, int w, int h) override;
     void popScissorRect() override;
+    // 圆角裁剪（SDF 圆角矩形内才画；逻辑坐标 + 像素半径；片元着色器乘覆盖率，弧线 AA）
+    void setRoundClip(float x, float y, float w, float h, float radius) override;
+    void clearRoundClip() override;
 
     uint32_t createTexture(int w, int h, const uint8_t* rgba) override;
     uint32_t createSdfTexture(int w, int h, const uint8_t* rgba, int kind = 1) override;
@@ -141,6 +144,11 @@ private:
     int     locPageInv0_   = -1;
     int     locPageInv1_   = -1;
     int     locPageInv2_   = -1;
+    int     locClipOn_     = -1;      // uClipOn：圆角裁剪开关
+    int     locClipRect_   = -1;      // uClipRect：圆角裁剪矩形 x,y,w,h（逻辑坐标）
+    int     locClipRadius_ = -1;      // uClipRadius：圆角半径
+    bool    rClipOn_       = false;   // 圆角裁剪状态（每帧 beginFrame 复位；批级 uniform → 换状态先拆批）
+    float   rClipX_ = 0, rClipY_ = 0, rClipW_ = 0, rClipH_ = 0, rClipR_ = 0;
 
     int     sdfMode_      = 0;
     float   sdfX_ = 0, sdfY_ = 0, sdfW_ = 0, sdfH_ = 0;

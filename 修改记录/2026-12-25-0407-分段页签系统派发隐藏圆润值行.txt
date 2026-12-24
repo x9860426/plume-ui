@@ -1,0 +1,10 @@
+一句话：分段/页签四控件的圆润改成「圆润模式 0 跟随系统（系统派发）= 固定逻辑像素、不吃圆润值」，属性面板在该模式下隐藏「圆润值」行（同矢量图 vmode 0 不给圆角行）
+
+原因：用户口径「系统派发怎么还能调节圆润隐藏选项」——上一轮把 mode 0 画成矢量图同款系统派发（固定逻辑像素）后，面板仍露出可调的「圆润值」行且填值在 mode 0 还会生效，和「派发」语义冲突。
+
+改动（两引擎）：
+- src/ui/win/ControlDraw_Internal.h（逐字节一致）：ctlRadDesign —— mode==0 || val<=0 一律走系统派发 (10×g_uiCtx.scale×radiusScale)/zoom；mode 1/2 且 val>0 才用 圆润值×unitScale（mode 2 再 ×长/短比）；封顶短边/2。
+- Vastbox src/ui/win/ElemPropPanel_Sections.cpp、Plume src/ui/win/ElemPropPanel_Body.cpp（同一段参数行循环）：segTabK（CTL_SEGMENTED / CTL_SEG_V / CTL_TAB_H / CTL_TAB_V）且 R.id==P_ROUND 且 P_ROUND_MODE==0 → continue，该行不画不登记命中（点击/拖值自然失效）；切到 1 等比例圆润 / 2 拉伸圆润 才显示。
+
+验证：Vastbox、Plume-UI+ Release 重编零错误零警告（Plume check_rules 违规 0 PASS）；Plume ui_core_test SUCCESS；Vastbox verify 16 PASS / 1 FAIL（.mod 业务通路 既有无关项，含运行时页面窗 PASS）。
+未肉眼验收（需在编辑器看：分段/页签四个控件选「跟随系统」时面板不出现圆润值行，切等比例/拉伸才出现；放大元素圆角保持固定逻辑像素）。

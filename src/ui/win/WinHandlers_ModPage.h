@@ -92,7 +92,8 @@ enum WIEditAction {
     kWIEditActVector,       // 【矢量图】→ 同一块下拉，但只显示矢量图形（独立类型）
     kWIEditActText,         // 【文本】→ 直接落一块文本（字体/颜色/间距等走属性面板）
     kWIEditActInteract,     // 【交互】→ 交互模板选择面板（开关/滑动条/…）
-    kWIEditActTpl           // 【模板】→ 窗口模板面板（设置/关于/登录…整套层级）
+    kWIEditActTpl,          // 【模板】→ 窗口模板面板（设置/关于/登录…整套层级）
+    kWIEditActDemo          // 【演示】→ 以悬浮窗预览当前页（运行时同源绘制，含未保存改动）
 };
 
 struct WIEditBtnDef {
@@ -298,6 +299,7 @@ float wiArtKy();                           // 画板 y 轴「世界/设计」比
 void wiSetArtSize(const Vec2& sz);
 // 编辑器「演示」：把当前页的内存层表交给 ui_page 悬浮窗预览（不保存、不读磁盘）。
 // 关闭规则随 ui_page：页面自己有 winbtns 且 close 显示 → 点关闭钮；没有 → 点窗外关闭。
+void openLayersWindow(const std::vector<State::WILayer>& layers, int designW, int designH);
 void wiResolveAllLayers(State& st);
 float wiLayerScaleNow(const State::WILayer& L); // 元素实际设计→世界比例，文字也用它
 Vec2 wiArtSizeNow();                       // 当前画板尺寸（跟随窗口时会变）
@@ -337,12 +339,13 @@ Color wiLayerTint(const State::WILayer& L, float ea);
 void wiStrokeSeg(RenderDevice* dev, const Vec2& a, const Vec2& b, float thick, const Color& col);
 const WIGizBtnDef* wiGizBtnDefs();
 void wiDrawIconPng(RenderDevice* dev, const char* png, const Rect& box, float alpha, const Color& tint, float target = 0.56f);
-void wiGizBarRects(const SandboxHandle& h, const State::WILayer& L, float s, Rect out[7]);
+void wiGizBarRects(const SandboxHandle& h, const State::WILayer& L, float s, Rect out[8]);
 // 按钮条的锚（用户口径 2026-12-07「多项情况下那 6 选项长期显示」）：
 //   多选 ≥2 = 整组外框；否则 = 主选中块（wiGizSel 失效时退到多选里第一块）→ 条子不会因点空白消失。
 int  wiBarAnchorIdx(const State& st);
 bool wiBarAnchorBox(const State& st, Vec2& mn, Vec2& mx);
-void wiGizBarRectsBox(const SandboxHandle& h, Vec2 wmn, Vec2 wmx, float s, Rect out[7]);
+// out[8]：0..6 同前（上排 复制/删除/编辑/多选；下排 移动/旋转/进入），7 = 沙盘的「锁」钮（withLock=false 时为零矩形）
+void wiGizBarRectsBox(const SandboxHandle& h, Vec2 wmn, Vec2 wmx, float s, Rect out[8], bool withLock);
 Vec2 wiScreenToWorld(const SandboxHandle& h, const Vec2& m);
 bool wiLayerHitWorld(const State::WILayer& L, const Vec2& w);
 void wiGizBegin(State& st, const SandboxHandle& h, const Vec2& m, int sel, int kind, int handle);
@@ -404,6 +407,8 @@ int  wiLayerIndexById(const State& st, int id);   // 按元素 id 找下标（�
 bool wiEditIsMulti(const State& st, int id);
 int wiEditBarHit(const SandboxHandle& h, const State& st, const Vec2& m);
 bool wiEditBarDispatch(State& st, WindowInstance& win, const SandboxHandle& h, int idx, const Vec2& m);
+// 手柄优先按下（只判手柄，不判本体/按钮条）：布局页按下时先于滚动条调用（手柄压在条上 = 调大小）
+bool wiEditHandlePress(State& st, WindowInstance& win, const Vec2& m);
 bool wiEditSelectedPress(State& st, WindowInstance& win, const Vec2& m);
 bool wiEditGizmoPress(State& st, WindowInstance& win, const Vec2& m);
 bool wiEditGizmoDrag(State& st, WindowInstance& win, const Vec2& m);
@@ -500,7 +505,30 @@ void wiDrawTextLayer(RenderDevice* dev, const SandboxHandle& h, const State::WIL
 // 单个元素的「画什么」唯一实现：矢量 / 贴图 / 文本 / 控件 / 占位。
 // 编辑器布局页与运行时页面窗共用；h = 调用方的沙盘视图（决定世界→屏幕换算）。
 void wiDrawLayerContent(RenderDevice* dev, const State::WILayer& L,
-                        const SandboxHandle& h, float alpha, bool editorRoot);
+                        const SandboxHandle& h, float alpha, bool editorRoot,
+                        float sbViewOx = 0.0f, float sbViewOy = 0.0f);   // 沙盘预览画面平移（世界单位；编辑器才有，运行时传 0）
+// ---- 沙盘元素（CTL_SANDBOX）主画板预览：画面平移（拖沙盘 = 移画面，不动元素位置；见 SoloSandboxCanvas.cpp）----
+WiSandboxView* wiSandboxViewOf(State& st, int layerId);
+const WiSandboxView* wiSandboxViewOf(const State& st, int layerId);
+void wiSandboxViewSync(State& st);                // 布局解算末尾（wiScrollSync 之后）：把画面偏移施到沙盘后代 res
+void wiSandboxViewReset(State& st);               // 清画面偏移（换页）
+// ---- 滚轮容器模块（独立实现，见 ScrollContainerCanvas.cpp）----
+// 布局解算末尾调用（wiLayoutResolve）：算内容范围 / 夹模拟偏移 / 把偏移施加到后代 res
+//   （res 即「滚后」几何：绘制 / 命中 / 拖拽共用同一份，不存在第二套坐标）。
+void wiScrollSync(State& st);
+const WiScrollGeo* wiScrollGeoOf(const State& st, int containerId);
+void wiScrollResetSim(State& st);                 // 清模拟偏移（换页）
+// 真实滚动条（编辑器，主画板与容器内嵌编辑共用）：
+//   绘制：比例/位置来自 (content, box, 偏移) 实算，并把轨道/滑块矩形发布出去（命中读同一份）
+//   按下/拖动：改该容器的模拟偏移（内容真的滚，不动元素数据、不动画布视图）
+void wiScrollDrawBar(RenderDevice* dev, const State::WILayer& L, const WiScrollGeo& g,
+                     const SandboxHandle& h, float alpha, bool active);
+bool wiScrollBarPress(State& st, WindowInstance& win, const Vec2& m);
+bool wiScrollBarDrag(State& st, WindowInstance& win, const Vec2& m);
+void wiScrollBarRelease(State& st);
+// ---- 容器一律禁止旋转（单源 = wiIsContainerLayer；见 ModPage_Gizmo.cpp）----
+bool wiLayerNoRotate(const State& st, const State::WILayer& L);
+const char* wiNoRotateTip(const State::WILayer& L);
 Rect wiTplPickerRect(const Rect& page, const Rect& btn);
 Rect wiTplCardRect(const Rect& panel, int i);
 void wiRenderTplPicker(RenderDevice* dev, const Rect& page, const Rect& btn, State& st, float alpha);

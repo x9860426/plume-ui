@@ -1,0 +1,11 @@
+一句话：同步 RegionSystem 嵌套区域支持（与主引擎 Vastbox 同文件逐字节一致）：begin/end 记祖先链（openSeq_ → RegionState::parentSeq），嵌套区域的滚动条裁剪 / hover / 按下 / 滚轮 / regionIdAt 命中全部裁在祖先视口内
+
+原因：用户口径「演示滑动条嵌套的滑动条显示到外面去了」；演示在 Vastbox，但 RegionSystem 是引擎层文件，两边保持同一份
+
+改动：
+- src/ui/win/RegionSystem.h：RegionState 末尾加 parentSeq；私有区加 openSeq_ / pointInRegionView / nestedVisibleClip
+- src/ui/win/RegionSystem.cpp：begin 记 parentSeq 并入栈；end 配对出栈（容错按值删）；endFrame 清栈；
+  nestedVisibleClip = r.view ∩ 祖先链 view；pointInRegionView 用于 handleWheel/handlePress/updateHover/regionIdAt；
+  regionIdAt 改从后往前找（内层先命中）；renderScrollbars 裁剪再 ∩ nestedVisibleClip
+
+验证：Plume-UI+ Release 零错误零警告；check_rules PASS。未肉眼验收。

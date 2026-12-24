@@ -48,6 +48,9 @@ struct FramePacket {
         float rot = 0;                                 // SDF 图元整体旋转角（度，模式 1/3 用）
 
         float rw = 0, rh = 0;                          // resolution 快照（录制侧 w_/h_）
+        // 圆角裁剪（圆润容器裁子元素；逻辑坐标）：clipOn=1 时只有圆角矩形内才画（着色器里乘覆盖率）
+        uint8_t clipOn = 0;
+        float clx = 0, cly = 0, clw = 0, clh = 0, clr = 0;
         // 页面坐标系 SDF（倾斜页面）：屏幕 → 页面 逆单应（行主序 3×3）逐条快照，
         // 保证录制/回放与直通完全一致；pageOn=0 时这 9 个数不参与求值。
         uint8_t pageOn = 0;
@@ -76,6 +79,8 @@ struct FramePacket {
         uint8_t pageOn = 0;                  // 倾斜页面坐标系（页面坐标 SDF）
         float  pInv[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // 屏幕 → 页面 逆单应（行主序）
         uint8_t sdfKind = 0;                 // 纹理类型：0 普通 / 1 图片覆盖率场 / 2 字体覆盖率场
+        // 圆角裁剪（圆润容器裁子元素；逻辑坐标；clipRadius<=0 = 不裁）
+        float clipX = 0, clipY = 0, clipW = 0, clipH = 0, clipRadius = 0;
     };
     struct VKTexCmd {
         bool destroy = false;      // true=销毁（回放帧末 retired 释放）

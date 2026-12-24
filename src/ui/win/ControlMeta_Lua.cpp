@@ -169,6 +169,7 @@ const PidBridge kPidBridge[] = {
     { "wb_btns",        P_WB_BTNS },
     { "sb_dir",         P_SB_DIR },
     { "sb_bar",         P_SB_BAR },
+  { "sb_show",        P_SB_SHOW },
     { "sb_w",           P_SB_W },
     { "sb_h",           P_SB_H },
     { "div_dir",        P_DIV_DIR },

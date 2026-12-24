@@ -315,6 +315,15 @@ inline const WindowConfig WINDOW_CONFIGS[] = {
       2.0f, 20.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER, u8"F2 开关；ESC 也可关" },
     // HUD 布局编辑器（hud_layout）随体素世界的 hud:hotbar 一并剥离（Plume-UI 移植）。
 
+    // 运行时页面窗（handler_ui_page）：编辑器左下【演示】打开，把当前页内存层表整页预览。
+    // WIN_TRANSPARENT + 无标题栏：系统不画阴影/底板/标题栏/边框，页面表里有什么元素就画什么；
+    // 点窗外关闭（页面自己有 winbtns 且 close 显示 → 点它关闭）。布局/绘制/命中与编辑器同源。
+    { "ui_page", "页面",
+      WIN_DRAGGABLE | WIN_FLOATING | WIN_TRANSPARENT | WIN_NO_TITLE_BAR,
+      960, 540, 320, 240, CLOSE_OUTSIDE_CLICK, 0, "handler_ui_page", 0,
+      {12,12,12,12}, LAYER_GLOBAL, false, 0.0f, false, 0.0f, 0.0f,
+      0.0f, 0.0f, 240.0f, 14.0f, 22.0f, ANCHOR_CENTER },
+
     };
 
 inline const int WINDOW_CONFIG_COUNT = (int)(sizeof(WINDOW_CONFIGS) / sizeof(WINDOW_CONFIGS[0]));

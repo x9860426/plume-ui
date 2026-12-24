@@ -1,0 +1,19 @@
+一句话：同步 Vastbox 的分段显示修复——分段（CTL_SEGMENTED / CTL_SEG_V，drawSegmented）按段数把位置全部显示满：设 7 段时即使只写了 3 条文字，轨道也铺满 7 格；页签（drawTabs）不动。
+
+原因（用户原话）：
+- 「分段按钮要，分页按钮不要啊你怎么改全局啊然后F:\0-Plume-UI\Plume-UI+也修复一下」
+- 现象：编辑页「分段·竖」段数=7、显示段数 0/1/7、只有 3 条文字（另 1 条空槽）→ 以前只画 3 格、元素框下面 4 格空着；期望 = 轨道铺满 7 格，3 条文字照旧在前三格。
+
+改动（src/ui/win/ControlDraw_Internal.h，与 Vastbox 同文）：
+- drawSegmented（196 行）：
+  · 删掉按「最后一条有字的槽」截短轨道的 used 计算，改为 trackCells = shown（非滚动 = 段数 cells；滚动模式 = 显示段数 vis），轨道按格子数铺满；
+  · 循环里空格子（i ≥ segSlotN 或 segSlotAlive 为假）仍 continue：只占轨道格位，不画格底/选中块/悬停/文字，不可选；
+  · 显示段数 0 / 1 / 7（<2 或 ≥ cells 视作不滚动）结果一致；注释按 2026-12-24 新口径改写。
+- src/ui/win/WinControls.h:564 segSlotN 注释同步（没写字的槽照样占一格位置）。
+- drawTabs（页签·横/竖）保持原样：空格子不绘制。
+
+验证：
+- cmake --build 0-Release -j8：EXIT=0，0 error，无工程内警告（0-Release\Plume-UI.exe 01:53:12）。
+- 冒烟：--gl --content main --open mod_page 8 秒 alive=True、[E]=0。
+- verify.ps1：启动/进程响应/日志无 [E]/切后端 GL→VK/世界+切后端不崩/.mod 存档往返 等通过；失败 8 项（engine/blocks|items|icons|textures|models 为空、VU 世界出图、.mod 业务通路、运行时页面窗）是该项目原本缺的沙盒资源与业务基线项，与本次只改绘制函数无关。
+- 未肉眼验收；Debug 未编；未 commit、未 push。

@@ -1,6 +1,7 @@
 // 元素属性面板：点击交互（clickDrop）
 // 从 ElemPropPanel.cpp 拆出（纯搬家，函数体逐字一致）。
 #include "ElemPropPanel_Internal.h"
+#include "core/Num.h"
 
 namespace ui {
 namespace elemp {
@@ -237,7 +238,7 @@ static bool clickHitSegSlot(WindowInstance& win, State& st, int i) {
                             if ((int)nsf.size() < wctl::kSegFieldN)
                                 nsf.assign((size_t)wctl::kSegFieldN, std::string());
                             if (part == 5) {
-                                int v = std::atoi(txt.c_str());
+                                int v = ui::parseIntOr(txt);
                                 v = std::min(100, std::max(0, v));
                                 nsf[6] = std::to_string(v);
                             } else if (part == 7) {
@@ -681,7 +682,9 @@ static bool clickHitSimple(WindowInstance& win, State& st, int i, const Vec2& m)
     case kCtlTuneColMinus: st.colW = std::max(0.26f, st.colW - 0.02f); break;
     case kCtlTuneColPlus:  st.colW = std::min(0.58f, st.colW + 0.02f); break;
     case kCtlAA:         st.v.aa = !st.v.aa; st.dirty = true; break;   // 专属抗锯齿开关
-    case kCtlVRadFollow: st.v.vradFollow = !st.v.vradFollow; st.dirty = true; break; // 矢量：圆角随放大
+    case kCtlVRadFollow: st.v.vradFollow = !st.v.vradFollow; st.dirty = true; break; // 矢量：圆角随放大（旧开关）
+    case kCtlVStroke: st.v.vstrokeOn = !st.v.vstrokeOn; st.dirty = true; break; // 矢量：描边开/关
+    case kCtlVStrokeWidthSys: st.v.vstrokeWidthSys = !st.v.vstrokeWidthSys; st.dirty = true; break; // 矢量描边宽：跟随系统/自定义
     case kCtlBlur:       st.v.blur = !st.v.blur; st.dirty = true; break; // 元件专属：模糊化渲染
 
     case kCtlImgEdit:    st.wantEditImage = true; break;

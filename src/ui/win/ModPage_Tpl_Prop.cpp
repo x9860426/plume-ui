@@ -10,12 +10,6 @@
 namespace ui {
 namespace modpage {
 
-// ================== 交互模板（kind 3）==================
-// 模板表（名字 / 默认尺寸 / 默认文字 / 分段数 / 属性面板出哪些行）与绘制实现
-// 都在系统控件库 wctl（`wctl::ctlDef` / `wctl::drawCtl`），本页只留「游戏内 ID」
-// 别名 + 只读转发，禁止在这里再抄一份表或自己拼图元。
-const wctl::CtlDef& wiTplDef(int tpl) { return wctl::ctlDef(tpl); }
-
 
 // 打开属性面板（「编辑」）：把这块元素的值装进面板
 // 几何 + 颜色（宽高/位置/旋转/透明度/翻转/可见/裁剪/定位/九宫格/锚点/绝对距离/父级尺寸）
@@ -62,7 +56,13 @@ static void wiValuesText(const State::WILayer& L, elemp::Values& v) {
     v.shape       = L.shape;
     v.vround      = L.vround;
     v.vradFollow  = L.vradFollow;
-    for (int ci = 0; ci < wi::kCornerRectCount; ci++) v.crn[ci] = L.crn[ci];
+    v.vstrokeOn   = (L.vstrokeOn || L.strokeW > 0.0f) ? (L.vstrokeOn || L.strokeW > 0.0f) : false;
+    v.vstrokeWidthSys = L.vstrokeWidthSys;   // true = 描边宽系统派发
+    v.vmode       = (L.vmode >= 0) ? L.vmode
+                    : ((L.vradFollow) ? 2
+                       : ((L.vround < 0.0f && L.crn[0] < 0.0f && L.crn[1] < 0.0f &&
+                           L.crn[2] < 0.0f && L.crn[3] < 0.0f && L.vradPx[0] < 0.0f) ? 0 : 1));
+    for (int ci = 0; ci < wi::kCornerRectCount; ci++) { v.crn[ci] = L.crn[ci]; v.vpx[ci] = L.vradPx[ci]; }
 
     v.vsides      = L.vsides;
     v.aa          = L.aa;
@@ -74,10 +74,13 @@ static void wiValuesText(const State::WILayer& L, elemp::Values& v) {
     v.charGap     = L.charGap;
     v.weight      = L.weight;
     v.strokeW     = L.strokeW;
+    if (L.kind == 1) v.strokeW = L.vstrokeWidthSys ? -1.0f : L.strokeW;   // 矢量：-1 = 系统派发
     v.strokeColor = (L.strokeRole > 0) ? ColorItemValue(L.strokeRole - 1) : L.strokeColor;
     v.textColor   = (L.textRole > 0) ? ColorItemValue(L.textRole - 1) : L.textColor;
     v.textRole    = L.textRole;
     v.strokeRole  = L.strokeRole;
+    if (L.kind == 1 && L.strokeRole <= 0 && L.strokeColor.r < 0.02f && L.strokeColor.g < 0.02f && L.strokeColor.b < 0.02f)
+        v.strokeRole = -1;   // 矢量默认黑色 → 视为「系统派发」
     v.shadowRole  = L.shadowRole;
     v.alignH      = L.alignH;
     v.alignV      = L.alignV;
@@ -197,7 +200,12 @@ static void wiOnNumCommit(State& st, const std::string& text) {
         case elemp::kCtlFontSizeVal: st.elemProp.v.fontSize = std::min(400.0f, std::max(6.0f, val)); break;
         case elemp::kCtlLineGapVal:  st.elemProp.v.lineGap = std::min(400.0f, std::max(-40.0f, val)); break;
         case elemp::kCtlCharGapVal:  st.elemProp.v.charGap = std::min(200.0f, std::max(-20.0f, val)); break;
-        case elemp::kCtlStrokeVal:   st.elemProp.v.strokeW = std::min(40.0f, std::max(0.0f, val)); break;
+        case elemp::kCtlStrokeVal:
+        if (st.elemProp.v.kind == 1) {
+            if (val < 0.0f) { st.elemProp.v.vstrokeWidthSys = true; st.elemProp.v.strokeW = 0.0f; }
+            else { st.elemProp.v.vstrokeWidthSys = false; st.elemProp.v.strokeW = std::min(40.0f, val); }
+        } else st.elemProp.v.strokeW = std::min(40.0f, std::max(0.0f, val));
+        break;
         case elemp::kCtlWeightVal:   st.elemProp.v.weight = std::min(900, std::max(100, (int)std::round(val))); break;
         case elemp::kCtlWvVal: {
             const float lim = (st.elemProp.v.tpl == kTplSlider) ? 100.0f : 999.0f;
@@ -420,10 +428,15 @@ static void wiApplyGeometry(State& st, State::WILayer& L, const elemp::Values& v
     L.absDx = std::min(8000.0f, std::max(-8000.0f, v.absDx));
     L.absDy = std::min(8000.0f, std::max(-8000.0f, v.absDy));
     L.rotPivot = (v.rotPivot >= 0 && v.rotPivot <= 8) ? v.rotPivot : 4;
-    if (fabsf(v.ang - L.ang) > 1e-4f)
+    // 滚轮容器一律禁止旋转（用户口径 2026-12-25）：画板手柄禁转 + 属性面板改角度也不生效（钉回 0）
+    if (wiLayerNoRotate(st, L)) {
+        if (fabsf(L.ang) > 1e-4f) wiLayerSetAngleKeepPivot(L, 0.0f);
+        st.elemProp.v.ang = 0.0f;
+    } else if (fabsf(v.ang - L.ang) > 1e-4f) {
         wiLayerSetAngleKeepPivot(L, v.ang);   // 改角度：轴心钉住，（默认中心 = 中心不动）
-    else
+    } else {
         L.ang = v.ang;
+    }
     L.opacity = std::min(100, std::max(0, v.opacity));
     L.flipH = v.flipH;
     L.flipV = v.flipV;
@@ -516,13 +529,38 @@ static void wiApplyKindAndVector(State& st, State::WILayer& L, const elemp::Valu
         const float u = wi::cornerUniform(L.crn, wi::kCornerRectCount);
         L.vround = (u == wi::kRoundMixed) ? wi::kRoundFollow : u;
     }
-    L.vradFollow = v.vradFollow;
-    if (!L.vradFollow && radValEdit) wiVecRadiusReset(L);   // 改了圆润值：按当前大小重算固化半径
-    else if (L.kind == 1 && L.shape != 0) wiVecRadiusFix(L);   // 关着但没固化过 → 补一次（已有值不动）
+    // 圆润方式（用户口径 2026-12-24）：0 系统派发 / 1 自定义（四角各自 px）/ 2 跟随放大
+    L.vmode = std::min(2, std::max(0, v.vmode));
+    L.vstrokeOn = v.vstrokeOn;
+    L.vstrokeWidthSys = v.vstrokeWidthSys;
+    if (L.vmode == 0) {
+        L.vradFollow = false;
+        L.vround = wi::kRoundFollow;
+        for (int ci = 0; ci < wi::kCornerRectCount; ci++) { L.crn[ci] = wi::kRoundFollow; L.vradPx[ci] = -1.0f; }
+    } else if (L.vmode == 2) {
+        L.vradFollow = true;
+        if (L.vround < 0.0f) L.vround = 0.25f;
+        for (int ci = 0; ci < wi::kCornerRectCount; ci++)
+            L.vradPx[ci] = -1.0f;
+    } else {
+        L.vradFollow = false;
+        for (int ci = 0; ci < wi::kCornerRectCount; ci++) L.vradPx[ci] = (v.vpx[ci] >= 0.0f) ? v.vpx[ci] : -1.0f;
+    }
+    (void)radValEdit;
 
     L.vsides = std::min(kWIVecSidesMax, std::max(kWIVecSidesMin, v.vsides));
     L.aa     = v.aa;
     L.blur   = v.blur;   // 元件专属：模糊化渲染（开 双线性 / 关 硬像素）
+    // 矢量描边：颜色 / 颜色令牌 id / 自定义宽度（只在矢量类型下写回；文本走 wiApplyText）
+    if (v.kind == 1) {
+        // 描边宽：-1 = 系统派发（system borderWidth）/ ≥0 自定义设计像素
+        L.vstrokeWidthSys = (v.strokeW < 0.0f);
+        L.strokeW     = (v.strokeW < 0.0f) ? 0.0f : std::min(40.0f, v.strokeW);
+        L.strokeColor = v.strokeColor;
+        if (v.strokeRole < 0) { L.strokeRole = 5; }        // -1 = 系统派发（系统色项：文字色）
+        else L.strokeRole = (v.strokeRole > 0) ? v.strokeRole : 0;
+        if (L.strokeRole > 0) st.elemProp.v.strokeColor = ColorItemValue(L.strokeRole - 1);
+    }
 }
 
 // 隐藏 = 彻底退场（不留在多选/调节里）；改名 = 层级行同步
@@ -588,6 +626,8 @@ void wiEditApplyProp(State& st) {
     if (!open) st.wiPropIdx = -1;          // 关面板那一下的提交完成后才放开目标
 }
 
+
+// 「编辑」按钮：单块 = 打开属性面板；多选 ≥2 = 打开集体编辑面板（对齐 / 分布），不再进单块属性
 
 } // namespace modpage
 } // namespace ui

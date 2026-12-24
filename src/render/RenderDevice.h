@@ -55,6 +55,15 @@ public:
     virtual void pushScissorRect(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
     virtual void popScissorRect() {}
 
+    // ---- 圆角裁剪（SDF 圆角矩形内才允许绘制；逻辑坐标 + 像素半径）----
+    // 与矩形 scissor 相互独立、同时生效 = 取交集；在片元着色器里按圆角矩形 SDF 覆盖率乘 alpha
+    // （弧线抗锯齿，不是矩形台阶）。默认关闭 = 不裁；调用方用完必须 clearRoundClip()。
+    // 用途：圆润的滚轮容器把子元素按容器圆角裁掉（编辑器布局页）。
+    virtual void setRoundClip(float x, float y, float w, float h, float radius) {
+        (void)x; (void)y; (void)w; (void)h; (void)radius;
+    }
+    virtual void clearRoundClip() {}
+
     // ---- 裁剪矩形平移（嵌入子窗口用：分割区里画一份「底」时，内容按本地坐标设裁剪，
     //   需平移到区域内的屏幕坐标；顶点/SDF 由 setVertexProjector + setPageTransform 平移）。
     //   (0,0) = 不偏移（默认，其他窗口零影响）；作用域用完必须复位 (0,0)。----

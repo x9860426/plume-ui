@@ -1,0 +1,6 @@
+2026-12-24-2250-新建矢量图默认颜色改为跟随系统强调色色项.txt
+
+同步 Vastbox 修复：
+- ModPage_Tpl_Layers.cpp 新建/填充矢量块两处补 L.tintRole = 7（系统色项「强调色」id），默认颜色跟随系统。
+- 去掉 ModPage_Tpl_Prop.cpp 里临时的「白色→role5」判据。
+验证：Plume-UI+ EXIT=0（Plume-UI.exe 22:50）。未肉眼验收。

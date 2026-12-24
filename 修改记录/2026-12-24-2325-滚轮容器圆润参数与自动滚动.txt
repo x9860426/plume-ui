@@ -1,0 +1,7 @@
+2026-12-24-2325-滚轮容器圆润参数与自动滚动.txt
+
+同步 Vastbox：
+- ControlDraw_Bodies.cpp b17 圆角改用 ctlRoundOf(box, baseRad, spec.roundMode, spec.roundVal×unitScale)；
+- assets\ui\controls\controls.lua（含 0-Release 副本）scrollbox 参数新增 round_mode / round。
+（运行时页面窗自动滚动布局在 Vastbox 的 WinHandlers_UIPage.cpp；Plume-UI+ 无此文件，未移植）
+验证：Plume-UI+ EXIT=0。未肉眼验收。

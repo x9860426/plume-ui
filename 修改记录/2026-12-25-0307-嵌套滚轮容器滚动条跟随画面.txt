@@ -1,0 +1,13 @@
+一句话：修「嵌套滚轮容器的滚动条不跟随画面」（与主引擎 Vastbox 同一处改动同步）：wiScrollDrawBar 改按容器**当前** `L.res` 定位（已被外层滚动偏移 / 沙盘画面平移挪过），不再用 `WiScrollGeo.box`（「未滚」旧位置）
+
+原因：用户口径「2引擎一起改，滑动滚轮容器发现嵌套的滚轮容器滑动条没有跟随沙盘也是」
+
+改动：
+- src/ui/win/ScrollContainerCanvas.cpp · wiScrollDrawBar：
+  · 画面位置：`L.res.ok && L.res.w>2 && L.res.h>2` 时用 `(L.res.cx, L.res.cy)` + `(L.res.w, L.res.h)` 算 `boxScr`，否则回落 `g.box`；
+    比例/滑块位置仍按 g 的 content/box 尺寸与偏移算（只平移不缩放）。
+  · 命中/拖动读绘制发布的 `wctl::ScrollBarHit`（单源）→ 自动跟随；文件头「限制」注释改已修说明。
+- 与 `F:\0-Vastbox\0-Vastbox-\src\ui\win\ScrollContainerCanvas.cpp` 逐字节一致。
+
+验证：Plume-UI+ Release 重新编译链接零错误零警告；check_rules 0 违规 PASS。
+未肉眼验收（需人工：外层滚轮容器滚动 / 沙盘画面平移时，嵌套容器滚动条跟着走且被外层圆角裁住；拖条命中原处）。

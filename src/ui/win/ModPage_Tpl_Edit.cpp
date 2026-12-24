@@ -10,6 +10,12 @@
 namespace ui {
 namespace modpage {
 
+// ================== 交互模板（kind 3）==================
+// 模板表（名字 / 默认尺寸 / 默认文字 / 分段数 / 属性面板出哪些行）与绘制实现
+// 都在系统控件库 wctl（`wctl::ctlDef` / `wctl::drawCtl`），本页只留「游戏内 ID」
+// 别名 + 只读转发，禁止在这里再抄一份表或自己拼图元。
+const wctl::CtlDef& wiTplDef(int tpl) { return wctl::ctlDef(tpl); }
+
 // 这块的父级也在「多选组」里吗？在 → 它的位置由父级解算带出来（相对父级），
 //   集体缩放/旋转/移动**不能再单独搬它**，否则就是搬两遍（坐标成倍跳）。
 static bool wiParentInGroup(const State& st, const State::WILayer& L) {
@@ -18,8 +24,6 @@ static bool wiParentInGroup(const State& st, const State::WILayer& L) {
     return false;
 }
 
-
-// 「编辑」按钮：单块 = 打开属性面板；多选 ≥2 = 打开集体编辑面板（对齐 / 分布），不再进单块属性
 void wiEditEditSel(State& st) {
     if (st.wiMulti && st.wiMultiIds.size() >= 2) {
         st.wiGroupEditOpen = true;
@@ -45,8 +49,9 @@ bool wiEditIsMulti(const State& st, int id) {
     return false;
 }
 
-// 按钮条命中：唯一入口（渲染/点击都读 wiGizBarRects 这一份矩形），返回 0..6，没中 = -1
+// 按钮条命中：唯一入口（渲染/点击都读 wiGizBarRects 这一份矩形），返回 0..7，没中 = -1
 //   锚 = 多选组外框 / 主选中块（主选中被点空白清掉时退到多选里第一块）→ 多选期间条子常在
+//   7 = 沙盘的「锁」钮（只有锚元素是沙盘才有）
 int wiEditBarHit(const SandboxHandle& h, const State& st, const Vec2& m) {
     const int anchorIdx = wiBarAnchorIdx(st);
     if (anchorIdx < 0) return -1;
@@ -54,10 +59,12 @@ int wiEditBarHit(const SandboxHandle& h, const State& st, const Vec2& m) {
     if (!wiBarAnchorBox(st, amn, amx)) return -1;
     const State::WILayer& S = st.wiLayers[(size_t)anchorIdx];
     const bool canEnter = wiLayerCanEnter(st, S) && S.id != wiEditRootId(st);
-    Rect bar[7];
-    wiGizBarRectsBox(h, amn, amx, g_uiCtx.scale, bar);
-    for (int i = 0; i < 7; i++) {
+    const bool isSandbox = (S.kind == 3 && S.tpl == wctl::CTL_SANDBOX);
+    Rect bar[8];
+    wiGizBarRectsBox(h, amn, amx, g_uiCtx.scale, bar, isSandbox);
+    for (int i = 0; i < 8; i++) {
         if (i == 6 && !canEnter) continue;   // 进不去 → 「进入」钮不可点
+        if (i == 7 && !isSandbox) continue;  // 只有沙盘有「锁」钮
         if (bar[i].contains(m)) return i;
     }
     return -1;
@@ -68,7 +75,7 @@ static int  wiGroupHandleHit(const State& st, const SandboxHandle& h, const Vec2
 static bool wiGroupGizBegin(State& st, const SandboxHandle& h, const Vec2& m, int handle);
 bool wiEditBarDispatch(State& st, WindowInstance& win, const SandboxHandle& h,
                               int idx, const Vec2& m) {
-    if (idx < 0 || idx >= 7) return false;
+    if (idx < 0 || idx >= 8) return false;
     // 被分割线接管的子级：位置尺寸由分割线算，移动/旋转都不开放（复制/删除/编辑/多选/进入照常）。
     if (idx == 4 || idx == 5) {
         if (st.wiGizSel >= 0 && st.wiGizSel < (int)st.wiLayers.size() &&
@@ -106,6 +113,15 @@ bool wiEditBarDispatch(State& st, WindowInstance& win, const SandboxHandle& h,
         st.tip = std::string(u8"已进入「") + L.name + u8"」单独编辑 · 顶部【✕ 退出】返回";
         break;
     }
+    case 7: {                                            // 锁（只有沙盘有）：开 = 拖沙盘本体正常移动元素；关 = 拖沙盘本体移里面画面
+        if (st.wiGizSel < 0 || st.wiGizSel >= (int)st.wiLayers.size()) break;
+        const State::WILayer& L = st.wiLayers[(size_t)st.wiGizSel];
+        if (!(L.kind == 3 && L.tpl == wctl::CTL_SANDBOX)) break;
+        st.wiSandboxLock = !st.wiSandboxLock;
+        st.tip = st.wiSandboxLock ? u8"沙盘已锁定画面：直接拖动 = 正常移动沙盘元素"
+                                  : u8"沙盘已解锁：直接拖动 = 移沙盘里面的画面（用下方【移动】钮移元素）";
+        break;
+    }
     default: return false;
     }
     return true;
@@ -132,6 +148,16 @@ static int wiGroupHandleHit(const State& st, const SandboxHandle& h, const Vec2&
 static bool wiGroupGizBegin(State& st, const SandboxHandle& h, const Vec2& m, int handle) {
     Vec2 mn, mx;
     if (!wiGroupFrameGet(st, mn, mx)) return false;
+    // 集体旋转：任一组员是容器 → 整组禁转（与单块同一份单源 wiLayerNoRotate）
+    if (handle == 8) {
+        for (const State::WILayer& X : st.wiLayers) {
+            if (!X.visible || !wiEditIsMulti(st, X.id)) continue;
+            if (wiLayerNoRotate(st, X)) {
+                st.tip = wiNoRotateTip(X);
+                return false;
+            }
+        }
+    }
     st.wiGiz       = (handle == 8) ? 6 : 5;
     st.wiGizH      = (handle == 8) ? -1 : handle;
     st.wiGizPress  = m;
@@ -161,6 +187,62 @@ static bool wiGroupGizBegin(State& st, const SandboxHandle& h, const Vec2& m, in
     const Vec2 gc((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
     st.wiGroupAng0 = atan2f(st.wiGizPressW.y - gc.y, st.wiGizPressW.x - gc.x);
     return true;
+}
+
+// 沙盘元素（CTL_SANDBOX）：按下本体 = 开始「画面平移」（wiGiz = 7）—— 移的是沙盘里面的画面（网格+子元素），
+//   不动元素位置（用户口径 2026-12-25：这个状态滑动应该移动沙盘里面画面，不是移动位置）。
+//   元素位置走下方【移动】钮（wiEditBarDispatch case 4 → wiGizBegin kind=1，照旧）。
+static void wiSandboxPanBegin(State& st, const SandboxHandle& h, const Vec2& m, int sel) {
+    if (sel < 0 || sel >= (int)st.wiLayers.size()) return;
+    wiLayoutResolve(st);
+    const State::WILayer& S = st.wiLayers[(size_t)sel];
+    WiSandboxView* v = wiSandboxViewOf(st, S.id);
+    if (!v) { st.wiSandboxViews.push_back(WiSandboxView{ S.id, 0.0f, 0.0f }); v = &st.wiSandboxViews.back(); }
+    st.wiGizSel = sel;
+    st.wiLayerPick = sel;
+    st.wiGiz = 7;
+    st.wiGizH = -1;
+    st.wiGizPress = m;
+    st.wiGizPressW = wiScreenToWorld(h, m);
+    st.wiGizDx = v->ox;                // 复用快照字段：记按下瞬间的画面偏移（世界单位）
+    st.wiGizDy = v->oy;
+}
+
+// 手柄优先按下（**只判手柄**，不判本体 / 按钮条）：布局页按下时先于滚动条调用 ——
+//   选中的滚轮容器，右中（横向容器的下中）手柄正压在滚动条轨道上，之前被滚动条先吃走 →
+//   拖「调大小」变成了拖条（用户口径 2026-12-25「右边上下中间调整大小成滑动滚轮」）。
+//   这里命中 = 拉伸（多选 ≥2 = 组缩放 / 组旋转）；没命中什么都不改，交回上层继续判滚动条 / 本体。
+bool wiEditHandlePress(State& st, WindowInstance& win, const Vec2& m) {
+    const int sel = st.wiGizSel;
+    if (sel < 0 || sel >= (int)st.wiLayers.size()) return false;
+    wiLayoutResolve(st);                     // 手柄位置与渲染同源
+    const State::WILayer& S = st.wiLayers[(size_t)sel];
+    if (!S.visible) return false;
+    const SandboxHandle h = wiEditHandle(win);
+    if (!h.valid) return false;
+    const float sc = g_uiCtx.scale;
+    const bool groupMode = st.wiMulti && st.wiMultiIds.size() >= 2;
+    if (groupMode) {
+        const int gh = wiGroupHandleHit(st, h, m);
+        if (gh >= 0) return wiGroupGizBegin(st, h, m, gh);
+        return false;
+    }
+    const bool bound = wiLayerBoundToSplit(st, S);
+    const bool inFrame = wiLayerInFoldFrame(st, S);
+    Vec2 hw[8];
+    wiGizHandlesW(S, hw);
+    const float hit = 8.0f * sc;
+    for (int i = 0; i < 8; i++) {
+        const Vec2 p = g_sandboxes.worldToScreen(h, hw[i]);
+        if (fabsf(m.x - p.x) <= hit && fabsf(m.y - p.y) <= hit) {
+            if (bound) { st.tip = u8"这个子级的位置和大小由分割线接管（拖动分割线的缝来改）"; return true; }
+            if (inFrame) { st.tip = u8"这个折叠卡片由折叠框架自动排序，不能拉伸"; return true; }
+            wiGizBegin(st, h, m, sel, 2, i);
+            if (st.wiPlacePending) st.wiPlaceBaseScale = st.wiPlaceScale;
+            return true;
+        }
+    }
+    return false;
 }
 
 // 已选中块「优先」按下：只看当前这一块的手柄 / 按钮条 / 本体。
@@ -216,6 +298,12 @@ bool wiEditSelectedPress(State& st, WindowInstance& win, const Vec2& m) {
     // 本体按下：进入移动。
     if (wiLayerHitWorld(S, wiScreenToWorld(h, m))) {
         if (bound) { st.tip = u8"这个子级的位置和大小由分割线接管（拖动分割线的缝来改）"; return true; }
+        // 沙盘元素：本体按下/滑动 = 移沙盘里面的画面（不是移动元素位置；位置走下方【移动】钮）
+        //   按钮条【锁】开启（wiSandboxLock）时不再平移画面 → 走普通移动（wiGizBegin kind=1）
+        if (S.kind == 3 && S.tpl == wctl::CTL_SANDBOX && !st.wiSandboxLock) {
+            wiSandboxPanBegin(st, h, m, st.wiGizSel);
+            return true;
+        }
         // 多选里点「已选中」的这块：按住拖 = 整组移动；没拖就松手 = 从多选摘掉（见 releaseModPage）
         if (st.wiMulti && wiEditIsMulti(st, S.id)) st.wiToggleOffId = S.id;
         wiGizBegin(st, h, m, st.wiGizSel, 1, -1);
@@ -330,6 +418,12 @@ bool wiEditGizmoPress(State& st, WindowInstance& win, const Vec2& m) {
             st.tip = u8"这个折叠卡片由折叠框架自动排序（点标题条折叠/展开）";
             return true;
         }
+        // 沙盘元素：拖本体 = 平移沙盘里面的画面（模拟沙盘操作），不是移动元素位置（位置走下方【移动】钮）。
+        //   按钮条【锁】开启（wiSandboxLock）时不再平移画面 → 落到下面容器分支走普通移动
+        if (Lh.kind == 3 && Lh.tpl == wctl::CTL_SANDBOX && !st.wiSandboxLock) {
+            wiSandboxPanBegin(st, h, m, i);
+            return true;
+        }
         if (wiLayerIsContainer(Lh)) {
             // 主页面：容器本体可选中并拖动；八手柄拉伸/旋转走上面的选中路径，与普通元素一致。
             // 进入内部后根容器已被 wiEditInScope 排除，兜底在 wiGizBegin。
@@ -375,6 +469,14 @@ bool wiEditGizmoDrag(State& st, WindowInstance& win, const Vec2& m) {
     State::WILayer& L = st.wiLayers[(size_t)std::max(0, std::min(st.wiGizSel, (int)st.wiLayers.size() - 1))];
     const Vec2 w = wiScreenToWorld(h, m);
 
+    if (st.wiGiz == 7) {                       // 沙盘画面平移：改沙盘视图偏移（元素 dx/dy 不动）
+        WiSandboxView* v = wiSandboxViewOf(st, L.id);
+        if (!v) { st.wiGiz = 0; return true; }
+        v->ox = st.wiGizDx + (w.x - st.wiGizPressW.x);
+        v->oy = st.wiGizDy + (w.y - st.wiGizPressW.y);
+        wiLayoutResolve(st);                   // wiSandboxViewSync 把偏移施到沙盘后代（子元素跟着画面走）
+        return true;
+    }
     if (st.wiGiz == 5) {                       // 集体缩放：整组按锚点（手柄对面）等比/自由缩放
         const Vec2 mn = st.wiGroupC0, mx = st.wiGroupC1;
         const Vec2 anchor = st.wiGroupAnchor;
@@ -425,6 +527,7 @@ bool wiEditGizmoDrag(State& st, WindowInstance& win, const Vec2& m) {
             for (State::WILayer& G : st.wiLayers) {
                 if (G.id != st.wiGroupIds[k]) continue;
                 if (wiParentInGroup(st, G)) break;         // 父级在组里：跟着父级转，不重复搬
+                if (wiLayerNoRotate(st, G)) break;   // 滚轮容器禁转（兜底：不写它的角度）
                 float ang = st.wiGroupAng[k] + delta;
                 while (ang < 0.0f) ang += 360.0f;
                 while (ang >= 360.0f) ang -= 360.0f;
@@ -507,6 +610,7 @@ bool wiEditGizmoDrag(State& st, WindowInstance& win, const Vec2& m) {
         return true;
     }
     if (st.wiGiz == 3) {                       // 旋转：绕旋转轴心（九点，默认中心）转
+        if (wiLayerNoRotate(st, L)) { st.wiGiz = 0; return true; }   // 滚轮容器禁转（兜底）
         const Vec2 pv(st.wiGizPvx, st.wiGizPvy);  // 快照轴心
         const float a1 = atan2f(w.y - pv.y, w.x - pv.x);
         float deg = st.wiGizAng + (a1 - st.wiGizA0) * 180.0f / kPi;
@@ -647,5 +751,6 @@ void wiEditCreateWidget(State& st, int tpl) {
 
 } // namespace modpage
 } // namespace ui
+
 
 

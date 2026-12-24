@@ -7,6 +7,54 @@
 
 namespace ui::modpage {
 
+// ============================================================
+// 沙盘元素（CTL_SANDBOX）主画板预览「画面平移」
+//   拖动沙盘 = 移沙盘里面的画面（网格 + 子元素整体平移），不动元素位置（位置走下方【移动】钮）。
+//   偏移存 State（编辑器视图状态）：不写存档、不进页面数据；进沙盘内部编辑时按 0 处理（那层画布另有自己的视图）。
+// ============================================================
+WiSandboxView* wiSandboxViewOf(State& st, int layerId) {
+    for (WiSandboxView& v : st.wiSandboxViews) if (v.id == layerId) return &v;
+    return nullptr;
+}
+const WiSandboxView* wiSandboxViewOf(const State& st, int layerId) {
+    for (const WiSandboxView& v : st.wiSandboxViews) if (v.id == layerId) return &v;
+    return nullptr;
+}
+void wiSandboxViewReset(State& st) { st.wiSandboxViews.clear(); }
+
+static bool sbxDescendantOf(const State& st, const State::WILayer& D, int ancId) {
+    int pid = D.parentId;
+    for (int g = 0; pid >= 0 && g < 32; g++) {
+        if (pid == ancId) return true;
+        int next = -1;
+        for (const State::WILayer& X : st.wiLayers) if (X.id == pid) { next = X.parentId; break; }
+        if (next == pid || next < 0) break;
+        pid = next;
+    }
+    return false;
+}
+
+void wiSandboxViewSync(State& st) {
+    if (st.wiSandboxViews.empty()) return;
+    // 沙盘已删 / 不再是沙盘 → 偏移一起扔掉（防 id 复用串到别的元素上）
+    st.wiSandboxViews.erase(std::remove_if(st.wiSandboxViews.begin(), st.wiSandboxViews.end(),
+        [&](const WiSandboxView& v) {
+            for (const State::WILayer& L : st.wiLayers)
+                if (L.id == v.id) return !(L.kind == 3 && L.tpl == wctl::CTL_SANDBOX);
+            return true;
+        }), st.wiSandboxViews.end());
+    for (const WiSandboxView& v : st.wiSandboxViews) {
+        if (v.ox == 0.0f && v.oy == 0.0f) continue;
+        if (wiIsEditRoot(st, v.id)) continue;    // 正在【进入】这块沙盘编辑：那层画布另有视图，不叠这份偏移
+        for (State::WILayer& D : st.wiLayers) {
+            if (D.id == v.id || !D.res.ok) continue;
+            if (!sbxDescendantOf(st, D, v.id)) continue;
+            D.res.cx -= v.ox;
+            D.res.cy -= v.oy;
+        }
+    }
+}
+
 CanvasFrame makeSoloSandboxFrame(const State& st, const State::WILayer& root) {
     (void)st;
     CanvasFrame f;

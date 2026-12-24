@@ -1,0 +1,16 @@
+2026-12-24-2208-Plume-UI+同步矢量圆润方式描边与面板互斥.txt
+
+把 Vastbox 当日矢量图/面板修复同步到主版本 F:\0-Plume-UI\Plume-UI+（该版本文件结构较旧，逐处移植，未整文件覆盖）：
+1) ModPage_Types.h：WILayer 新增 vmode（0 系统派发/1 自定义四角px/2 跟随放大；-1 旧档）、vstrokeOn、vstrokeWidthSys；注册字段。
+2) ModPage_LuaDoc.cpp：读写 vmode / strokeOn / strokeWidthSys。
+3) ModPage_Tpl_LayerDraw.cpp：
+   - 矢量填充色 tintRole>0 直接 ColorItemValue(role-1)（系统色项），alpha 不再被强行置 1；
+   - 圆润按 vmode：0 系统派发（固定逻辑像素 10×scale×radiusScale 换算回设计像素）/ 1 自定义四角 vradPx（-1 回系统）/ 2 比例×短边；
+   - 矢量描边：vstrokeOn（旧档 strokeW>0）才描；宽 = vstrokeWidthSys ? 系统边框宽 : strokeW×wk；
+     色 = strokeRole>0 ? ColorItemValue(role-1) : strokeColor；方形/胶囊外扩描边色+内盖填色，多边形外扩 fillRoundedPolygon。
+4) ModPage_Tpl_Prop.cpp：Values↔WILayer 同步 vmode/vpx/vstrokeOn/vstrokeWidthSys；矢量描边写回（修复改色不生效始终黑）；
+   描边宽 -1=系统派发（默认），描边色默认 -1→strokeRole=5（文字色系统色项）；kCtlStrokeVal 输入 <0 回系统派发。
+5) ElemPropPanel.h / _Internal.h / _Body.cpp / _Click.cpp：矢量区改「圆润方式」下拉（跟随系统派发/自定义四角px/跟随放大）；
+   新增「描边」开关、「描边宽跟随系统」开关（描边宽行 -1 显示系统派发）、描边颜色 colorRow 直接接系统色 id；ddVal 槽扩到 16。
+6) ModPage_Interact_Click.cpp / ModPage_Interact.cpp：右侧面板互斥——开【元件/矢量图】或【层级】时收起 交互/模板/文本 等面板，防重叠。
+验证：cmake --build 0-Release -j8 EXIT=0（Plume-UI.exe 22:08:42）；启动冒烟 alive=True。未肉眼验收。

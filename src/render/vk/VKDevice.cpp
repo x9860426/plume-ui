@@ -345,6 +345,13 @@ void VKDevice::setSDFParams(int mode, float x, float y, float w, float h,
 
 void VKDevice::setAAEnabled(bool on) { aaOn_ = on ? 1.0f : 0.0f; }
 
+// 圆角裁剪（逻辑坐标 + 像素半径；<=0 = 不裁）。状态随每条 VKCmd 快照 → present 时进 push 常量。
+void VKDevice::setRoundClip(float x, float y, float w, float h, float radius) {
+    if (!(radius > 0.0f && w > 0.0f && h > 0.0f)) { rClipR_ = 0.0f; return; }
+    rClipX_ = x; rClipY_ = y; rClipW_ = w; rClipH_ = h; rClipR_ = radius;
+}
+void VKDevice::clearRoundClip() { rClipR_ = 0.0f; }
+
 // 布局逻辑尺寸（纯数据写入：跨线程安全，离屏重建延迟到 presentImpl）
 void VKDevice::setTargetSize(int w, int h) {
     if (w <= 0 || h <= 0 || (w == tw_ && h == th_)) return;
@@ -432,6 +439,11 @@ void VKDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
     // 回放侧直接 push，不依赖渲染线程读到的开关状态。
     c.aaOn = aaOn_ ? aaStr_ : 0.0f;
     c.rot = sdfRot_;
+    // 圆角裁剪快照（<=0 = 不裁）
+    c.clipRadius = (rClipR_ > 0.0f) ? rClipR_ : 0.0f;
+    if (c.clipRadius > 0.0f) {
+        c.clipX = rClipX_; c.clipY = rClipY_; c.clipW = rClipW_; c.clipH = rClipH_;
+    }
     c.pageOn = pageTransformOn() ? 1 : 0;
     if (c.pageOn) {
         const float* m = pageInvRows();
@@ -462,7 +474,10 @@ void VKDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
         if (b.sdfMode == 0 && b.texId == c.texId &&
             b.scissorOn == c.scissorOn &&
             (!c.scissorOn || (b.scX == c.scX && b.scY == c.scY &&
-                              b.scW == c.scW && b.scH == c.scH))) {
+                              b.scW == c.scW && b.scH == c.scH)) &&
+            b.clipRadius == c.clipRadius &&
+            (c.clipRadius <= 0.0f || (b.clipX == c.clipX && b.clipY == c.clipY &&
+                                      b.clipW == c.clipW && b.clipH == c.clipH))) {
             b.indexCount += c.indexCount;
             return;
         }
@@ -723,6 +738,8 @@ void VKDevice::setScissorRect(int, int, int, int) {}
 void VKDevice::resetScissorRect() {}
 void VKDevice::pushScissorRect(int, int, int, int) {}
 void VKDevice::popScissorRect() {}
+void VKDevice::setRoundClip(float, float, float, float, float) {}
+void VKDevice::clearRoundClip() {}
 void VKDevice::setAAEnabled(bool) {}
 void VKDevice::setSDFParams(int, float, float, float, float, float, float, float, float, float) {}
 void VKDevice::setTargetSize(int, int) {}   // 渲染目标尺寸（stub：无 VK 资源）

@@ -93,7 +93,9 @@ BtnAction handlePress(WindowInstance& win, const Vec2& m) {
         resizeGripRect(win).contains(m))                            return BtnAction::Resize;
     // 前置判据只认 movable（hoverTitleBar 已含 isDraggable && !fixedSize）：
     // 禁止移动的窗口，标题栏按下不产生拖拽动作
-    if (win.hoverTitleBar)  return BtnAction::DragTitle;
+    if (win.hasTitleBar() && win.isDraggable() && !win.fixedSize &&
+        m.x >= win.x && m.x <= win.x + win.w &&
+        m.y >= win.y && m.y <= win.y + titleBarHeight(win)) return BtnAction::DragTitle;
     return BtnAction::None;
 }
 

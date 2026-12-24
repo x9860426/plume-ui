@@ -36,4 +36,14 @@ inline bool parseInt(const std::string& s, int& out) {
     return true;
 }
 
+// 便利版：解析失败返回 fallback（全项目禁止再直接 atoi/atof）
+inline int parseIntOr(const std::string& s, int fallback = 0) {
+    int v = 0;
+    return parseInt(s, v) ? v : fallback;
+}
+inline float parseFloatOr(const std::string& s, float fallback = 0.0f) {
+    float v = 0.0f;
+    return parseFloat(s, v) ? v : fallback;
+}
+
 } // namespace ui

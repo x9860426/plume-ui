@@ -174,11 +174,29 @@ static bool wiEditToolAction(WindowInstance& win, modpage::State& st, bool demoS
                 st.wiEditId.clear();
                 st.wiEditBtnHover = -1;
                 st.layerDrop.open = false;
+            } else if (d.action == kWIEditActDemo) {    // 演示 = 悬浮窗预览本页（运行时同源绘制）
+                if (st.wiLayers.empty()) {
+                    st.tip = u8"演示：本页还没有元素";
+                    return true;
+                }
+                st.layerDrop.open = false;
+                st.elemProp.open = false;
+                st.tip = d.tip;
+                // 演示画布 = 「演示窗口比例」那一档（0 跟随当前窗口）；编辑画布不受影响
+                const Vec2 dsz = wiDemoArtSize(win);
+                openLayersWindow(st.wiLayers, (int)dsz.x, (int)dsz.y);
             } else if (d.action == kWIEditActUIFloat) {  // 设置 = 打开「UI悬浮窗」（居中模态）
                 g_layerStack.pendingOpen(FindWindowConfigIndex("ui_float"));
             } else if (d.action == kWIEditActLayerSet) {  // 层级 = 右侧下拉面板（不是窗）
                 st.layerDrop.open = !st.layerDrop.open;
                 if (st.layerDrop.open && !st.layerDrop.inited) layerset::resetRows(st.layerDrop);
+                if (st.layerDrop.open) {                 // 面板互斥：开层级面板收起其它右侧面板
+                    st.wiIntOpen = false;
+                    st.wiWinTplOpen = false;
+                    st.wiWTPreviewOpen = false;
+                    st.wiTextQuick = false;
+                    st.assetDrop.open = false;
+                }
             } else if (d.action == kWIEditActUndo) {     // 撤销 = 文档级退一步（元素 + 层级树，编辑页不退出）
                 if (wiDocUndo(st)) { st.tip = d.tip; }
             } else if (d.action == kWIEditActRedo) {     // 取消 = 恢复刚撤销的那一步
@@ -191,6 +209,11 @@ static bool wiEditToolAction(WindowInstance& win, modpage::State& st, bool demoS
                 st.assetDrop.title = vec ? u8"矢量图" : u8"元件";
                 st.assetDrop.vecOnly = vec;
                 st.layerDrop.open = false;
+                // 面板互斥：开【元件/矢量图】必须收起其它右侧面板，避免重叠
+                st.wiIntOpen = false;
+                st.wiWinTplOpen = false;
+                st.wiWTPreviewOpen = false;
+                st.wiTextQuick = false;
                 st.wiPendingKind = 0;
                 // 调节中的那块如果还是空「元件」（没有图的占位），选图就填它；
                 // 文本 / 交互 / 矢量图永远不填（各是各的类型），一律生成新块
@@ -257,6 +280,10 @@ static bool wiEditClickStage(WindowInstance& win, modpage::State& st, const Vec2
         if (wiTplClick(st, m)) return true;      // 交互模板面板：点卡片即落块
         if (wiWinTplClick(st, m)) return true;   // 窗口模板面板：点卡片开预览
         if (!page.contains(m)) return false;
+        // 拉伸手柄先于滚动条：选中容器的右中/下中手柄正压在条上 → 按手柄 = 调大小（用户口径 2026-12-25）
+        if (wiEditHandlePress(st, win, m)) return true;
+        // 滚轮容器内嵌编辑：容器自己的滚动条（拖它 = 沿内容挪视图，不动元素）
+        if (wiScrollBarPress(st, win, m)) return true;
         // 调节模式：手柄 / 移动·旋转小钮 / 元素本体 先命中；按中元素即进入调节模式
         if (wiEditGizmoPress(st, win, m)) return true;
         if (st.wiPlacePending) return true;         // 待定放置：点空白不退出、不丢整套
@@ -294,6 +321,14 @@ static bool clickWiBoard(WindowInstance& win, modpage::State& st, const Vec2& m)
     if (st.wiWTPreviewOpen && wiWTPreviewClick(st, m)) return true;
     // 集体编辑面板（多选 ≥2 点【编辑】打开）：画在最上层，先吃掉它的点
     if (st.wiGroupEditOpen && modpage::wiGroupPanelClick(st, win, page, m)) return true;
+    // 拉伸手柄（八手柄）先于滚动条：右中/下中手柄压在条上时 = 调大小（不是拖条）
+    if (!overAsset && !overLayer && hitBtn < 0 && !demoSim &&
+        wiEditHandlePress(st, win, m)) return true;
+    // 滚轮容器内嵌编辑：容器自己的滚动条**先于**「已选中块先动」——
+    //   否则选中元素（或它的手柄/按钮条）压在滚动条上时，条永远点不动
+    //   （用户 2026-12-24：滚轮容器滑动条无法交互）。命中几何读绘制发布的那一份，不另算。
+    if (!overAsset && !overLayer && hitBtn < 0 && !demoSim &&
+        wiScrollBarPress(st, win, m)) return true;
     // 工具栏（返回 / 撤销 / 取消 / 层级 …）压过选中的块：块或它的按钮条正压在工具钮上时，
     // 点的必须是工具钮（用户口径 2026-12-05：重叠在「层级 / 撤回」上按了没反应）
     // 多项（多选）模式下不再走「已选中块优先」：那会无视 z 序先命中主选中（下层）块，

@@ -45,6 +45,7 @@ void centerWorld(SandboxState& st) {
 // 世界原点 (0,0) 钉在视口中心后再按 pan 偏移：pan 永远表示 (0,0) 的屏幕落点。
 // 有限轴把世界边与视口的关系钳住：边缘灰最多铺到相对 50%，不允许把世界整个拖出视口。
 void clampPan(SandboxState& st) {
+    if (st.panFree) return;                 // 自由平移（沙盘内嵌编辑画布）：拖到哪算哪，不夹回世界边
     const float ws = worldScale(st.zoom);
     auto axis = [&](float& pan, float worldSize, float view0, float viewSize) {
         if (worldSize <= 0.0f) return;
@@ -261,6 +262,7 @@ SandboxHandle SandboxSystem::begin(RenderDevice* dev, WindowInstance& win,
     st->showAxes = req.showAxes;
     st->zoomAtCenter = req.zoomAtCenter;
     st->board = req.board;
+    st->panFree = req.panFree;
     if (req.wheelZoomStep > 0.0f) st->wheelZoomStep = req.wheelZoomStep;
 
     if (!st->inited) {
@@ -297,7 +299,7 @@ SandboxHandle SandboxSystem::begin(RenderDevice* dev, WindowInstance& win,
     clampPan(*st);
     // 全貌状态 = 已经缩到最小：整块必须居中。最小缩放本来就是「看全图」，
     // 偏到角上会让人以为画布没了（用户口径 2026-11-30「显示区域要居中」）。
-    if ((st->worldW > 0.0f || st->worldH > 0.0f) && st->zoom <= st->minZoom + 1e-3f)
+    if (!st->panFree && (st->worldW > 0.0f || st->worldH > 0.0f) && st->zoom <= st->minZoom + 1e-3f)
         centerWorld(*st);
 
     dev->pushScissorRect((int)req.viewRect.pos.x, (int)req.viewRect.pos.y,
@@ -433,6 +435,18 @@ bool SandboxSystem::centerWorldView(WindowInstance& win, const char* id) {
     for (auto& st : items_) {
         if (st.winId != win.id || st.id != (id ? id : "")) continue;
         centerWorld(st);
+        clampPan(st);
+        return true;
+    }
+    return false;
+}
+
+bool SandboxSystem::centerWorldPoint(WindowInstance& win, const char* id, const Vec2& worldCenter) {
+    for (auto& st : items_) {
+        if (st.winId != win.id || st.id != (id ? id : "")) continue;
+        const float ws = worldScale(st.zoom);
+        st.pan.x = st.viewRect.pos.x + st.viewRect.size.x * 0.5f - worldCenter.x * ws;
+        st.pan.y = st.viewRect.pos.y + st.viewRect.size.y * 0.5f - worldCenter.y * ws;
         clampPan(st);
         return true;
     }

@@ -614,6 +614,15 @@ bool ColorPickerBoundTo(const Color* target, const int* roleTarget) {
     return st.targetCustom == target && st.targetRole == roleTarget;
 }
 
+// 只按颜色缓冲反查（不管令牌目标）：面板/色块窗口关了要顺带关掉绑在它身上的调色板
+bool ColorPickerBoundToTarget(const Color* target) {
+    if (!target) return false;
+    WindowInstance* cp = g_layerStack.findWindowByConfig("color_picker");
+    if (!cp) return false;
+    picker::State& st = cp->getState<picker::State>();
+    return st.bindMode == 3 && st.targetCustom == target;
+}
+
 void SetColorPickerSpawnNear(int refWinId) {
     picker::pendingBind().spawnNear = refWinId;
 }

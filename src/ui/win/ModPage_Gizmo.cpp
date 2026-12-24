@@ -137,7 +137,7 @@ void wiStrokeSeg(RenderDevice* dev, const Vec2& a, const Vec2& b,
 // 调节模式按钮条的外观表：图标一律 PNG（禁止代码画的十字/箭头），文字在右
 //   ico 用老路径写就行 —— ImageSystem 读不到会按文件名在 assets/images 里兜底
 const WIGizBtnDef* wiGizBtnDefs() {
-    static const WIGizBtnDef kDefs[7] = {
+    static const WIGizBtnDef kDefs[8] = {
         { UI_ICON("copy.png"),   u8"复制" },
         { UI_ICON("delete.png"), u8"删除" },
         { UI_ICON("edit.png"),   u8"编辑" },
@@ -145,6 +145,7 @@ const WIGizBtnDef* wiGizBtnDefs() {
         { UI_ICON("move.png"),   u8"移动" },
         { UI_ICON("rotate.png"), u8"旋转" },
         { UI_ICON("indent_in.png"), u8"进入" },  // 进容器内部精确编辑
+        { UI_ICON("锁.png"), u8"锁" },           // 只有沙盘有：开 = 拖本体正常移动沙盘；关 = 拖本体移沙盘里面画面
     };
     return kDefs;
 }
@@ -204,15 +205,17 @@ bool wiBarAnchorBox(const State& st, Vec2& mn, Vec2& mx) {
     return true;
 }
 
-// 按钮条几何的真身：给世界 AABB，出 7 个按钮矩形（渲染与命中共用这一份）
-void wiGizBarRectsBox(const SandboxHandle& h, Vec2 wmn, Vec2 wmx, float s, Rect out[7]) {
+// 按钮条几何的真身：给世界 AABB，出 8 个按钮矩形（渲染与命中共用这一份）。
+//   withLock=true（选中的是沙盘）：下排 4 枚 移动 · 锁 · 旋转 · 进入（锁挨着移动）；其它元素下排 3 枚，out[7] 给零矩形。
+void wiGizBarRectsBox(const SandboxHandle& h, Vec2 wmn, Vec2 wmx, float s, Rect out[8], bool withLock) {
     constexpr float kGizBarTopSafe = 58.0f;   // 顶部工具按钮带高（×scale）：调节条从这里往下让
     const Vec2 pmin = g_sandboxes.worldToScreen(h, Vec2(wmn.x, wmn.y));
     const Vec2 pmax = g_sandboxes.worldToScreen(h, Vec2(wmx.x, wmx.y));
     const float bw = 70.0f * s, bh = 28.0f * s, gap = 6.0f * s;
     const float cx = (pmin.x + pmax.x) * 0.5f;
     const float topW = bw * 4.0f + gap * 3.0f;   // 上排总宽
-    const float botW = bw * 3.0f + gap * 2.0f;   // 下排总宽（移动 / 旋转 / 进入）
+    const int   botN = withLock ? 4 : 3;         // 下排枚数（沙盘多一枚「锁」）
+    const float botW = bw * (float)botN + gap * (float)(botN - 1);   // 下排总宽
 
     // 视口（屏幕绝对）与可用区间：按钮整块必须落在里面
     const Rect vf = h.viewRect;
@@ -255,12 +258,17 @@ void wiGizBarRectsBox(const SandboxHandle& h, Vec2 wmn, Vec2 wmx, float s, Rect 
 
     for (int i = 0; i < 4; i++)
         out[i] = Rect(Vec2(tx + (float)i * (bw + gap), ty), Vec2(bw, bh));
-    out[4] = Rect(Vec2(bx, by), Vec2(bw, bh));
-    out[5] = Rect(Vec2(bx + bw + gap, by), Vec2(bw, bh));
-    out[6] = Rect(Vec2(bx + (bw + gap) * 2.0f, by), Vec2(bw, bh));
+    // 下排：沙盘 = 移动(4) · 锁(7) · 旋转(5) · 进入(6)；其它元素 = 移动(4) · 旋转(5) · 进入(6)
+    static const int kBotOrder[4] = { 4, 7, 5, 6 };
+    for (int k = 0; k < botN; k++) {
+        const int idx = withLock ? kBotOrder[k]
+                                 : (k == 0 ? 4 : (k == 1 ? 5 : 6));
+        out[idx] = Rect(Vec2(bx + (float)k * (bw + gap), by), Vec2(bw, bh));
+    }
+    if (!withLock) out[7] = Rect(Vec2(0.0f, 0.0f), Vec2(0.0f, 0.0f));   // 不是沙盘：没有「锁」钮
 }
 
-void wiGizBarRects(const SandboxHandle& h, const State::WILayer& L, float s, Rect out[7]) {
+void wiGizBarRects(const SandboxHandle& h, const State::WILayer& L, float s, Rect out[8]) {
     Vec2 q[4];
     wiLayerCornersW(L, q);
     Vec2 mn = q[0], mx = q[0];
@@ -268,7 +276,7 @@ void wiGizBarRects(const SandboxHandle& h, const State::WILayer& L, float s, Rec
         mn.x = std::min(mn.x, q[i].x); mn.y = std::min(mn.y, q[i].y);
         mx.x = std::max(mx.x, q[i].x); mx.y = std::max(mx.y, q[i].y);
     }
-    wiGizBarRectsBox(h, mn, mx, s, out);
+    wiGizBarRectsBox(h, mn, mx, s, out, L.kind == 3 && L.tpl == wctl::CTL_SANDBOX);
 }
 
 // 待定放置按钮条（确定 / 取消）：两根，贴在根层下方；几何与 wiGizBarRects 同款约束
@@ -340,6 +348,11 @@ void wiGizBegin(State& st, const SandboxHandle& h, const Vec2& m,
         if (wiLayerIsContainer(G) && wiIsEditRoot(st, G.id)) {
             if (kind == 1 || kind == 2 || kind == 3)
                 kind = 0;
+        }
+        // 容器一律禁止旋转（滚轮容器/沙盘/分割线/折叠，单源见下；用户口径 2026-12-25）
+        if (kind == 3 && wiLayerNoRotate(st, G)) {
+            st.tip = wiNoRotateTip(G);
+            kind = 0;
         }
     }
     st.wiGizSel = sel;
@@ -614,10 +627,46 @@ bool wiEditInScope(const State& st, const State::WILayer& L, bool includeRoot) {
 // 渲染口径与命中口径分开（用户口径 2026-11-29：锁定后代「还显示，但主编辑层级无法选中」）：
 //   命中 / 选中 / 多选 / 层级行 = 只认 wiEditInScope，作用域外一律不响应；
 //   主画板渲染：主页面（root < 0）下未进入容器的后代照样原样画出，超出祖先容器由裁剪框切掉，
-//   看得见、点不中；进入容器内部后仍只画当前作用域。
+//   看得见、点不中；进入容器内部后只画当前作用域，
+//   但**当前根里面的嵌套容器后代照样显示、点不中**（用户口径 2026-12-25：只能编辑一层，
+//   嵌套的滚轮容器要把里面的 UI 画出来 —— 以前整棵不画，进去后嵌套容器是空的）。
 bool wiEditRenderable(const State& st, const State::WILayer& L) {
     if (wiEditInScope(st, L, true)) return true;
-    return wiEditRootId(st) < 0 && wiLockedByAncestorContainer(st, L);
+    if (!wiLockedByAncestorContainer(st, L)) return false;
+    const int root = wiEditRootId(st);
+    if (root < 0) return true;                  // 主页面：所有被锁后代都显示
+    int pid = L.parentId;                       // 已进入容器：当前根的后代（被嵌套容器锁住的）也显示
+    for (int g = 0; pid >= 0 && g < 32; g++) {
+        if (pid == root) return true;
+        int next = -1;
+        for (const State::WILayer& X : st.wiLayers) if (X.id == pid) { next = X.parentId; break; }
+        if (next == pid || next < 0) break;
+        pid = next;
+    }
+    return false;
+}
+
+// 容器**一律**禁止旋转（用户口径 2026-12-25：「滚轮容器禁止旋转」「折叠和沙盘相关的…都不可以旋转」）：
+//   单源 = wiIsContainerLayer（滚轮容器 / 沙盘 / 分割线 / 折叠卡 / 折叠框架）。
+//   容器的内部排版（滚动方向/圆角、槽位二分、折叠堆叠、沙盘世界）全按容器自身正向算 —— 一转全带偏，
+//   所以不管嵌不嵌套、在主画板还是容器内，只要是容器就不给转。
+//   单块旋转（wiGizBegin）、集体旋转（wiGroupGizBegin）、属性面板改角度（wiApplyGeometry）、
+//   拖动兜底（wiEditGizmoDrag）四处共用这一份。
+bool wiLayerNoRotate(const State& st, const State::WILayer& L) {
+    (void)st;
+    return wiIsContainerLayer(L);
+}
+
+// 禁转提示文案（按容器类型叫名字；未知类型回落「容器」）
+const char* wiNoRotateTip(const State::WILayer& L) {
+    if (L.kind == 3) {
+        if (L.tpl == wctl::CTL_SCROLLBOX)  return u8"滚轮容器禁止旋转";
+        if (L.tpl == wctl::CTL_SANDBOX)    return u8"沙盘禁止旋转";
+        if (L.tpl == wctl::CTL_DIVIDER)    return u8"分割线禁止旋转";
+        if (L.tpl == wctl::CTL_FOLD)       return u8"折叠卡片禁止旋转";
+        if (L.tpl == wctl::CTL_FOLD_FRAME) return u8"折叠框架禁止旋转";
+    }
+    return u8"容器禁止旋转";
 }
 
 // 容器内编辑是**强制**的：进门之后只能碰当前容器内部（用户口径 2026-11-29「强制只能仅编辑容器内」）

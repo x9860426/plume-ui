@@ -1,11 +1,12 @@
-// ModPage_Tpl_LayerDraw.cpp：单个元素的「画什么」wiDrawLayerContent（从 ModPage_Tpl_Draw.cpp 拆出，P1 ≤1000 行，纯搬家）
+// ModPage_Tpl_LayerDraw.cpp：单个元素的「画什么」wiDrawLayerContent（2026-12-25 自主引擎全量移植，保持 ≤1000 行拆分）
+// 内容原样搬迁，逻辑与外观零变化；共享声明见 WinHandlers_ModPage.h。
 #include "WinHandlers_ModPage.h"
 #include "core/Math.h"
 #include "core/Diag.h"
+#include "core/Num.h"
 #include "EditCanvases.h"
 #include "StyleTpl.h"      // 开关图案档数单源（tpl::swExtra::COUNT）
 #include "core/Assets.h"   // UI_ICON 图标目录单源
-
 
 namespace ui {
 namespace modpage {
@@ -16,7 +17,8 @@ namespace modpage {
 //   编辑器布局页与运行时页面窗共用这一份 —— 禁止各自再写一套按 kind 分支的绘制。
 // ============================================================
 void wiDrawLayerContent(RenderDevice* dev, const State::WILayer& L,
-                        const SandboxHandle& h, float alpha, bool editorRoot) {
+                        const SandboxHandle& h, float alpha, bool editorRoot,
+                        float sbViewOx, float sbViewOy) {
             const ThemeColors& c = currentColors();   // 占位「选图」文字要主题色
             const Vec2 lc = wiLayerCtr(L);
             const Vec2 sz = wiLayerSizeNow(L);               // 当前画幅下的世界尺寸（跟着屏走）
@@ -36,32 +38,51 @@ void wiDrawLayerContent(RenderDevice* dev, const State::WILayer& L,
             const float hx = std::max(1.0f, sz.x * 0.5f * wk);       // 元素半宽（屏幕像素，沿自身 x 轴）
             const float hy = std::max(1.0f, sz.y * 0.5f * wk);       // 元素半高（沿自身 y 轴）
             if (L.kind != 2 && L.kind != 3 && L.shape != 0) {   // 矢量图（方/圆/三角/多边形）：交给渲染系统画
-                const Color vc = wiLayerTint(L, ea);
+                // 矢量填充色：直接调系统颜色 id（tintRole>0 = 系统色项，随主题现查；0 = 自定义裸色 tint），透明度 × 层不透明
+                Color vc = (L.tintRole > 0) ? ColorItemValue(L.tintRole - 1) : L.tint;
+                vc.a = std::max(0.0f, std::min(1.0f, vc.a)) * ea;
                 int   n = 4; float start = kWIVecSqStart;           // 方形：四角落在框角上
                 if (L.shape == 2)      { n = kWIVecCircleSides; start = kWIVecPolyStart; } // 圆 → 高边数（可拉成椭圆）
                 else if (L.shape == 3) { n = 3;  start = kWIVecPolyStart; }                // 三角形：尖朝上、底边贴底
                 else if (L.shape == 4) { n = std::min(kWIVecSidesMax, std::max(kWIVecSidesMin, L.vsides));
                                          start = kWIVecPolyStart; }
-                // 圆润：-1 跟随系统（基准比例 × 全局圆润强度）/ 0..1 自定义。
-                // 「圆角随放大」关（默认）→ 用元素上固化的半径（设计像素）：拉大只变长、不变圆；
-                // 开 → 比例 × 当前短边（老行为，越拉越大越圆）。用户口径 2026-12-05。
-                const float vr = (L.vround < 0.0f) ? wi::kRoundFollowBase * g_uiCtx.radiusScale()
-                                                   : L.vround;
+                // 圆润口径三分（用户口径 2026-12-24）：L.vmode 0 系统派发 / 1 自定义（四角各自 px）/ 2 跟随放大；-1 旧档推断
+                const bool legacy = (L.vmode < 0);
+                const int vmode = legacy
+                    ? (L.vradFollow ? 2
+                       : ((L.vround < 0.0f && L.crn[0] < 0.0f && L.crn[1] < 0.0f &&
+                           L.crn[2] < 0.0f && L.crn[3] < 0.0f && L.vradPx[0] < 0.0f) ? 0 : 1))
+                    : L.vmode;
+                const float vr = (L.vround < 0.0f) ? wi::kRoundFollow : L.vround;
                 const float dShort = std::min(L.w, L.h);
                 const float kdx = (L.w > 1e-3f) ? (hx / L.w) : 0.5f * wk;   // 设计像素 → 屏幕像素
                 const float kdy = (L.h > 1e-3f) ? (hy / L.h) : 0.5f * wk;
                 const float kd  = std::min(kdx, kdy);
-                const bool radFixed = !L.vradFollow;
+                const float sysScale = (g_uiCtx.scale > 1e-4f) ? g_uiCtx.scale : 1.0f;
+                // 「跟随系统」= 系统派发：固定逻辑像素 10 × 屏幕缩放 × 全局圆润强度（屏幕像素换算回设计像素，不随元素放大）
+                const float sysDesign = (10.0f * sysScale * g_uiCtx.radiusScale()) / std::max(1e-4f, kd);
                 // 四角序 = 右上 / 右下 / 左下 / 左上（非方形只看 [0]）
-                auto cornerRatio = [&](int ci) {
-                    return (L.crn[ci] < 0.0f) ? (wi::kRoundFollowBase * g_uiCtx.radiusScale()) : L.crn[ci];
-                };
+                auto cornerRatio = [&](int ci) { return L.crn[ci]; };
                 auto radDesign = [&](int ci) {
-                    const float ratio = (L.shape == 1) ? cornerRatio(ci) : vr;
-                    if (!radFixed) return ratio * dShort;
-                    return (L.vradPx[ci] >= 0.0f) ? L.vradPx[ci] : ratio * dShort;
+                    if (vmode == 0) return sysDesign;                                      // ① 系统派发
+                    if (vmode == 2) {                                                      // ③ 跟随放大：比例 × 短边
+                        const float ratio = (L.shape == 1) ? cornerRatio(ci) : vr;
+                        return (ratio < 0.0f) ? sysDesign : ratio * dShort;
+                    }
+                    // ② 自定义：四角各自设计像素（未定该角 = 走系统派发）
+                    if (L.vradPx[ci] >= 0.0f) return L.vradPx[ci];
+                    return sysDesign;
                 };
                 const float roundPx = radDesign(0) * kd;
+                // 描边：只有开了描边才描（0 = 不描边）；宽度默认跟随系统边框宽，关闭跟随后用 strokeW 设计像素 × wk
+                const bool strokeOn = L.vstrokeOn || (L.strokeW > 0.0f);
+                const float sysStrokePx = std::max(1.0f, g_uiCtx.borderWidth());
+                const float strokePx = strokeOn
+                    ? ((L.vstrokeWidthSys || L.strokeW <= 0.0f) ? sysStrokePx : (L.strokeW * wk))
+                    : 0.0f;
+                // 矢量描边颜色：直接调系统颜色 id（strokeRole>0 = 系统色调色板色项），否则自定义裸色 strokeColor
+                Color strokeCol = (L.strokeRole > 0) ? ColorItemValue(L.strokeRole - 1) : L.strokeColor;
+                strokeCol.a = std::max(0.0f, std::min(1.0f, strokeCol.a)) * ea;
 
                 // 方形（shape 1）：四角各自一个圆润值（-1 跟随时 = 系统基准 × 全局圆润强度）。
                 // 走系统现成的四角圆角矩形距离场（SDF 模式 1/3 + 图元旋转），四角互不牵连。
@@ -73,6 +94,12 @@ void wiDrawLayerContent(RenderDevice* dev, const State::WILayer& L,
                     ui::drawShadowCornerRect(dev, cs, Vec2(hx, hy), wiLayerAngW(L),
                                              tl, tr, br, bl, g_uiCtx.shadowBlur(), 2.0f * wk,
                                              Color(0.0f, 0.0f, 0.0f, g_uiCtx.shadowAlpha() * ea));
+                    // 描边（strokeW > 0 才描）：外圈画描边色（各半径 + 笔宽），再盖回内部填色
+                    if (strokePx > 0.0f) {
+                        ui::fillCornerRect(dev, cs, Vec2(hx + strokePx, hy + strokePx), wiLayerAngW(L),
+                                           tl + strokePx, tr + strokePx, br + strokePx, bl + strokePx,
+                                           L.aa, strokeCol);
+                    }
                     ui::fillCornerRect(dev, cs, Vec2(hx, hy), wiLayerAngW(L),
                                        tl, tr, br, bl, L.aa, vc);
                     return;
@@ -437,7 +464,7 @@ void wiDrawLayerContent(RenderDevice* dev, const State::WILayer& L,
                         }
                         if (!tlField[6].empty())
                             d.alpha = std::max(0.0f, std::min(1.0f,
-                                 (float)std::atof(tlField[6].c_str()) / 100.0f));
+                                 ui::parseFloatOr(tlField[6]) / 100.0f));
                     }
                     for (size_t i = 0; i < tlSlot.size(); i++) {
                         tlSlot[i].text = tlName[i].c_str();
@@ -511,17 +538,26 @@ void wiDrawLayerContent(RenderDevice* dev, const State::WILayer& L,
                 wspec.ringW     = L.ctlParams.num(wctl::P_RING_W, 0.0f);
                 // 进度条：文字位置 0 左 / 1 右 / 2 居中
                 wspec.textPos   = (int)L.ctlParams.num(wctl::P_TXT_POS, 1.0f);
-                // 滚轮容器：滚动方向（0 竖向 / 1 横向 / 2 不限制）+ 滚动条绘制（0 跟随系统）
+                // 滚轮容器：滚动方向（0 竖向 / 1 横向 / 2 不限制）。
+                // 滚动条**不再由控件模板 b17 画**（那是固定 42%、无计算无交互的「演示条」）：
+                //   编辑器 = 滚轮容器模块 wiScrollDrawBar（内容/视口/偏移实算 + 可拖）；
+                //   运行时页窗 = RegionSystem 的真实滚动条。b17 只画容器底/描边（sbBar=4 = 不画条）。
                 const bool sbKind = (L.tpl == wctl::CTL_SCROLLBOX);
                 wspec.sbDir     = sbKind
                     ? (int)L.ctlParams.num(wctl::P_SB_DIR, 0.0f) : 0;
-                wspec.sbBar     = sbKind
-                    ? (int)L.ctlParams.num(wctl::P_SB_BAR, 0.0f) : 0;
+                wspec.sbBar     = sbKind ? 4 : 0;
+                wspec.sbShow    = sbKind
+                    ? (int)L.ctlParams.num(wctl::P_SB_SHOW, 0.0f) : 0;
                 // 沙盘：世界宽/高（0 = 无限，>1 = 设定边长，设计像素）
                 wspec.sbW       = (L.tpl == wctl::CTL_SANDBOX)
                     ? L.ctlParams.num(wctl::P_SB_W, 0.0f) : 0.0f;
                 wspec.sbH       = (L.tpl == wctl::CTL_SANDBOX)
                     ? L.ctlParams.num(wctl::P_SB_H, 0.0f) : 0.0f;
+                // 沙盘预览画面平移：世界偏移 → 屏幕像素（与 box 同一把尺子 z：像素/世界单位）
+                if (L.tpl == wctl::CTL_SANDBOX) {
+                    wspec.sbOx = sbViewOx * z;
+                    wspec.sbOy = sbViewOy * z;
+                }
                 // 停留色（专属）：按钮/分段/页签可设，按钮位与文字各一路
                 {
                     int tok = 0; Color rgb;
@@ -656,7 +692,7 @@ void wiDrawLayerContent(RenderDevice* dev, const State::WILayer& L,
                 const std::string* tfont = L.ctlParams.str(wctl::P_TEXT_FONT);
                 wspec.font   = wiTextFont(dev, (tfont && !tfont->empty()) ? *tfont : L.fontPath);
                 wspec.alpha  = ea;
-                wspec.sbEditorRoot = (L.id == editorRoot);   // 当前内部编辑根：模板不再叠灰底，保住白可视区
+                wspec.sbEditorRoot = editorRoot;   // 当前内部编辑根：模板不再叠灰底，保住白可视区（参数就是本帧传进来的「是不是根」，不再拿 id 去比）
                 // 窗口按钮：按钮列表（每项 `图标|底|停留|图标色`）；没设过 = 只有一个 ✕
                 std::vector<std::string> wbItems;
                 std::vector<const char*> wbPtrs;

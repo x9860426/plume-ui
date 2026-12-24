@@ -303,6 +303,9 @@ return {
     scrollbox = {
       { key = "sb_dir",      label = "方向",   type = "drop", opts = { "竖向", "横向", "不限制" } },
       { key = "sb_bar",      label = "滚动条", type = "drop", opts = { "跟随系统", "系统默认（细轨）", "胶囊·带上下按钮", "胶囊·无按钮", "隐藏" } },
+      { key = "sb_show",     label = "显示",   type = "drop", def = 0, opts = { "底+描边", "仅描边", "仅底", "都隐藏" } },
+      { key = "round_mode",  label = "圆润方式", type = "drop", def = 0, opts = { "跟随系统", "等比例圆润", "拉伸圆润" } },
+      { key = "round",       label = "圆润值",   type = "num", mn = 0, mx = 64, step = 1, def = 0 },
     },
     sandbox = {
       { key = "sb_w",        label = "宽（0=无限）", type = "num", mn = 0, mx = 1000000, step = 1, def = 0, section = 1 },

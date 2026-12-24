@@ -621,7 +621,9 @@ static void wiResolveLayer(State& st, State::WILayer& L, int depth) {
     if (L.kind == 3 && L.tpl == wctl::CTL_FOLD) {
         ay = 0.0f;                       // 顶部钉住（标题条不动，底部上下收放）
         const float headHd = L.ctlParams.num(wctl::P_FOLD_HEAD, 34.0f);  // 标题条设计高
-        const bool open = L.ctlParams.num(wctl::P_FOLD_OPEN, 1.0f) > 0.5f;
+        // 正在【进入】这张卡编辑 → 一律按展开态算（wiLayerFoldedAway 也是进去就显示子级）：
+        //   否则收起的卡进来后 res.h 只有标题条高 → makeFoldFrame 内容区高度 = 2px → 画布被压成一条线。
+        const bool open = L.ctlParams.num(wctl::P_FOLD_OPEN, 1.0f) > 0.5f || wiIsEditRoot(st, L.id);
         if (!open && st.wiGiz == 0) {
             // 折叠态：整卡收成一条标题条（底部上移、顶部不动）
             L.res.h = headHd * k;
@@ -752,6 +754,11 @@ void wiLayoutResolve(State& st) {
         L.res.angW = wiAngChain(st, L.id);   // 朝向：自己 + 所有祖先（唯一口径）
     }
     for (auto& L : st.wiLayers) wiResolveLayer(st, L, 0);
+    // 滚轮容器：内容范围 / 夹模拟偏移 / 把偏移施加到后代 res（「滚后」几何，绘制+命中+拖拽共用）。
+    // 必须放在全部解算之后：内容要用未滚动的 res 量；之后所有读取 res 的地方拿到的就是滚后位置。
+    wiScrollSync(st);
+    // 沙盘元素（主画板预览）：画面平移偏移同样施到后代 res（拖动沙盘 = 移画面，不动元素位置）。
+    wiSandboxViewSync(st);
 }
 
 // 换网格（3×3 ↔ 5×5）时锚点就近换算：按原「上/左 比例」落最近的点，元素不跳格

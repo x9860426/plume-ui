@@ -131,6 +131,8 @@ set(UI_ENGINE_WIN_SYSTEM_SOURCES
     "${SRC}/ui/win/CtlParams.cpp"
     "${SRC}/ui/win/ScrollContainerCanvas.cpp"
     "${SRC}/ui/win/SoloSandboxCanvas.cpp"
+    "${SRC}/ui/win/FoldCanvas.cpp"
+    "${SRC}/ui/win/DividerCanvas.cpp"
     "${SRC}/ui/win/UiKernelApi.cpp"
     "${SRC}/ui/win/WinControls.cpp"
     "${SRC}/ui/win/WinControls_Btn.cpp"

@@ -560,24 +560,38 @@ void PropBody::secVector() {
             const int sh = std::min(7, std::max(0, st.v.shape - 1));
             dropRow(u8"形状", kShapeNames[sh], kCtlShape);
             if (st.v.shape != 2 && st.v.shape != 8) {   // 圆 / 胶囊：圆润值是固定的，不给这一行
-                numRow(u8"圆润值", numTextFor(st, kCtlVRoundVal),
-                       kCtlVRoundMinus, kCtlVRoundPlus, kCtlVRoundVal);
-                // 圆角随放大：关（默认）= 圆角半径按「当前大小」固化，元素拉大不会跟着变圆
-                switchRow(u8"圆角随放大", st.v.vradFollow, kCtlVRadFollow);
-                if (st.v.shape == 1) {             // 方形：四角各自一行（每角默认跟随系统）
-                    numRow(u8"右上角", numTextFor(st, kCtlC0Val),
-                           kCtlC0Minus, kCtlC0Plus, kCtlC0Val);
-                    numRow(u8"右下角", numTextFor(st, kCtlC1Val),
-                           kCtlC1Minus, kCtlC1Plus, kCtlC1Val);
-                    numRow(u8"左下角", numTextFor(st, kCtlC2Val),
-                           kCtlC2Minus, kCtlC2Plus, kCtlC2Val);
-                    numRow(u8"左上角", numTextFor(st, kCtlC3Val),
-                           kCtlC3Minus, kCtlC3Plus, kCtlC3Val);
+                // 圆润方式：跟随系统（派发）/ 自定义（四角 px）/ 跟随放大
+                static const char* kRMNames[3] = { u8"跟随系统（派发）", u8"自定义（四角 px）", u8"跟随放大" };
+                dropRow(u8"圆润方式", kRMNames[std::min(2, std::max(0, st.v.vmode))], kCtlVRoundMode);
+                if (st.v.vmode == 1) {
+                    if (st.v.shape == 1) {
+                        numRow(u8"右上角", numTextFor(st, kCtlC0Val),
+                               kCtlC0Minus, kCtlC0Plus, kCtlC0Val);
+                        numRow(u8"右下角", numTextFor(st, kCtlC1Val),
+                               kCtlC1Minus, kCtlC1Plus, kCtlC1Val);
+                        numRow(u8"左下角", numTextFor(st, kCtlC2Val),
+                               kCtlC2Minus, kCtlC2Plus, kCtlC2Val);
+                        numRow(u8"左上角", numTextFor(st, kCtlC3Val),
+                               kCtlC3Minus, kCtlC3Plus, kCtlC3Val);
+                    } else {
+                        numRow(u8"圆角", numTextFor(st, kCtlVRoundVal),
+                               kCtlVRoundMinus, kCtlVRoundPlus, kCtlVRoundVal);
+                    }
+                } else if (st.v.vmode == 2) {
+                    numRow(u8"圆润比例", numTextFor(st, kCtlVRoundVal),
+                           kCtlVRoundMinus, kCtlVRoundPlus, kCtlVRoundVal);
                 }
             }
             if (st.v.shape == 4) {                 // 多边形才出边数（5 = 最少边，往上越接近圆）
                 numRow(u8"边数", numTextFor(st, kCtlVSidesVal),
                        kCtlVSidesMinus, kCtlVSidesPlus, kCtlVSidesVal);
+            }
+            switchRow(u8"描边", st.v.vstrokeOn, kCtlVStroke);   // 矢量描边：开/关
+            if (st.v.vstrokeOn) {
+                switchRow(u8"描边宽跟随系统", st.v.vstrokeWidthSys, kCtlVStrokeWidthSys);
+                numRow(u8"描边宽", numTextFor(st, kCtlStrokeVal),   // -1 = 系统派发
+                       kCtlStrokeMinus, kCtlStrokePlus, kCtlStrokeVal);
+                colorRow(u8"描边颜色", st.v.strokeColor, kCtlStrokeColor, st.v.strokeRole);
             }
             switchRow(u8"抗锯齿", st.v.aa, kCtlAA);   // 开 = 系统软边，关 = 硬边（需引擎 AA 开着）
         }
@@ -637,6 +651,10 @@ void PropBody::secKind3() {
                                           R.id == wctl::P_SEL_BG || R.id == wctl::P_TEXT_COLOR ||
                                           R.id == wctl::P_SEG_ALPHA_ALL);
                     if (segTabK && segMode == 1 && collRow) continue;
+                    // 分段/页签：圆润模式 = 0「跟随系统（系统派发）」时圆角是固定逻辑像素、不吃圆润值
+                    // → 同矢量图「跟随系统（派发）」口径，把「圆润值」行隐藏（无值可调）；模式 1/2 才显示
+                    if (segTabK && R.id == wctl::P_ROUND &&
+                        (int)st.v.params.num(wctl::P_ROUND_MODE, 0.0f) == 0) continue;
                 }
                 const int sec = std::min(std::max(R.section, 0), 3);
                 if (R.section != lastSec) {

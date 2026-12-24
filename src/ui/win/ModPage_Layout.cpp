@@ -38,6 +38,8 @@ const WIEditBtnDef* wiEditBtnDefs(int* outCount) {
         // 左中：撤销 / 取消撤销（只服务层级树的编辑；无可撤销/重做时画灰）
         { kWIAncLeftMid,    0, UI_ICON_U8("《《.png"),    0.53f, kWIEditActUndo, u8"撤销", u8"撤销：已回退一步", 1.0f },
         { kWIAncLeftMid,    1, UI_ICON_U8("》》.png"),    0.54f, kWIEditActRedo, u8"取消", u8"取消：已恢复一步", 1.0f },
+        // 左下：演示（Vastbox 同步移植：悬浮窗整页预览当前页）
+        { kWIAncLeftBottom, 0, UI_ICON_U8("播放.png"),    0.74f, kWIEditActDemo, u8"演示", u8"演示：悬浮窗预览本页", 1.0f },
         // 右上：层级
         { kWIAncRightTop,   0, UI_ICON_U8("层级.png"),    0.74f, kWIEditActLayerSet, u8"层级", u8"层级：打开层级设置", 1.0f },
         // 右中：元件 / 矢量图 / 文本 / 交互 / 模板（用户口径 2026-11-26）：
@@ -209,6 +211,7 @@ bool wiEditBtnEnabled(const State& st, const WIEditBtnDef& d) {
     if (d.action == kWIEditActRedo) return wiDocCanRedo(st);
     if (d.action == kWIEditActBack) return true;
     if (d.action == kWIEditActUIFloat) return true;        // 【设置】= 调比例的唯一出口，永远亮
+    if (d.action == kWIEditActDemo) return true;           // 【演示】= 预览当前页，任何比例都能用
     return st.sbRatio == 1;
 }
 

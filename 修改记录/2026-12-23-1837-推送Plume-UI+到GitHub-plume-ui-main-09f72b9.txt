@@ -1,0 +1,18 @@
+一句话：把 Plume-UI+ 当前源码树推送到 https://github.com/x9860426/plume-ui main（commit 09f72b9，82580cc..09f72b9，push exit 0）
+
+原因：用户指令「推送」。
+
+做法（沿用 2026-12-23-0306 那次的口径）：
+- 克隆远端 main 到临时目录 `%TEMP%\plume-ui-push`（depth 1，HEAD=82580cc），把 `F:\0-Plume-UI\Plume-UI+\` 全树 robocopy 过去（排除 `0-Release`、`备用`、`发布用`、`.git`）。
+- 恢复远端版 `.gitignore`（保留 `assets/fonts/*.ttf|*.otf` 字体忽略段；本地版缺该段，字体大文件不入库）。
+- 保留远端独有项（README.md、LICENSE、docs/、历史文档/、旧文档 md）。
+- 顺手修正：本地 `修改记录\2026-12-23-1802-…+触屏/字符/右键中键透传.txt` 文件名里带 "/" 被系统写成了嵌套目录，已拍平成 `2026-12-23-1802-模拟底不限制-悬浮窗不锁位置+触屏字符右键中键透传.txt`（本地与克隆内一致）。
+- 暂存 41 项：修改 26（AppWindow.h/.cpp、AppContent.cpp、RenderDevice.h、GLDevice.cpp、VKDevice.cpp、BuiltinSpaces.h、Screen.h、ScreenDemo.cpp、ScreenImeTest.cpp、ScreenShare.cpp、ScreenSystem.cpp、ScreenUndo.cpp、SpaceRegistry.h/.cpp、Basic_Debug.cpp、LayerGraphSystem.h/.cpp、LayerStack.cpp、UiContext.h、UiEngineContext.h、WindowConfig.h、WindowManager.cpp、tests/ui_core_test.cpp、tools/check_rules_whitelist.txt、引擎模块清单.md）+ 新增 3（SpaceAppContent.cpp、SpaceSharedWin.cpp、DebugPageShared.h）+ 修改记录 12。
+- 提交 author x9860426 <x9860426@users.noreply.github.com>，commit `09f72b9` "Screen: 底页 Space (app.<name>) — split areas host independent AppContent; shared-window Space (WIN_SHARED); floating windows open on host layer"；push `82580cc..09f72b9 main -> main` exit 0。
+- 清理临时目录 `%TEMP%\plume-ui-push`。
+
+验证：
+- `git ls-remote https://github.com/x9860426/plume-ui.git refs/heads/main` → `09f72b9dd058d9b3487101eff80dda4d945d63d9 refs/heads/main`。
+- push 返回 `82580cc..09f72b9  main -> main`，push exit=0。
+
+未做：未打 tag，未改版本号（仍 1.1.0）；字体大文件仍未进 Git（同旧口径，clone 后自备 assets/fonts）。

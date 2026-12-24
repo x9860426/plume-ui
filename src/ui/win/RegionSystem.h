@@ -38,6 +38,9 @@ struct RegionRequest {
     // 用于「手指/鼠标拖动直接拖内容」的容器（背包格子、细分列这类要干净边界的版面）；
     // 留轨会把内容区裁窄，边缘格子（圆形按钮）就会被硬切一条。
     bool hideBar = false;
+    // 只做裁剪的辅助区域（编辑器容器裁剪用）：不参与触摸的「区域滚动」拦截。
+    // 否则编辑器里手指按在容器内会被当成区域滚内容，元素/滚动条都收不到按下（2026-12-25）。
+    bool noInput = false;
 };
 
 // 系统返回的区域句柄（全部为屏幕绝对坐标）
@@ -90,6 +93,8 @@ struct RegionState {
     float wantContentW = 0.0f;      // 调用方给的横向内容宽（end 判溢出用）
     float barThick = 0.0f;          // 轨道厚度覆盖（逻辑像素；0 = 跟随滚动条模板单源）
     bool hideBar = false;           // 不画条（仍可滚；见 RegionRequest::hideBar）
+    bool noInput = false;           // 只做裁剪、不参与触摸区域拦截（见 RegionRequest::noInput）
+    int  parentSeq = -1;            // 嵌套裁剪：begin 时正开着的上一层区域（-1 = 顶层）；滚动条/命中都裁在祖先可视区里
 };
 
 class RegionSystem {
@@ -136,6 +141,11 @@ private:
     RegionState* findOrCreate(WindowInstance& win, const char* id);
     void layoutScrollbar(RegionState& r);
     void stepScroll(RegionState& r, int dir);   // 箭头按钮/滚轮单步滚动（clamp+重排）
+    // ---- 嵌套区域（滚轮容器里再套滚轮容器）：祖先链（begin 时正开着的那层 seq）----
+    //   滚动条的绘制裁剪 / 命中判定都要落在所有祖先区域可视区之内（外层滚出可视区 = 内层条不再画、不再收输入）。
+    std::vector<int> openSeq_;                  // begin/end 配对栈（记录当前打开的区域 seq）
+    bool pointInRegionView(const RegionState& r, const Vec2& m) const;
+    Rect nestedVisibleClip(const RegionState& r) const;
     std::vector<RegionState> regions_;
     uint64_t frame_ = 0;
     int nextSeq_ = 1;

@@ -1,0 +1,9 @@
+2026-12-24-2228-修复调色板不能拖与面板关闭不关及矢量默认跟随.txt
+
+同步 Vastbox 的三条修复：
+- WindowButtons.cpp handlePress：标题栏拖拽几何直判（hasTitleBar && isDraggable && !fixedSize && 指针在标题栏），不再依赖 hoverTitleBar 缓存 → 调色板可拖。
+- WinHandlers_ColorPicker.cpp + WinHandlers.h：新增 ColorPickerBoundToTarget(Color*)（只按颜色缓冲反查）。
+- ModPage_Interact.cpp updateModPage：属性面板/文本快捷面板关闭后（!elemProp.open && !wiTextQuick），绑在
+  g_wiPropPickColor / g_wiTqPickColor / elemProp.paramColorPick 上的 color_picker 自动关闭。
+- ModPage_Tpl_Prop.cpp 矢量写回：kind==1 且 colorRole<=0 且默认纯白 → tintRole=5（跟随系统色项文字色），不落固定精确值。
+验证：cmake --build 0-Release EXIT=0（Plume-UI.exe 22:28:24）；启动冒烟 alive=True。未肉眼验收。

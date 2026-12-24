@@ -1,0 +1,18 @@
+一句话：同步 Vastbox 的文本自动换行修复——文本元素（kind==2，wiDrawTextLayer）以前只认显式 \n，长句一行画到框外；现在按元素框宽 sz.x 自动换行，行宽口径与绘制同源（advance×uS + 字距）。
+
+原因（用户口径）：
+- 「没有自动换行修复」：编辑画板里长句超出文本框右边；运行时页面窗里被挤成一行尾带「…」。
+
+改动（src/ui/win/ModPage_Tpl_Layers.cpp，wiDrawTextLayer，与 Vastbox 同文）：
+- 把 lhW / gapW 与 cpOf 解码 lambda 提到分行之前；
+- 分行逻辑改为「显式换行 + 按框宽自动换行」：
+  · maxLW = max(1, sz.x)（元素框世界宽）；
+  · 逐码点量 advance：adv = getQuad(cp).advance * uS；needW = 当前行宽 + gapW + adv（空行时 = adv）；
+  · 非空行且 needW > maxLW → 当前行入库，这个字起新行（单字超宽也单独占一行）；
+  · 行字节上限 1024、总行数上限 32 保持；\n / \r 强制换行保持。
+- 描边/粗体/阴影/对齐/旋转翻转等其余渲染逻辑未动。
+
+验证：
+- cmake --build 0-Release -j8：EXIT=0，0 error，无工程内警告（0-Release\Plume-UI.exe 02:08 构建）。
+- 冒烟：--gl --content main --open mod_page 8 秒 alive=True、[E]=0。
+- 未肉眼验收；Debug 未编；未 commit、未 push。

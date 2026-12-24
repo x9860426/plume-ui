@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include "../../core/Num.h"
 
 namespace ui {
 namespace wi {
@@ -57,8 +58,8 @@ inline void cornerParse(const std::string& s, int n, float* c) {
         p = sp + 1;
         const size_t colon = tok.find(':');
         if (colon == std::string::npos) continue;
-        const int idx = std::atoi(tok.c_str());
-        const float v = (float)std::atof(tok.c_str() + colon + 1);
+        const int idx = ui::parseIntOr(tok.substr(0, colon));
+        const float v = ui::parseFloatOr(tok.substr(colon + 1));
         if (idx >= 0 && idx < n)
             c[idx] = (v < 0.0f) ? kRoundFollow : std::min(kRoundMax, std::max(kRoundMin, v));
     }
@@ -99,8 +100,8 @@ inline void radParse(const std::string& s, int n, float* c) {
         p = sp + 1;
         const size_t colon = tok.find(':');
         if (colon == std::string::npos) continue;
-        const int idx = std::atoi(tok.c_str());
-        const float v = (float)std::atof(tok.c_str() + colon + 1);
+        const int idx = ui::parseIntOr(tok.substr(0, colon));
+        const float v = ui::parseFloatOr(tok.substr(colon + 1));
         if (idx >= 0 && idx < n && v >= 0.0f) c[idx] = v;
     }
 }

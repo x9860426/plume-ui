@@ -1,0 +1,16 @@
+一句话：把 Vastbox 编辑器左下角【演示】整套移植到 Plume-UI+：运行时页面窗 ui_page（WinHandlers_UIPage.cpp 795 行全量）+ 配置表条目 + handler 注册 + 工具条【演示】按钮 + 点击入口
+
+原因：用户口径「那个左下角的演示，移植到F:\0-Plume-UI\Plume-UI+」。Plume 之前只保留了演示比例/演示页设置（sbRatio / wiDemoArtSize / modPageDemoView），演示按钮、kWIEditActDemo、ui_page 窗口与处理器全部缺失。
+
+改动（均在 F:\0-Plume-UI\Plume-UI+\src\ui\win\）：
+- 新增 WinHandlers_UIPage.cpp：从 Vastbox 原样复制（递归 drawNode 画树、节点表命中、祖先裁剪盒、圆润滚轮容器 setRoundClip、控件按下高亮 + showToast、沙盘按住拖拽平移、折叠卡点标题收展、滑条拖动、winbtns/option switch；openSizedPageWindow / openPageWindow / modpage::openLayersWindow / setPageEventSink / render/click/hover/drag/releaseUIPage）。Plume 的 BUSINESS_WIN_SOURCES 是 glob（ui/win/*.cpp）自动收录，无需改 CMake。
+- WinHandlers.h：声明 openPageWindow / renderUIPage / clickUIPage / hoverUIPage / dragUIPage / releaseUIPage / setPageEventSink。
+- HandlerRegistry.cpp：注册 handler_ui_page（renderUIPage, clickUIPage, hoverUIPage, dragUIPage, releaseUIPage）。
+- WindowConfig.h：WINDOW_CONFIGS 末尾新增 "ui_page" 条目（WIN_DRAGGABLE|WIN_FLOATING|WIN_TRANSPARENT|WIN_NO_TITLE_BAR，960×540，CLOSE_OUTSIDE_CLICK，LAYER_GLOBAL，ANCHOR_CENTER）。
+- WinHandlers_ModPage.h：WIEditAction 枚举末尾加 kWIEditActDemo；modpage 命名空间加 openLayersWindow 声明。
+- ModPage_Layout.cpp：工具条表加左下【演示】钮（kWIAncLeftBottom, 0, UI_ICON_U8("播放.png"), 0.74f, kWIEditActDemo, "演示"）；wiEditBtnEnabled 加 kWIEditActDemo → true（任意比例可用）。
+- ModPage_Interact_Click.cpp：wiEditToolAction 加 kWIEditActDemo 分支（本页无元素 → tip「演示：本页还没有元素」；否则 wiDemoArtSize(win) 取演示比例画布 + openLayersWindow(st.wiLayers, w, h) 内存层表预览，不保存不读盘）。
+- 回填 F:\0-Plume-UI\Plume-UI+\引擎模块清单.md 与 D:\0-工作规范\AI共用记忆平台\规范\按需\项目\Plume-UI\引擎模块清单.md（追加「运行时页面窗 ui_page + 编辑器左下【演示】」行）。
+
+验证：Plume-UI+ Release 重新编译链接成功（WinHandlers_UIPage.cpp.obj 已产出、Plume-UI.exe 已更新），零错误零警告；check_rules 违规 0 条 PASS；ui_core_test SUCCESS、texttag_test SUCCESS；冒烟启动 6 秒存活。
+未肉眼验收（需打开 Plume-UI 布局页看：左下出现【演示】钮，点开弹出当前页整页预览窗，窗口形状随演示比例；页内有 winbtns 关闭钮点关闭、无则点窗外关闭；沙盘拖拽/折叠/控件提示与 Vastbox 一致）。

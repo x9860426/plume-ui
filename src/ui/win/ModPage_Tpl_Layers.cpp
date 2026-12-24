@@ -61,6 +61,8 @@ void wiEditOpenPage(State& st, const std::string& id) {
     st.wiLayerOwner = id;
     st.docUndo.clear();              // 换页 = 换文档：撤销历史不跨页
     st.docRedo.clear();
+    wiScrollResetSim(st);            // 换页 = 滚轮容器模拟滚动偏移全部归零（旧页容器 id 不串到新页）
+    wiSandboxViewReset(st);          // 换页 = 沙盘预览画面平移偏移归零（同上，防旧 id 串到新页）
     auto it = st.wiPages.find(id);
     st.wiLayers = (it != st.wiPages.end()) ? it->second : std::vector<State::WILayer>();
     // 这页自己的布局适配档（每个悬浮窗独立）
@@ -367,6 +369,7 @@ void wiEditConsumePick(State& st) {
             L.path.clear();
             wiVecRadiusFix(L);                     // 圆角不随放大：按出生尺寸固化一次
             L.tint = vecTint;
+            L.tintRole = 7;   // 默认颜色 = 跟随系统（强调色色项 id，换主题跟着变）
             L.name = nm;
             if (st.wiPendingSel < (int)st.layerDrop.rows.size())
                 layerset::setRowName(st.layerDrop, st.wiPendingSel, nm);
@@ -379,6 +382,7 @@ void wiEditConsumePick(State& st) {
                 State::WILayer& L = st.wiLayers.back();
                 L.shape = shp;
                 L.tint  = vecTint;
+                L.tintRole = 7;   // 默认颜色 = 跟随系统（强调色色项 id）
                 wiVecRadiusFix(L);                 // 圆角不随放大：按出生尺寸固化一次
             }
             st.wiPendingKind = -1;
@@ -477,26 +481,53 @@ void wiDrawTextLayer(RenderDevice* dev, const SandboxHandle& h,
     const float fs = std::min(400.0f, std::max(6.0f, L.fontSize)) * k;
     const float uS = fs / std::max(1.0f, f->pixelHeight());   // 1 字体像素 = uS 世界单位
 
-    // 行（上限保护：超长文本只画前 32 行，避免一帧堆出几万个 quad）
+    const float lhW  = f->lineHeight() * uS + L.lineGap * k;   // 行高（世界单位）
+    const float gapW = L.charGap * k;                          // 字距（同一个 k）
+    auto cpOf = [](const std::string& s, size_t i, size_t n) -> uint32_t {
+        const unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) return c;
+        uint32_t r;
+        if (c >= 0xF0)      r = c & 0x07;
+        else if (c >= 0xE0) r = c & 0x0F;
+        else                r = c & 0x1F;
+        for (size_t k = 1; k < n && i + k < s.size(); k++)
+            r = (r << 6) | ((unsigned char)s[i + k] & 0x3F);
+        return r;
+    };
+
+    // 行：先按显式换行（\n / \r）切段，再按元素框宽（sz.x，世界单位）自动换行。
+    //   · 行宽口径与下面绘制同源：字形 advance × uS + 字距 gapW（N 字只有 N-1 条缝）；
+    //   · 单个字比框还宽时也单独占一行（不丢字、不死循环）；
+    //   · 上限保护：超长文本只画前 32 行，避免一帧堆出几万个 quad。
+    const float maxLW = std::max(1.0f, sz.x);
     std::vector<std::string> lines;
     {
         std::string cur;
+        float curW = 0.0f;
         for (size_t i = 0; i < L.text.size() && lines.size() < 32; ) {
             const size_t end = wiUtf8End(L.text, i);
             const std::string ch = L.text.substr(i, end - i);
+            i = end;
             if (ch == "\n" || ch == "\r") {
-                lines.push_back(cur); cur.clear();
+                lines.push_back(cur); cur.clear(); curW = 0.0f;
+                continue;
+            }
+            GlyphQuad q;
+            const float adv = f->getQuad(cpOf(ch, 0, ch.size()), q) ? q.advance * uS : 0.0f;
+            const float needW = cur.empty() ? adv : curW + gapW + adv;
+            if (!cur.empty() && needW > maxLW) {   // 放不下 → 这个字起新行
+                lines.push_back(cur);
+                cur = ch;
+                curW = adv;
             } else if (cur.size() + ch.size() <= 1024) {
                 cur += ch;
+                curW = needW;
             }
-            i = end;
         }
         if (lines.size() < 32) lines.push_back(cur);
     }
     if (lines.empty()) return;
 
-    const float lhW  = f->lineHeight() * uS + L.lineGap * k;   // 行高（世界单位）
-    const float gapW = L.charGap * k;                          // 字距（同一个 k）
     const Vec2  ctr  = wiLayerCtr(L);
     const Vec2  cs   = g_sandboxes.worldToScreen(h, ctr);
     const float rad  = wiLayerAngW(L) * kPi / 180.0f;
@@ -545,18 +576,6 @@ void wiDrawTextLayer(RenderDevice* dev, const SandboxHandle& h,
         ix.push_back(b + 0); ix.push_back(b + 1); ix.push_back(b + 2);
         ix.push_back(b + 0); ix.push_back(b + 2); ix.push_back(b + 3);
     };
-    auto cpOf = [](const std::string& s, size_t i, size_t n) -> uint32_t {
-        const unsigned char c = (unsigned char)s[i];
-        if (c < 0x80) return c;
-        uint32_t r;
-        if (c >= 0xF0)      r = c & 0x07;
-        else if (c >= 0xE0) r = c & 0x0F;
-        else                r = c & 0x1F;
-        for (size_t k = 1; k < n && i + k < s.size(); k++)
-            r = (r << 6) | ((unsigned char)s[i + k] & 0x3F);
-        return r;
-    };
-
     const float blockH = lhW * (float)lines.size();
     float topY = -sz.y * 0.5f;
     if (L.alignV == 1)      topY += (sz.y - blockH) * 0.5f;

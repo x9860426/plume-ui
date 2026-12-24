@@ -2,6 +2,7 @@
 // 内容原样搬迁，逻辑与外观零变化；共享声明见 WinHandlers_ModPage.h。
 #include "WinHandlers_ModPage.h"
 #include "core/Diag.h"
+#include "core/Num.h"
 #include "EditCanvases.h"
 #include "StyleTpl.h"      // 开关图案档数单源（tpl::swExtra::COUNT）
 
@@ -196,7 +197,7 @@ if (st.wiLayers.empty() && ui::diag().sbLayer) {
     if (!ui::diag().sbDiv.empty()) {   // 诊断：一条分割线（二分容器）+ 两块子级，核对解算与缝位
         State::WILayer& A = st.wiLayers[0];
         State::WILayer& B = st.wiLayers[1];
-        const int vv = std::atoi(ui::diag().sbDiv.c_str());
+        const int vv = ui::parseIntOr(ui::diag().sbDiv);
         const bool vertical = (vv == 1);              // 1 = 竖线分左右；缺省 = 横线分上下
         wiEditCreateLayer(st, 3, std::string(), std::string("sbdiv"),
                           vertical ? 900.0f : 900.0f, vertical ? 500.0f : 500.0f);

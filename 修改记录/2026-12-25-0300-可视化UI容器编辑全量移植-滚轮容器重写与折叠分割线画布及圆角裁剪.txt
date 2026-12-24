@@ -1,0 +1,40 @@
+一句话：把主引擎（Vastbox 0-Vastbox-）这一轮的可视化 UI 编辑器（容器内嵌编辑）相关代码**全量移植**到 Plume-UI+，不做精简、不改逻辑：滚轮容器整模块重写（模拟滚动偏移 + 真实滚动条 + 圆角裁剪）、沙盘画布（画面平移 + 自由平移 + 按钮条【锁】）、折叠卡/折叠框架/分割线独立画布模块、容器一律禁旋转、渲染层圆角裁剪（GL/VK），并补齐引擎系统支撑（SandboxSystem panFree/centerWorldPoint、RegionSystem noInput、WinControls CtlSpec 新字段 + ScrollBarHit、ControlDraw_Bodies b17/b18）
+
+原因：用户口径「相关可视化ui移植到主引擎不要精简复制 F:\0-Plume-UI\Plume-UI+」
+
+改动（全部源自主引擎同文件全量搬运/同步，仅按 Plume 的两文件拆分规约（≤1000 行）保持 Tpl_Draw / Tpl_LayerDraw / Tpl_Prop 三文件拆分）：
+- 渲染层圆角裁剪：
+  · src/render/RenderDevice.h、FramePacket.h 整文件同步（setRoundClip/clearRoundClip 虚函数；Cmd.clipOn/clx..；VKCmd.clipX/Y/W/H/clipRadius）
+  · src/render/gl/GLDevice.h、GLDevice_Batch.cpp 整文件同步；GLDevice.cpp 手接：内联 ui 片元着色器加 uClipOn/uClipRect/uClipRadius + main 开头算 clipA + 末尾 frag.a *= clipA；init 里取 uniform location；setRoundClip/clearRoundClip（批级状态，变状态先拆批）；beginFrame 帧首复位 rClipOn_
+  · src/render/vk/UI.vert、UI.frag、compile_ui_shaders.ps1、VKDevice.h、VKDevice_Frame.cpp 整文件同步（push constant 128 字节：uFlags 位打包 + uClipRadius + uClipRect）；VKDevice.cpp 手接 setRoundClip/clearRoundClip、drawTrianglesRaw 快照 c.clip*、合批比较加 clip、stub 段补两空实现；用 Vulkan SDK 重跑 compile_ui_shaders.ps1 生成 ui_shaders.h（含 uClipRadius/uClipRect）
+- 引擎系统支撑（整文件同步）：
+  · SandboxSystem.h/.cpp（SandboxRequest::panFree 末尾追加、SandboxState::panFree、clampPan/全貌居中跳过、centerWorldPoint）
+  · RegionSystem.h/.cpp（RegionRequest/RegionState::noInput、begin 拷贝、regionIdAt 跳过）
+  · WinControls.h（CtlSpec 加 sbThumbRatio/sbThumbPos/sbThumbPosH/sbOwnerId/sbOx/sbOy；ScrollBarHit + scrollboxBarPublish/scrollboxBarLast；scrollboxCornerRadius）
+  · ControlDraw_Bodies.cpp（b17 真实比例/位置滑块 + 发布 ScrollBarHit 几何 + 先发空几何；b18 沙盘画面平移 gx/gy + 网格相位 ceil + 无限轴白底整框）
+  · core/Num.h 补 parseIntOr/parseFloatOr；WIVecParams.h、ModPage_Tpl_Overlays.cpp、ElemPropPanel_Click.cpp 同步（parseIntOr/parseFloatOr）
+- 容器画布模块（新文件/整文件同步，CMake UI_ENGINE_WIN_SYSTEM_SOURCES 收录 FoldCanvas.cpp、DividerCanvas.cpp）：
+  · EditCanvases.h（四类画布 + wiEditCanvasKind）
+  · ScrollContainerCanvas.cpp（428 行全量：WiScrollSim/WiScrollGeo、wiScrollSync/wiScrollGeoOf/wiScrollResetSim、wiScrollDrawBar 真实比例滚动条、wiScrollBarPress/Drag/Release 通过 wctl::ScrollBarHit 命中、canvasKindOf/wiEditCanvasKind、makeScrollContainerFrame/drawScrollContainerCanvas/resolveScrollContainerChild）
+  · SoloSandboxCanvas.cpp（全量：wiSandboxViewOf/Sync/Reset 画面平移 + makeSoloSandboxFrame/resolveSoloSandboxChild）
+  · FoldCanvas.cpp、DividerCanvas.cpp（从 ScrollContainerCanvas 拆出的独立模块）
+- 编辑器状态/头文件：
+  · ModPage_Types.h：加 WiScrollSim/WiSandboxView/WiScrollGeo；State 加 wiScrollSim/wiSandboxViews/wiSandboxLock/wiScrollGeos/wiSbDrag/wiSbOwnerId/wiSbGrab/wiSbTrack/wiSbThumbSz；wiGiz 注释补 7
+  · WinHandlers_ModPage.h：wiDrawLayerContent 追加 sbViewOx/sbViewOy（默认 0）；声明 wiSandboxViewOf/Sync/Reset、wiScrollSync/GeoOf/ResetSim/DrawBar/BarPress/BarDrag/BarRelease、wiLayerNoRotate/wiNoRotateTip；wiGizBarRects/wiGizBarRectsBox 改 out[8] + withLock
+- 编辑器核心（整文件同步/按主引擎版本重建）：
+  · ModPage_Gizmo.cpp（按钮条 8 枚含沙盘【锁】、wiLayerNoRotate/wiNoRotateTip 禁转单源、wiGroupGizBegin 禁转、wiEditRenderable 嵌套后代显示）
+  · ModPage_Resolve.cpp（折叠卡进入编辑按展开态、wiLayoutResolve 末尾 wiScrollSync + wiSandboxViewSync）
+  · ModPage_Tpl_Layers.cpp（wiEditOpenPage 清 wiScrollResetSim / wiSandboxViewReset）
+  · ModPage_Tpl_Edit.cpp = 主引擎 Tpl_Edit 去掉属性取值块（644..end），保留：按钮条命中/派发 0..7（case 7 切 wiSandboxLock）、wiSandboxPanBegin（wiGiz==7）、wiEditSelectedPress/wiEditGizmoPress 沙盘未上锁才平移、wiEditGizmoDrag 7 号分支、禁转兜底等
+  · ModPage_Tpl_Prop.cpp = Plume 头 + 主引擎 Tpl_Edit 27..643（wiValues*/wiBind*/wiEditOpenProp/wiApply*，含 wiApplyGeometry 禁转钉 0 等）
+  · ModPage_Tpl_LayerDraw.cpp = 主引擎 Tpl_Draw 1..736（wiDrawLayerContent 含 sbOx/sbOy、圆角裁剪、空交集不画、ownedByContainer 等）
+  · ModPage_Tpl_Draw.cpp = 主引擎 Tpl_Draw 737..end（renderWIEditPage：clipShapeOf 真圆角 setRoundClip/clearRoundClip、滚动条随层画并按祖先裁剪、嵌套容器后代显示、solo panFree、辅助线仅主画板、沙盘 vox/voy 传参、按钮条 8 枚渲染）
+- 交互接线（手补，只加编辑页相关）：
+  · ModPage_Interact_Click.cpp：wiEditClickStage 与 clickWiBoard 各加 wiScrollBarPress 先手命中（读绘制发布的 ScrollBarHit）
+  · ModPage_Interact_Drag.cpp：布局页 drag 开头 wiScrollBarDrag；release 加 wiScrollBarRelease
+- 未移植（Plume 已按设计删掉的游戏/模组业务，与可视化 UI 无关）：模组页/道具页/地形页/ModEdit_* 编辑页、ModPage 的模组卡与工作区下拉、文件树右键菜单、窗口模板预设表、演示钮（依赖 Plume 没有的 UIPage 悬浮窗）。Plume 原有的【页面】页 / 页面库 / 属性面板 / 集体编辑 / 层级面板逻辑保持不变。
+
+验证：Plume-UI+ Release 重新编译链接零错误零警告；check_rules 0 违规 PASS（文件 280，file-too-long 0）；单测 ui_core_test 5/5 42 断言 PASS、texttag_test 1/1 44 断言 PASS；冒烟启动 Plume-UI.exe 6 秒存活。
+未肉眼验收（需人工：①进入滚轮容器编辑 → 圆角真弧线裁剪、滚动条长度/位置跟内容比例走、拖滑块内容真的滚且元素不被区域滚动吃掉；②嵌套滚轮容器进去后里面 UI 显示、滚出容器不画、滚动条在容器内被裁；③主画板拖沙盘=移里面画面，下方按钮条【移动 锁 旋转 进入】，点锁变蓝后拖沙盘=正常移动元素；④容器（滚轮/沙盘/分割线/折叠）都不能旋转并提示对应文案；⑤切 Vulkan 后端圆角裁剪同样生效）。
+
+说明：Plume 工程规约要求 src/ui/** 单文件 ≤1000 行，故 Tpl_Edit/Tpl_Prop/Tpl_Draw/Tpl_LayerDraw 仍按原拆分边界落盘（主引擎的 Tpl_Edit 1300+ 行在 Plume 会触发 file-too-long）；VK push constant 布局改 128 字节（uFlags 位打包），ui_shaders.h 已由脚本重生成；改 VK UI 着色器后必须重跑 src/render/vk/compile_ui_shaders.ps1；模块清单与系统派发清单已回填（项目根 + 平台 Plume-UI 目录）。

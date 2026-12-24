@@ -99,6 +99,11 @@ struct Values {
     // 矢量：圆角是否随尺寸放大（默认关 = 放大时圆角半径不变，不会越拉越圆）。
     // 关闭时的固化半径只存在元素上（WILayer::vradPx），面板不参与、不显示、不做第二个源。
     bool  vradFollow = false;
+    // 圆润方式：0 跟随系统（派发）/ 1 自定义（四角各自 px）/ 2 跟随放大
+    int   vmode = 0;
+    float vpx[4] = { -1.0f, -1.0f, -1.0f, -1.0f };
+    bool  vstrokeOn = false;
+    bool  vstrokeWidthSys = true;   // 描边宽跟随系统（-1 系统派发）
 
     int   vsides = 6;
     bool  aa = true;
@@ -206,8 +211,8 @@ struct State {
     // 下拉菜单：开合/弹层/滚动/选项命中全部交 DropdownSystem（系统唯一实现）。
     // 这里只留「值槽」：系统直接写槽，帧内由 dropSet 同步回 Values（Values 仍是唯一真值）。
     // ddVal/ddSeen 按 dropSlotOf(ctl) 取；pddVal/pddSeen 按专属参数表行下标取。
-    int   ddVal[8] = {};
-    int   ddSeen[8] = {};
+    int   ddVal[16] = {};
+    int   ddSeen[16] = {};
     int   pddVal[32] = {};
     int   pddSeen[32] = {};
 
@@ -287,6 +292,9 @@ enum Ctrl {
     kCtlSecElem,                                // 分组：元件专属（序号 5）
     kCtlVRoundMinus, kCtlVRoundPlus, kCtlVRoundVal,   // 矢量：圆润值 %（0..100）
     kCtlVRadFollow,                                   // 矢量：圆角随放大（开关，默认关 = 放大不变圆）
+    kCtlVRoundMode,                                   // 矢量：圆润方式下拉
+    kCtlVStroke,                                      // 矢量：描边开关
+    kCtlVStrokeWidthSys,                              // 矢量描边宽：跟随系统 / 自定义
     // 方形逐角圆润：每个角一组「- / 值 / +」（顺序 右上 右下 左下 左上），id 连成三连
     kCtlC0Minus, kCtlC0Plus, kCtlC0Val,               // 右上角
     kCtlC1Minus, kCtlC1Plus, kCtlC1Val,               // 右下角

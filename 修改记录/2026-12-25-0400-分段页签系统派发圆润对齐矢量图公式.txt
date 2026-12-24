@@ -1,0 +1,13 @@
+一句话：分段/页签四个控件（CTL_SEGMENTED / CTL_SEG_V / CTL_TAB_H / CTL_TAB_V）的「跟随系统（系统派发）」圆润改成与矢量图同一条公式（10 逻辑像素 × g_uiCtx.scale × radiusScale ÷ zoom），不再随元素放大
+
+原因：用户口径「分段和页签4个交互的系统派发圆润代码有问题修复，具体可以看矢量图」。原 ctlRadDesign 在圆润值没填（跟随系统）时用的是 主题 tabRadius×4×radiusScale×unitScale（设计像素→世界），元素一放大（unitScale 变大）圆角跟着变大；矢量图的系统派发（ModPage_Tpl_Draw sysDesign）是固定逻辑像素 10 × 屏幕缩放 × 全局圆润强度（屏幕像素），不随元素缩放。
+
+改动（两引擎逐字节一致，src/ui/win/ControlDraw_Internal.h）：
+- ctlRadDesign(Rect, mode, val, unitScale, zoom=0) 重写分支：
+  · val<=0（跟随系统/未填圆润值）= (10.0f * g_uiCtx.scale * g_uiCtx.radiusScale()) / max(zoom,1e-4) → 框内单位；
+  · val>0 = 圆润值(设计像素) × unitScale；mode 2（拉伸）再 × 长边/短边；
+  · 统一封顶 短边/2；删掉不再用的 ThemeColors 局部变量。
+- 3 处调用（drawSegmented 的格子/轨道、drawTabs 横排片、drawTabs 竖排片）补传 spec.zoom。
+
+验证：Vastbox、Plume-UI+ Release 重编零错误零警告；Plume ui_core_test 5/5 42 断言、texttag_test 1/1 44 断言 PASS；Vastbox verify 16 PASS / 1 FAIL（.mod 业务通路 既有无关项）。
+未肉眼验收（需在编辑器里看：分段/页签默认「跟随系统」圆润时，放大元素圆角屏幕像素不变，与旁边矢量图方形系统派发圆角一致；填了圆润值仍随元素放大、拉伸档仍跟长短边比走）。

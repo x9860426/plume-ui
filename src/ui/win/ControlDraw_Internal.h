@@ -97,17 +97,28 @@ inline void ctlInverse(const CtlAffine& a, float m[9]) {
     m[6] = 0.0f;         m[7] = 0.0f;         m[8] = 1.0f;
 }
 
-// 圆角单源（分段/页签四个控件共用，按矢量图口径）：半径是**设计像素**，乘元素实际缩放换成世界单位；
-//   mode 0 跟随系统 / 1 等比例 → 圆润值（0 = 主题 tabRadius×4×系统圆润倍率）；
-//   mode 2 拉伸 → 再乘「目标矩形 长边/短边」；
-//   最后统一封顶「目标矩形 短边/2」——超过半短边在 SDF 里就是破形，矢量图也按短边封顶。
-inline float ctlRadDesign(const Rect& r, int mode, float val, float unitScale) {
-    ThemeColors& c = currentColors();
-    const float d = (val > 0.0f) ? val : (c.tabRadius * 4.0f * g_uiCtx.radiusScale());
-    float rad = d * std::max(0.01f, unitScale);
+// 圆角单源（分段/页签四个控件共用，按矢量图口径）：返回值单位 = 框内单位（与 box / r 同一把尺）。
+//   · mode 0「跟随系统」= 系统派发：对齐矢量图的「系统派发」——
+//       固定逻辑像素 10 × 屏幕缩放 g_uiCtx.scale × 全局圆润强度，**不随元素放大、不吃圆润值**
+//       （面板在 mode 0 下隐藏「圆润值」行，同矢量图 vmode 0 不给圆角行）；
+//       单位由屏幕像素 ÷ zoom（世界→屏幕倍率）换回框内单位。
+//       （旧实现是 主题 tabRadius×4×radiusScale×unitScale → 元素一放大圆角跟着长，跟矢量图对不上，2026-12-25 用户报错）
+//   · mode 1/2 且填了圆润值（val>0）：圆润值（设计像素）× 元素缩放 unitScale；
+//       mode 2（拉伸）再乘「目标矩形 长边/短边」；mode 1/2 没填值 → 回落系统派发；
+//   · 最后统一封顶「目标矩形 短边/2」（超过半短边在 SDF 里就是破形，矢量图也按短边封顶）。
+inline float ctlRadDesign(const Rect& r, int mode, float val, float unitScale, float zoom = 0.0f) {
     const float mn = std::max(1.0f, std::min(r.size.x, r.size.y));
     const float mx = std::max(1.0f, std::max(r.size.x, r.size.y));
-    if (mode == 2) rad *= mx / mn;
+    float rad = 0.0f;
+    const float z = (zoom > 1e-4f) ? zoom : 1.0f;
+    const float sysScale = (g_uiCtx.scale > 1e-4f) ? g_uiCtx.scale : 1.0f;
+    const float sysRad = (10.0f * sysScale * g_uiCtx.radiusScale()) / z;   // ① 系统派发（同矢量图 sysDesign）
+    if (mode == 0 || val <= 0.0f) {
+        rad = sysRad;                                           // 系统派发：固定逻辑像素，不吃圆润值
+    } else {
+        rad = val * std::max(0.01f, unitScale);                // ② 等比例：设计像素 × 元素缩放
+        if (mode == 2) rad *= mx / mn;                          // ③ 拉伸：再按长短边比放大
+    }
     if (rad > mn * 0.5f) rad = mn * 0.5f;
     return std::max(0.0f, rad);
 }
@@ -199,12 +210,11 @@ inline void drawSegmented(RenderDevice* dev, const Rect& box, const CtlSpec& spe
     const float s = g_uiCtx.scale;
     const float a = spec.alpha;
     const int n = std::max(2, std::min(32, spec.segs > 0 ? spec.segs : ctlDef(spec.kind).segs));
-    // 真选项数：给过各段文字 → min(条数, 段数)；一条都没给 = 脚本/演示态，按段数摆
+    // 真选项数：给过各段文字 → 每条文字 = 一个可选格；一条都没给 = 脚本/演示态，按段数摆
     const bool hasData = (spec.segSlots && spec.segSlotN > 0);
-    // 画出来的格子数 = **段数（格子空间）**：摆几段就是几格。
-    // 各段文字只决定这一格写什么；还没写字的格子照样占位（淡底），
-    // 方便先按最终选项数把布局摆好、文字以后再补（用户口径 2026-12-05：
-    // 「设了 6 格却只渲染 2 个、剩下空白」）。空格子不参与选中。
+    // 画出来的格子数 = **段数（格子空间）**：段数是设计好的位置数，设 7 段就显示满 7 格。
+    // 各段文字只决定这一格写什么：没写字的格子照样占位（轨道/空位），不画选中块、不参与选中。
+    // （用户口径 2026-12-24：设 7 段、显示段数 0/1/7 都要把 7 个位置全部显示满）
     const int cells = n;
     // idx 出界 = 当前值不在这组选项里 → 一段都不高亮（别把 0 号段硬点亮成选中）
     const int sel = (spec.idx >= 0 && spec.idx < cells) ? spec.idx : -1;
@@ -242,24 +252,15 @@ inline void drawSegmented(RenderDevice* dev, const Rect& box, const CtlSpec& spe
     const float pitchY = vertical ? cellH + gGapNow : 0.0f;
     const float cellShort = std::max(1.0f, std::min(cellW, cellH));
     const float rad = ctlRadDesign(Rect(box.pos, Vec2(cellW, cellH)),
-                                   spec.roundMode, spec.roundVal, spec.unitScale);
+                                   spec.roundMode, spec.roundVal, spec.unitScale, spec.zoom);
     const float pad = std::min(rad * 0.35f, cellShort * 0.18f);
     const float radIn = std::max(0.0f, rad - pad);
-    // 「只绘制真有的那几段」：容器轨道也只包住这一段范围 —— 5 个位置里只有 2 条文字时，
-    // 轨道就只有前 2 格那么高，第 3/4/5 格**连底都不铺**（那块就是纯空白，不是一大颗空药丸）。
-    // 用户口径 2026-12-05：「绘制1、绘制2，不绘制3/4/5」。
-    int used = cells;
-    if (hasData) {
-        used = 0;
-        const int lim = std::min(cells, spec.segSlotN);
-        for (int i = 0; i < lim; i++)
-            if (segSlotAlive(&spec.segSlots[i])) used = i + 1;
-        if (scroll) used = shown;              // 滚动模式：视窗本来就是容器，窗内几格铺满
-    }
-    if (used <= 0) return;                     // 一条文字都没有：整块不绘制
-    // 轨道长度 = used 格 + 它们之间的缝（N 格只有 N-1 条缝，末格右/底边齐着元素框）
-    const float trackLen = (vertical ? cellH : cellW) * (float)used +
-                           gGapNow * (float)(used > 1 ? used - 1 : 0);
+    // 轨道覆盖视窗内全部格子（= 段数；滚动模式 = 显示段数）：没文字的格子也在轨道格位里，
+    // 整条长度按格子数铺满，不再按「有字的最后一格」截短。
+    const int trackCells = shown;
+    // 轨道长度 = 格子数 + 它们之间的缝（N 格只有 N-1 条缝，末格右/底边齐着元素框）
+    const float trackLen = (vertical ? cellH : cellW) * (float)trackCells +
+                           gGapNow * (float)(trackCells > 1 ? trackCells - 1 : 0);
     const Rect track = vertical
         ? Rect(box.pos, Vec2(box.size.x, trackLen))
         : Rect(box.pos, Vec2(trackLen, box.size.y));
@@ -271,11 +272,10 @@ inline void drawSegmented(RenderDevice* dev, const Rect& box, const CtlSpec& spe
     const float px  = textPxForCtrl(std::min(cellH, box.size.y) * 0.62f) * 0.86f * ts;
     for (int k = 0; k < shown; k++) {
         const int i = first + k;
-        // 位置按段数等分，**但只绘制真有的那几段**：5 个位置、2 条文字 → 只画第 1、2 格，
-        // 第 3/4/5 格一个像素都不画（位置留着，以后补文字就长出来）。用户口径 2026-12-05。
+        // 空格子（图标和文本都空 / 超出已写条数）= 只有轨道格位：不画格底、选中块、悬停与文字
         if (hasData) {
             if (i >= spec.segSlotN) continue;
-            if (!segSlotAlive(&spec.segSlots[i])) continue;   // 图标和文本都空 = 没有这一段，不绘制
+            if (!segSlotAlive(&spec.segSlots[i])) continue;
         }
         const Rect cell(Vec2(box.pos.x + pitchX * (float)k,
                              box.pos.y + pitchY * (float)k),
@@ -396,7 +396,7 @@ inline void drawTabs(RenderDevice* dev, const Rect& box, const CtlSpec& spec,
         const float tw = cellLen;
         // 圆角：与分段同一入口（设计像素 × 元素缩放，封顶单片短边一半）
         const float rad = ctlRadDesign(Rect(box.pos, Vec2(tw, box.size.y)),
-                                      spec.roundMode, spec.roundVal, spec.unitScale);
+                                      spec.roundMode, spec.roundVal, spec.unitScale, spec.zoom);
         const float ty = box.pos.y;
         const float th = box.size.y;
         // 字号跟「单片短边」走（横排是片高，片太窄时按片宽收），别跟整块
@@ -468,7 +468,7 @@ inline void drawTabs(RenderDevice* dev, const Rect& box, const CtlSpec& spec,
     const float th2 = cellLen;
     const float tpx = textPxForCtrl(std::min(th2, box.size.x) * 0.62f) * ts;
     const float rad = ctlRadDesign(Rect(box.pos, Vec2(box.size.x, th2)),
-                                  spec.roundMode, spec.roundVal, spec.unitScale);
+                                  spec.roundMode, spec.roundVal, spec.unitScale, spec.zoom);
     for (int k = 0; k < shown; k++) {
         const int i = first + k;
         // 同横排：图标和文本都空的页签片不绘制（位置按页数留着）

@@ -273,6 +273,9 @@ static void modPageEditImage(modpage::State& st) {
         if (st.wiPropIdx >= 0 && st.wiPropIdx < (int)st.wiLayers.size() && !isText) {
             st.assetDrop.open = true;
             st.assetDrop.title = u8"图片";
+            st.wiIntOpen = false;            // 面板互斥：避免与交互面板重叠
+            st.wiWinTplOpen = false;
+            st.wiTextQuick = false;
             st.wiPendingKind = 0;
             st.wiPendingSel  = st.wiPropIdx;
             st.elemProp.open = false;      // 先收起属性面板，让出右侧给素材面板
@@ -361,6 +364,15 @@ void updateModPage(WindowInstance& win, float dt) {
     modPagePropSync(st);
     if (st.elemProp.open && st.elemProp.wantColorPicker)
         modPageOpenColorPicker(win, st);
+    // 属性面板 / 文本快捷面板关了：绑在它们身上的调色板一并关闭（不留孤窗）
+    if (!st.elemProp.open && !st.wiTextQuick) {
+        if (WindowInstance* cp = g_layerStack.findWindowByConfig("color_picker")) {
+            if (ColorPickerBoundToTarget(&g_wiPropPickColor) ||
+                ColorPickerBoundToTarget(&g_wiTqPickColor) ||
+                ColorPickerBoundToTarget(&st.elemProp.paramColorPick))
+                g_layerStack.closeWindow(cp->id);
+        }
+    }
     modPageIconPick(st);
     modPageEditImage(st);
     modPageTextQuick(win, st);

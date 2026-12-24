@@ -60,6 +60,10 @@ void RegisterAllWindowHandlers() {
         iconpick::dragIconPick, iconpick::releaseIconPick,
         iconpick::wheelIconPick, iconpick::updateIconPick });
 
+    // 运行时页面窗（ui_page；编辑器左下【演示】的内存层表预览走这里，页面表 .lua → 与编辑器同源绘制）
+    g_handlers.registerHandler("handler_ui_page", {
+        renderUIPage, clickUIPage, hoverUIPage, dragUIPage, releaseUIPage });
+
 
     // 调试设置（debug_settings；F2，与设置同款侧边导航大窗：运行/渲染/环境 + 层级沙盘）
     g_handlers.registerHandler("handler_debug_settings", {

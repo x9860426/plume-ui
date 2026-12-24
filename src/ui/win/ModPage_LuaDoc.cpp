@@ -244,6 +244,9 @@ bool loadPageLua(const std::string& path, std::vector<State::WILayer>& layers,
             }
             // 圆角随放大（默认关）+ 关闭时固化的半径（绝对长度，稀疏串 "i:v"）；缺字段 = 关 + 未固化
             Lr.vradFollow = fBool(L, -1, "radFollow", Lr.vradFollow);
+    Lr.vmode = (int)fNum(L, -1, "vmode", (float)Lr.vmode);
+    Lr.vstrokeOn = fBool(L, -1, "strokeOn", Lr.vstrokeOn);
+    Lr.vstrokeWidthSys = fBool(L, -1, "strokeWidthSys", Lr.vstrokeWidthSys);
             {
                 const std::string ps = fStr(L, -1, "radPx", "");
                 if (!ps.empty()) wi::radParse(ps, wi::kCornerRectCount, Lr.vradPx);
@@ -430,6 +433,9 @@ std::string serializePageLua(const std::string& id, const std::string& name,
                 if (!cs.empty()) o += "      crn = \"" + luaEsc(cs) + "\",\n";
             }
             o += "      radFollow = " + std::string(L.vradFollow ? "true" : "false") + ",\n";
+            if (L.vmode >= 0) o += "      vmode = " + std::to_string(L.vmode) + ",\n";
+            if (L.vstrokeOn) o += "      strokeOn = true,\n";
+            if (!L.vstrokeWidthSys) o += "      strokeWidthSys = false,\n";
             {
                 // 固化半径（设计像素，绝对长度）：跟随时不写，等于「没固化」，下次关掉再按当时大小算
                 const std::string ps = L.vradFollow ? std::string() : wi::radText(L.vradPx, wi::kCornerRectCount);

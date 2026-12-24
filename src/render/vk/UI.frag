@@ -2,7 +2,7 @@
 #extension GL_GOOGLE_include_directive : require   // 允许 #include 共享函数体（glslang 支持）
 // VK UI 片元着色器（唯一源码；改完必须跑 compile_ui_shaders.ps1 重生成 ui_shaders.h）
 //
-// 与 OpenGL 侧 GLDevice.cpp 的 kFS 保持同一代实现：
+// 与 OpenGL 侧 engine/shaders/ui.fsh 保持同一代实现：
 //   · SDF 模式 0..12 全套（含 9/10 圆角 n 边形、11 星形/箭头、12 距离场纹理）
 //   · uSDFRot 图元整体旋转、uPageInv 倾斜页面坐标系
 //   · 覆盖率场纹理（图片 / 字体）软边，带各自开关与强度
@@ -12,25 +12,26 @@
 // 与 GL 的差别只有参数来源：GL 是 uniform，这里是一个 push constant 块
 // （VK 两阶段共享；布局见 UI.vert，必须逐字段一致）。
 
+// push constant 共 128 字节（Vulkan 保底上限 128，不能超；布局必须与 UI.vert / VKDevice_Frame 的 PushData 一致）
 layout(push_constant) uniform PC {
-    vec2  uResolution;
-    int   uSDFMode;
-    int   uPageOn;
-    vec2  uRectPos;
-    vec2  uRectSize;
-    float uRadiusTL;
-    float uRadiusTR;
-    float uRadiusBR;
-    float uRadiusBL;
-    float uBorderThickness;
-    float uAAOn;              // 矢量图软边强度倍数（0 = 硬边）
-    float uSDFRot;
-    float uPageInv[9];
-    int   uSdfKind;           // 0 普通纹理 / 1 图片覆盖率场 / 2 字体覆盖率场
-    int   uTexAA;
-    int   uFontAA;
-    float uTexAAStr;
-    float uFontAAStr;
+    vec2  uResolution;        // 0
+    int   uSDFMode;           // 8
+    int   uFlags;             // 12  bit0 pageOn / bits1-2 sdfKind(0..2) / bit3 texAA / bit4 fontAA
+    vec2  uRectPos;           // 16
+    vec2  uRectSize;          // 24
+    float uRadiusTL;          // 32
+    float uRadiusTR;          // 36
+    float uRadiusBR;          // 40
+    float uRadiusBL;          // 44
+    float uBorderThickness;   // 48
+    float uAAOn;              // 52  矢量图软边强度倍数（0 = 硬边）
+    float uSDFRot;            // 56
+    float uPageInv[9];        // 60..92
+    float uTexAAStr;          // 96
+    float uFontAAStr;         // 100
+    float uClipRadius;        // 104 圆角裁剪半径（<=0 = 不裁）
+    float _pad0;              // 108
+    vec4  uClipRect;          // 112..128 圆角裁剪矩形 x,y,w,h（逻辑坐标）
 } pc;
 
 layout(binding = 0) uniform sampler2D uTex;
@@ -40,17 +41,30 @@ layout(location = 1) in vec4 vColor;
 layout(location = 2) in vec2 vPos;
 layout(location = 0) out vec4 frag;
 
-#include "../shaders/ui_sdf.glsl"   // SDF 纯函数唯一源码（GL 侧由 gl_ui_sdf.h 拼同一份文字）
+#include "../shaders/ui_sdf.glsl"   // SDF 纯函数唯一源码（GL 侧构建时拷进 engine/shaders/lib/ 由 ShaderLibrary 展开）
 
 void main() {
+    // uFlags 解包（原 uPageOn / uSdfKind / uTexAA / uFontAA 四个 int 合并，给圆角裁剪腾 push 常量空间）
+    int  sdfKind = (pc.uFlags >> 1) & 3;
+    bool pageOn  = (pc.uFlags & 1) != 0;
+    bool texAA   = (pc.uFlags & 8) != 0;
+    bool fontAA  = (pc.uFlags & 16) != 0;
+    // 圆角裁剪覆盖率：vPos 是逻辑坐标（与 SDF 同空间），1px 软边 = 弧线抗锯齿
+    float clipA = 1.0;
+    if (pc.uClipRadius > 0.0) {
+        vec2 cc = pc.uClipRect.xy + pc.uClipRect.zw * 0.5;
+        float cd = sdfRoundedBox4(vPos - cc, pc.uClipRect.zw * 0.5,
+                                  pc.uClipRadius, pc.uClipRadius, pc.uClipRadius, pc.uClipRadius);
+        clipA = clamp(0.5 - cd, 0.0, 1.0);
+    }
     if (pc.uSDFMode == 0) {
         vec4 tex = texture(uTex, vUV);
         // 覆盖率场（图片 / 字体）：屏幕空间定宽模糊，与矢量图 SDF 软边同观感。
         // 偏移量 = UV 一阶导数 × 强度（约 str 个屏幕像素），放大缩小柔边宽度不变。
         // 强度 0 → 五点重合，与原位图逐像素一致（等效关闭）。预乘空间混合防黑边。
-        if (pc.uSdfKind != 0) {
-            float str = (pc.uSdfKind == 2) ? (pc.uFontAA != 0 ? pc.uFontAAStr : 0.0)
-                                           : (pc.uTexAA != 0 ? pc.uTexAAStr : 0.0);
+        if (sdfKind != 0) {
+            float str = (sdfKind == 2) ? (fontAA ? pc.uFontAAStr : 0.0)
+                                       : (texAA ? pc.uTexAAStr : 0.0);
             if (str <= 0.001) {
                 frag = vColor * tex;
             } else {
@@ -70,7 +84,7 @@ void main() {
         }
     } else {
         vec2 pixelPos = vPos;
-        if (pc.uPageOn == 1) {
+        if (pageOn) {
             vec3 sp = vec3(vPos, 1.0);
             vec3 pg = vec3(sp.x * pc.uPageInv[0] + sp.y * pc.uPageInv[1] + pc.uPageInv[2],
                            sp.x * pc.uPageInv[3] + sp.y * pc.uPageInv[4] + pc.uPageInv[5],
@@ -174,4 +188,5 @@ void main() {
             frag = vec4(vColor.rgb, vColor.a * alpha);
         }
     }
+    frag.a *= clipA;   // 圆角裁剪：圆角矩形外的片元 alpha 归零（边缘按 SDF 覆盖率软边）
 }

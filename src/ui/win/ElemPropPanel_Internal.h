@@ -78,6 +78,10 @@ inline const char* const* dropItems(const State& st, int ctl, int& n) {
     case kCtlTextType: n = 2; return kType;
     case kCtlAutoSize: n = 2; return kAuto;
     case kCtlShape:    n = 8; return kShape;
+    case kCtlVRoundMode: {
+        static const char* kRM[3] = { u8"跟随系统（派发）", u8"自定义（四角 px）", u8"跟随放大" };
+        n = 3; return kRM;
+    }
     case kCtlFontDrop: {
         static thread_local std::vector<const char*> v;
         v.clear();
@@ -104,6 +108,7 @@ inline int dropCur(const State& st, int ctl) {
     if (ctl == kCtlAutoSize) return st.v.autoSize;
     if (ctl == kCtlFontDrop) return st.v.fontCur;
     if (ctl == kCtlShape)    return std::min(6, std::max(0, st.v.shape - 1));   // 1..7 → 0..6
+    if (ctl == kCtlVRoundMode) return std::min(2, std::max(0, st.v.vmode));
     return 0;
 }
 
@@ -120,6 +125,11 @@ inline void dropSet(State& st, int ctl, int i) {
         if (i >= 0 && i < (int)st.v.fontRels.size()) st.v.fontPath = st.v.fontRels[(size_t)i];
     }
     else if (ctl == kCtlShape) st.v.shape = i + 1;      // 0..7 → 1..8（方形/圆/三角/多边形/菱形/五角星/箭头/胶囊）
+    else if (ctl == kCtlVRoundMode) {
+        st.v.vmode = std::min(2, std::max(0, i));
+        if (st.v.vmode == 2 && st.v.vround < 0.0f) st.v.vround = 0.25f;
+        if (st.v.vmode == 1) for (int k = 0; k < 4; k++) if (st.v.vpx[k] < 0.0f) st.v.vpx[k] = 16.0f;
+    }
     else return;
     st.dirty = true;
 }
@@ -133,6 +143,7 @@ inline int dropSlotOf(int ctl) {
     case kCtlAutoSize: return 5;
     case kCtlFontDrop: return 6;
     case kCtlShape:    return 7;
+    case kCtlVRoundMode: return 8;
     default:           return -1;
     }
 }
@@ -190,24 +201,28 @@ inline std::string numTextFor(const State& st, int ctl) {
     case kCtlFontSizeVal: return std::to_string((int)std::round(st.v.fontSize));
     case kCtlLineGapVal:  return std::to_string((int)std::round(st.v.lineGap));
     case kCtlCharGapVal:  return std::to_string((int)std::round(st.v.charGap));
-    case kCtlStrokeVal:   return std::to_string((int)std::round(st.v.strokeW));
+    case kCtlStrokeVal:   if (st.v.kind == 1 && (st.v.vstrokeWidthSys || st.v.strokeW < 0.0f)) return u8"系统派发"; return std::to_string((int)std::round(st.v.strokeW));
     case kCtlShadowDistVal: return std::to_string((int)std::round(st.v.shadowDist));
     case kCtlShadowAngVal:  return std::to_string((int)std::round(st.v.shadowAng));
     case kCtlWeightVal:   return std::to_string(st.v.weight);
     case kCtlWvVal:        return std::to_string((int)std::round(st.v.wVal));
     case kCtlWvIdx:        return std::to_string(st.v.wIdx + 1);     // 从 1 起显示，跟人说话一致
-    case kCtlVRoundVal: {                      // 方形：四角同值显真值、不同显「混合」；其余形状 = 整体值
-        if (st.v.shape == 1) {
-            const float u = wi::cornerUniform(st.v.crn, wi::kCornerRectCount);
-            if (u == wi::kRoundMixed) return u8"混合";
-            return (u < 0.0f) ? u8"跟随"
-                 : std::to_string((int)std::round(u * wi::kRoundPct)) + "%";
+    case kCtlVRoundVal: {
+        if (st.v.vmode == 0) return u8"系统";
+        if (st.v.vmode == 1) {
+            const float p = (st.v.vpx[0] >= 0.0f) ? st.v.vpx[0] : 16.0f;
+            return std::to_string((int)std::round(p)) + "px";
         }
-        return (st.v.vround < 0.0f) ? u8"跟随"
-             : std::to_string((int)std::round(st.v.vround * wi::kRoundPct)) + "%";
+        const float u = (st.v.vround < 0.0f) ? 0.25f : st.v.vround;
+        return std::to_string((int)std::round(u * wi::kRoundPct)) + "%";
     }
     case kCtlC0Val: case kCtlC1Val: case kCtlC2Val: case kCtlC3Val: {
-        const float v = st.v.crn[cornerOf(ctl)];
+        const int ci = cornerOf(ctl);
+        if (st.v.vmode == 1) {
+            const float p = st.v.vpx[ci];
+            return (p < 0.0f) ? u8"系统" : std::to_string((int)std::round(p)) + "px";
+        }
+        const float v = st.v.crn[ci];
         return (v < 0.0f) ? u8"跟随"
              : std::to_string((int)std::round(v * wi::kRoundPct)) + "%";
     }
@@ -346,7 +361,15 @@ inline void stepAdd(State& st, int field, int steps) {
         st.v.charGap = std::min(200.0f, std::max(-20.0f, st.v.charGap + 1.0f * (float)steps));
         break;
     case kCtlStrokeVal:
-        st.v.strokeW = std::min(40.0f, std::max(0.0f, st.v.strokeW + 1.0f * (float)steps));
+        if (st.v.kind == 1 && st.v.vstrokeWidthSys) {
+            if (steps > 0) { st.v.vstrokeWidthSys = false; st.v.strokeW = 1.0f + 0.5f * (float)(steps - 1); }
+            break;
+        }
+        {
+            const float nw = st.v.strokeW + 1.0f * (float)steps;
+            if (st.v.kind == 1 && nw < 0.0f) { st.v.vstrokeWidthSys = true; st.v.strokeW = 0.0f; break; }
+            st.v.strokeW = std::min(40.0f, std::max(0.0f, nw));
+        }
         break;
     case kCtlShadowDistVal:
         st.v.shadowDist = std::min(64.0f, std::max(0.0f, st.v.shadowDist + 1.0f * (float)steps));
@@ -366,10 +389,17 @@ inline void stepAdd(State& st, int field, int steps) {
         st.v.wIdx = std::min(n - 1, std::max(0, st.v.wIdx + steps));
         break;
     }
-    case kCtlVRoundVal: {                      // 圆润值（整体）：一步 5%
-        if (st.v.shape == 1) {                 // 方形：一键把四角设成同一个值
+    case kCtlVRoundVal: {
+        if (st.v.vmode == 0) break;
+        if (st.v.vmode == 1) {
+            float p = (st.v.vpx[0] >= 0.0f) ? st.v.vpx[0] : 16.0f;
+            p = std::min(std::max(1.0f, std::max(st.v.w, st.v.h) * 0.5f), std::max(0.0f, p + 2.0f * (float)steps));
+            st.v.vpx[0] = p;
+            break;
+        }
+        if (st.v.shape == 1) {
             float u = wi::cornerUniform(st.v.crn, wi::kCornerRectCount);
-            if (u == wi::kRoundMixed) u = wi::kRoundFollow;   // 混合态：从「跟随」起步
+            if (u == wi::kRoundMixed) u = wi::kRoundFollow;
             const float v = stepCornerRound(u, steps);
             for (int i = 0; i < wi::kCornerRectCount; i++) st.v.crn[i] = v;
             st.v.vround = v;
@@ -380,8 +410,14 @@ inline void stepAdd(State& st, int field, int steps) {
     }
     case kCtlC0Val: case kCtlC1Val: case kCtlC2Val: case kCtlC3Val: {
         const int ci = cornerOf(field);
+        if (st.v.vmode == 1) {
+            float p = (st.v.vpx[ci] >= 0.0f) ? st.v.vpx[ci] : 16.0f;
+            p = std::min(std::max(1.0f, std::max(st.v.w, st.v.h) * 0.5f), std::max(0.0f, p + 2.0f * (float)steps));
+            st.v.vpx[ci] = p;
+            break;
+        }
         st.v.crn[ci] = stepCornerRound(st.v.crn[ci], steps);
-        st.v.vround = wi::cornerUniform(st.v.crn, wi::kCornerRectCount);   // 整体位跟着镜像
+        st.v.vround = wi::cornerUniform(st.v.crn, wi::kCornerRectCount);
         if (st.v.vround == wi::kRoundMixed) st.v.vround = wi::kRoundFollow;
         break;
     }

@@ -3,6 +3,7 @@
 #include "WinHandlers_ModPage.h"
 #include "core/Math.h"
 #include "core/Diag.h"
+#include "core/Num.h"
 #include "EditCanvases.h"
 #include "StyleTpl.h"      // 开关图案档数单源（tpl::swExtra::COUNT）
 #include "core/Assets.h"   // UI_ICON 图标目录单源
@@ -35,7 +36,7 @@ void renderWIEditPage(RenderDevice* dev, WindowInstance& win, State& st, float a
     const State::WILayer* rootL = nullptr;
     if (rootId >= 0)
         for (const State::WILayer& X : st.wiLayers) if (X.id == rootId) { rootL = &X; break; }
-    const CanvasKind canvasKind = canvasKindOf(rootL);
+    const CanvasKind canvasKind = wiEditCanvasKind(st);   // 输入/命中/渲染同读这一份（EditCanvases.h）
     CanvasFrame canvasFrame;
     if (canvasKind == CanvasKind::ScrollContainer)
         canvasFrame = makeScrollContainerFrame(st, *rootL);
@@ -67,13 +68,11 @@ void renderWIEditPage(RenderDevice* dev, WindowInstance& win, State& st, float a
                            : ((scWorld || divWorld || foldWorld) ? 0.0f : kWIEditWorldW);
     const float sbH = solo ? (canvasFrame.finiteH ? canvasFrame.size.y : 0.0f)
                            : ((scWorld || divWorld || foldWorld) ? 0.0f : kWIEditWorldH);
-    // 整块全貌倍率：整块按 92% 装进视口（与 fit 的 pad 一致）
-    float scMinZoom = kWIEditZoomMin;
-    if (scWorld) {
-        const float gs = std::max(1e-4f, g_uiCtx.scale);
-        scMinZoom = std::min(page.size.x * 0.92f / std::max(1.0f, canvasFrame.size.x),
-                              page.size.y * 0.92f / std::max(1.0f, canvasFrame.size.y)) / gs;
-    }
+    // 最小缩放：滚轮容器内嵌编辑**固定**用系统最小值。
+    //   以前这里是「整块（可视区+扩展区）装进视口」的倍率，而扩展区会随子元素移动而变 →
+    //   minZoom 每帧变 → 当前倍率被夹来夹去 → 视图与元素位置被强行重算
+    //   （用户 2026-12-24：移动按钮时位置被计算改掉、永远受限）。
+    const float scMinZoom = kWIEditZoomMin;
     // 相对灰边与最小缩放全部由 SandboxSystem 统一计算；页面只声明世界尺寸。
     SandboxRequest sreq;
     sreq.viewRect = page;
@@ -101,6 +100,9 @@ void renderWIEditPage(RenderDevice* dev, WindowInstance& win, State& st, float a
     sreq.showAxes = solo;
     // 沙盘内部：滚轮缩放围绕显示区中心缩，(0,0) 不会因为缩放到处跑（用户口径 2026-11-30）。
     sreq.zoomAtCenter = solo;
+    // 沙盘内部编辑：平移自由（不按世界边钳、缩到全貌也不强制居中）——
+    //   世界装进视口后原来一比就钳回中心、拖不动（用户 2026-12-25：「沙盘怎么不能滑动」）。
+    sreq.panFree = solo;
     // 对比色三层：白 = 沙盘大小（世界矩形）｜ 浅灰 = 中间的手机显示区域（这块元素自己的画幅，以 0,0 居中）
     sreq.board = (solo && rootL)
                  ? Rect(Vec2(-std::max(1.0f, rootL->w) * 0.5f, -std::max(1.0f, rootL->h) * 0.5f),
@@ -189,26 +191,32 @@ void renderWIEditPage(RenderDevice* dev, WindowInstance& win, State& st, float a
                 st.sbFitZoom = sbz->zoom;
             }
         }
-        // 全貌态（倍率没被手动改过）逐帧钉中心：左工具栏/右面板宽度变化会让视口矩形变，
-        // 一次性 fit 留下的 pan 就偏了 —— 这也是「显示区域不居中」的来源。
-        if (const SandboxState* sbz = g_sandboxes.find(win.id, kWIEditRegionId)) {
-            if (st.sbFitZoom > 0.0f && std::fabs(sbz->zoom - st.sbFitZoom) < 1e-3f)
-                g_sandboxes.centerWorldView(win, kWIEditRegionId);
-        }
-        // 滚轮容器：视图处在最小缩放时，把「整块（可视区+扩展区）」居中装进视口。
-        // 最小状态本来就是看全貌（整块正好铺满视口），所以这里逐帧对齐；一旦放大就不再干扰平移/缩放。
-        if (scWorld) {
-            const SandboxState* sbz = g_sandboxes.find(win.id, kWIEditRegionId);
-            if (sbz && sbz->zoom <= scMinZoom + 1e-3f)
-                g_sandboxes.fitWorldRect(win, kWIEditRegionId,
-                                         Vec2(canvasFrame.center.x - canvasFrame.size.x * 0.5f,
-                                              canvasFrame.center.y - canvasFrame.size.y * 0.5f),
-                                         canvasFrame.size, 0.92f);
+        // 全貌态（倍率没被手动改过）逐帧钉中心 —— **只在主画板**（CanvasKind::None）做：
+        //   左工具栏/右面板宽度变化会让视口矩形变，一次性 fit 留下的 pan 就偏了（「显示区域不居中」来源）。
+        //   进入任何内嵌画布（滚轮容器 / 分割线 / 折叠卡 / 沙盘）都**不钉、也不逐帧 fit**：
+        //     ① 那些画布不在世界原点（容器有自己的世界位置），centerWorldView 把世界 (0,0) 钉回视口中心
+        //        = 每帧把整块画布拽走；② 用户刚拖好的平移/缩放下一帧就被撤销（连沙盘里平移也会被弹回）。
+        //   容器里的视图完全交还给用户（平移 / 滚轮缩放）。
+        if (canvasKind == CanvasKind::None) {
+            if (const SandboxState* sbz = g_sandboxes.find(win.id, kWIEditRegionId)) {
+                if (st.sbFitZoom > 0.0f && std::fabs(sbz->zoom - st.sbFitZoom) < 1e-3f)
+                    g_sandboxes.centerWorldView(win, kWIEditRegionId);
+            }
         }
         const Rect art = g_sandboxes.worldToScreenRect(h, artCtr, artSz);        // 主沙盘与滚轮容器各画各的；沙盘式内部的世界底/灰边/网格/边界/原点
         // 已全部由 SandboxSystem 在 begin 中绘制，这里不再叠第二套画布。
+        // 当前编辑根（滚轮容器）自己的圆角：白纸按它画圆角，子元素在圆角处也按它切
+        //   （单源 wctl::scrollboxCornerRadius，绘制与裁剪同一份半径）。
+        float rootRoundPx = 0.0f;
+        if (canvasKind == CanvasKind::ScrollContainer && rootL && rootL->res.ok) {
+            const Rect rb = g_sandboxes.worldToScreenRect(h, wiLayerCtr(*rootL), wiLayerSizeNow(*rootL));
+            rootRoundPx = wctl::scrollboxCornerRadius(rb,
+                (int)rootL->ctlParams.num(wctl::P_ROUND_MODE, 0.0f),
+                rootL->ctlParams.num(wctl::P_ROUND, 0.0f),
+                wiLayerScaleNow(*rootL));
+        }
         if (canvasKind == CanvasKind::ScrollContainer)
-            drawScrollContainerCanvas(dev, h, canvasFrame, alpha, s);
+            drawScrollContainerCanvas(dev, h, canvasFrame, alpha, s, rootRoundPx);
         else if (canvasKind == CanvasKind::None || canvasKind == CanvasKind::Divider ||
                  canvasKind == CanvasKind::Fold)
             drawRect(dev, art, Color(1.0f, 1.0f, 1.0f, alpha));   // 分割线/折叠容器内部：只铺白底（固定大小布局区），不叠沙盘世界
@@ -223,8 +231,12 @@ void renderWIEditPage(RenderDevice* dev, WindowInstance& win, State& st, float a
         // 16:9 安全区绿框：画布不是 16:9 时，告诉用户「这片里摆才 100% 安全」。
         //   画在元素之下（元素盖住也不要紧，边线在画布内圈还能看见），
         //   「最前面」档时和辅助线一起补画一遍。
-        if (!st.sbGuideTop && st.sbSafe) wiDrawSafeRatio(dev, art, alpha, s);
-        if (canvasKind != CanvasKind::ScrollContainer && !st.sbGuideTop)
+        //   只在主画板（CanvasKind::None）画：主画板 16:9 编辑档 art 本身是 16:9，函数自己早退不画；
+        //   切到其它比例档（模拟演示/预览）才画。进入滚轮容器 / 沙盘式 / 分割线 / 折叠内部一律不画。
+        if (canvasKind == CanvasKind::None && !st.sbGuideTop && st.sbSafe) wiDrawSafeRatio(dev, art, alpha, s);
+        // 十字/井字辅助线同样是主画板的东西：内嵌画布（滚轮容器/分割线/折叠/沙盘）里不画
+        //（沙盘内部的红线/原点是 SandboxSystem 自己那套，不叠第二份）。
+        if (canvasKind == CanvasKind::None && !st.sbGuideTop)
             wiDrawComposeGuides(dev, art, st.sbGuide, 0.55f * alpha, s);
 
 
@@ -306,58 +318,177 @@ void renderWIEditPage(RenderDevice* dev, WindowInstance& win, State& st, float a
             RenderDevice* dev; RegionHandle rh; bool on;
             RegionClip(RenderDevice* d, WindowInstance& win, bool o, const Rect& r)
                 : dev(d), on(o) {
-                if (on) rh = g_regions.begin(d, win,
-                    { r.pos.x - win.x, r.pos.y - win.y, r.size.x, r.size.y, 0, "wi_clip" });
+                if (on) {
+                    // 这个区域只用来设裁剪矩形：noInput = 不接触摸的区域滚动拦截
+                    //（否则触摸屏上按在容器里会被 WindowManager 当成「滚该区域内容」→ 元素/滚动条收不到按下）
+                    RegionRequest req{ r.pos.x - win.x, r.pos.y - win.y, r.size.x, r.size.y, 0, "wi_clip" };
+                    req.noInput = true;
+                    rh = g_regions.begin(d, win, req);
+                }
             }
             ~RegionClip() { if (on && rh.valid) g_regions.end(dev, rh, 0.0f); }
         };
-        auto clipOf = [&](const State::WILayer& L) {
-            Rect clip; bool has = false;
+        // ---- 裁剪形状：祖先容器矩形交集（scissor）+ 圆角滚轮容器的圆角裁剪 ----
+        // 圆角裁剪 = 片元着色器按圆角矩形 SDF 覆盖率乘 alpha（RenderDevice::setRoundClip）→ 真弧线 AA，
+        // 不是矩形条近似；半径单源 wctl::scrollboxCornerRadius（与 b17 描边同一份）。
+        // 进容器内嵌编辑时：根容器的「圆角可视区」用圆角裁剪，单向扩展区（在可视区之外、不重叠）
+        //   用矩形 scissor 再画一遍放行 —— 两段拼起来 = 可视区 ∪ 扩展区。
+        struct LayerClip {
+            Rect  rect;                  // 祖先容器矩形交集（size 0 = 不裁）
+            bool  rectOn = false;
+            bool  roundOn = false;
+            Rect  roundRect;             // 圆角裁剪矩形（屏幕像素）
+            float radius = 0.0f;
+            Rect  extra[2];              // 当前编辑根的扩展区（向右 / 向下）
+            int   extraN = 0;
+        };
+        auto clipShapeOf = [&](const State::WILayer& L) {
+            LayerClip lc;
+            // 当前编辑根自己不被任何祖先裁（根以上的外层容器不在视野里，见下 break 的说明）
+            if (L.id == rootId) return lc;
+            // 这个元素归谁裁：0 = 只归「当前编辑根（可视区 ∪ 扩展区）」；1 = 链上已经有更近一层容器
+            // （嵌套的滚轮容器等）接管 → 按那一层的框裁，不再叠加根的「可视区/扩展区」（2026-12-25：
+            // 以前按 !lc.roundOn 判断，方形嵌套容器（半径 0）会「矩形 scissor 是嵌套框 + 圆角/扩展却是根」
+            // 两套混用 → 嵌套里的内容漏进根的扩展区再被切在一条直线上，用户截图「切割」即此）。
+            bool ownedByContainer = false;
             int pid = L.parentId;
             for (int guard = 0; pid >= 0 && guard < 32; guard++) {
                 const State::WILayer* P = nullptr;
                 for (const State::WILayer& X : st.wiLayers) if (X.id == pid) { P = &X; break; }
                 if (!P) break;
-                // 当前编辑的这层容器不当作裁剪框：它的扩展区要能看见（摆到下面的 UI 不该被切掉）
-                if (P->id != rootId && wiLayerIsContainer(*P) && P->res.ok &&
-                    std::fabs(wiLayerAngW(*P)) < 0.6f) {
+                // 走到「当前编辑根」就停：根以上的祖先容器不属于这块画布（比如进入的是嵌套在
+                // 外层滚轮容器里的那一层，外层不在视野里、也没画）——再往上走会拿外层的框去裁
+                // 当前根里的元素 → 嵌套容器进入后调尺寸/位置时内容被一条直线切掉（用户 2026-12-25 截图）。
+                if (P->id == rootId) break;
+                // 当前编辑的这层容器不当作矩形裁剪框（扩展区要能看见）；它的圆角在下面单独处理。
+                // 分割线（二分容器）与折叠框架（纯逻辑分组、不画 UI）**不做裁剪**：子级可以超出它们的框
+                //（口径：分割线不做裁剪，子级超出容器边不会被切）；滚轮容器 / 折叠卡 / 沙盘才按自己的框裁。
+                if (wiLayerIsContainer(*P) && !wiIsSplitContainer(*P) && !wiIsFoldFrameContainer(*P) &&
+                    P->res.ok && std::fabs(wiLayerAngW(*P)) < 0.6f) {
                     const Vec2 pc = wiLayerCtr(*P);
                     const Vec2 psz = wiLayerSizeNow(*P);
-                    Rect r = g_sandboxes.worldToScreenRect(h, pc, psz);
-                    if (!has) { clip = r; has = true; }
+                    const Rect r = g_sandboxes.worldToScreenRect(h, pc, psz);
+                    if (!lc.rectOn) { lc.rect = r; lc.rectOn = true; }
                     else {
-                        const float x0 = std::max(clip.pos.x, r.pos.x),
-                                    y0 = std::max(clip.pos.y, r.pos.y),
-                                    x1 = std::min(clip.pos.x + clip.size.x, r.pos.x + r.size.x),
-                                    y1 = std::min(clip.pos.y + clip.size.y, r.pos.y + r.size.y);
-                        clip = Rect(Vec2(x0, y0), Vec2(std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)));
+                        const float x0 = std::max(lc.rect.pos.x, r.pos.x),
+                                    y0 = std::max(lc.rect.pos.y, r.pos.y),
+                                    x1 = std::min(lc.rect.pos.x + lc.rect.size.x, r.pos.x + r.size.x),
+                                    y1 = std::min(lc.rect.pos.y + lc.rect.size.y, r.pos.y + r.size.y);
+                        lc.rect = Rect(Vec2(x0, y0), Vec2(std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)));
                     }
+                    // 最近一层滚轮容器决定圆角（与绘制同一份单源）
+                    if (!lc.roundOn && P->tpl == wctl::CTL_SCROLLBOX) {
+                        const float rad = wctl::scrollboxCornerRadius(r,
+                            (int)P->ctlParams.num(wctl::P_ROUND_MODE, 0.0f),
+                            P->ctlParams.num(wctl::P_ROUND, 0.0f), wiLayerScaleNow(*P));
+                        if (rad > 0.5f) { lc.roundOn = true; lc.roundRect = r; lc.radius = rad; }
+                    }
+                    ownedByContainer = true;
                 }
                 pid = P->parentId;
             }
-            return has ? clip : Rect(Vec2(0, 0), Vec2(0, 0));
+            // 当前编辑根是滚轮容器：作用域内的元素只落在「圆角可视区 ∪ 扩展区」里；
+            // 已经被更近一层容器接管的元素不再套这一块（否则 = 两套裁剪混用，嵌套内容被切在直线）。
+            if (!ownedByContainer && canvasKind == CanvasKind::ScrollContainer && rootL && L.id != rootId &&
+                canvasFrame.visibleWorld.size.x > 0.0f && canvasFrame.visibleWorld.size.y > 0.0f) {
+                const Rect vis = g_sandboxes.worldToScreenRect(h,
+                    Vec2(canvasFrame.visibleWorld.pos.x + canvasFrame.visibleWorld.size.x * 0.5f,
+                         canvasFrame.visibleWorld.pos.y + canvasFrame.visibleWorld.size.y * 0.5f),
+                    canvasFrame.visibleWorld.size);
+                const Rect whole = g_sandboxes.worldToScreenRect(h, canvasFrame.center, canvasFrame.size);
+                if (rootRoundPx > 0.5f) {
+                    lc.roundOn = true; lc.roundRect = vis; lc.radius = rootRoundPx;
+                } else {                                   // 直角容器：整块矩形裁（可视区 + 扩展区）
+                    lc.rect = whole; lc.rectOn = true;
+                }
+                const float vx1 = vis.pos.x + vis.size.x, vy1 = vis.pos.y + vis.size.y;
+                const float ex1 = whole.pos.x + whole.size.x, ey1 = whole.pos.y + whole.size.y;
+                if (ex1 > vx1 + 0.5f && lc.extraN < 2)     // 向右扩展区（与可视区同高，不重叠）
+                    lc.extra[lc.extraN++] = Rect(Vec2(vx1, vis.pos.y), Vec2(ex1 - vx1, vy1 - vis.pos.y));
+                if (ey1 > vy1 + 0.5f && lc.extraN < 2)     // 向下扩展区（含右侧那一块，接在可视区下沿之下）
+                    lc.extra[lc.extraN++] = Rect(Vec2(vis.pos.x, vy1), Vec2(ex1 - vis.pos.x, ey1 - vy1));
+            }
+            return lc;
         };
-        for (const State::WILayer& L : st.wiLayers) {
-            if (!L.visible) continue;                       // 眼睛关掉 = 画板不画
-            // 折叠卡片收起时：它的后代（内容区）不画 —— 主画板上「收起」就是收起
-            if (wiLayerFoldedAway(st, L)) continue;
-            // 主页面：未进入容器的后代照样画出（原样、不压暗），超出祖先容器由裁剪框切掉；
-            // 命中/选中仍被 wiEditInScope 挡住。进入内部后只画当前作用域。
-            if (!wiEditRenderable(st, L)) continue;
-            // 沙盘内部：根层就是「显示区域」本身 —— 白底 / 网格 / 边界 / 原点全由 SandboxSystem 画。
-            // 再画一遍控件外观 = 第二套白底，位置和世界底对不上就是「显示沙盘不居中」。
-            if (solo && L.id == rootId) continue;
-            const Rect clipR = clipOf(L);
-            const bool clipOn = (clipR.size.x > 0.0f && clipR.size.y > 0.0f);
-            RegionClip scg(dev, win, clipOn, clipR);              // 出作用域自动 pop（continue 也生效）
-            wiDrawLayerContent(dev, L, h, alpha, L.id == rootId);
+        for (size_t li = 0; li < st.wiLayers.size(); ++li) {
+            const State::WILayer& L = st.wiLayers[li];
+            if (L.visible && !wiLayerFoldedAway(st, L) && wiEditRenderable(st, L) &&
+                !(solo && L.id == rootId)) {
+                const LayerClip lc = clipShapeOf(L);
+                // 祖先容器框的交集为空 = 这颗元素整块落在容器之外（例：内层滚轮容器被外层滚出可视区，
+                // 内层子元素的「内层框 ∩ 外层框」就是空集）→ 直接不画。
+                // 不能落到下面「clipOn=false = 不裁」那条路：那会整块画到容器外面
+                // （用户 2026-12-25：嵌套滚轮容器的 UI 跑到外面了，滚出/完全隐藏时才出现）。
+                if (!(lc.rectOn && (lc.rect.size.x <= 0.0f || lc.rect.size.y <= 0.0f))) {
+                    const bool clipOn = (lc.rect.size.x > 0.0f && lc.rect.size.y > 0.0f);
+                    RegionClip scg(dev, win, clipOn, lc.rect);       // 祖先容器矩形裁剪（出作用域自动 pop）
+                    const bool isRoot = (L.id == rootId);
+                    // 沙盘元素：把「画面平移」偏移交给 b18（网格相位 + 有限世界跟着走；子元素由 wiSandboxViewSync 平移 res）
+                    float vox = 0.0f, voy = 0.0f;
+                    if (L.kind == 3 && L.tpl == wctl::CTL_SANDBOX) {
+                        if (const WiSandboxView* sv = wiSandboxViewOf(st, L.id)) { vox = sv->ox; voy = sv->oy; }
+                    }
+                    auto drawLayer = [&]() { wiDrawLayerContent(dev, L, h, alpha, isRoot, vox, voy); };
+                    if (lc.roundOn)
+                        dev->setRoundClip(lc.roundRect.pos.x, lc.roundRect.pos.y,
+                                          lc.roundRect.size.x, lc.roundRect.size.y, lc.radius);
+                    drawLayer();                                // 圆角裁剪下画：弧线 AA，子元素不出圆角
+                    if (lc.roundOn) dev->clearRoundClip();
+                    for (int i = 0; i < lc.extraN; i++) {       // 扩展区：矩形 scissor 放行（与圆角区不重叠）
+                        const Rect r = lc.extra[i];
+                        if (r.size.x <= 0.5f || r.size.y <= 0.5f) continue;
+                        RegionClip ex(dev, win, true, r);
+                        drawLayer();
+                    }
+                }
+            }
+            // ---- 滚轮容器滚动条（真实计算：视口/内容比例 + 模拟偏移；拖它 = 滚内容）----
+            //   · 层级：画完这个容器的「最后后代」就画它自己的条 —— 条压在容器自己的内容上，
+            //     但排在它后面的上层元素照常盖住条（不再统一画在全部元素之上；用户 2026-12-25：
+            //     「滚动条层级大于最高层级、显示到其他上层级 UI」）。
+            //   · 裁剪：和容器本体用同一份祖先裁剪（clipShapeOf(容器)）→ 嵌套容器自己的条也落在
+            //     外层容器框里（圆角/SDF 同一份），不会再溢出到外层容器外面（「滑动条在嵌套内没有切割」）。
+            //   · 模板 b17 不画笔滚动条（sbBar=4）；运行时页窗由 RegionSystem 画。
+            for (size_t gi = 0; gi < st.wiScrollGeos.size(); ++gi) {
+                const WiScrollGeo& g = st.wiScrollGeos[gi];
+                const State::WILayer* C = nullptr;
+                int lastIdx = -1;
+                for (size_t k = 0; k < st.wiLayers.size(); ++k) {
+                    const State::WILayer& X = st.wiLayers[k];
+                    if (X.id == g.id) { C = &X; lastIdx = (int)k; break; }
+                }
+                if (!C) continue;
+                // 「最后后代」= 数组序里排在最后的、容器自己或它的后代（父级必排在子级前）
+                for (size_t k = (size_t)(lastIdx + 1); k < st.wiLayers.size(); ++k) {
+                    int pid = st.wiLayers[k].parentId;
+                    for (int d = 0; pid >= 0 && d < 32; d++) {
+                        if (pid == g.id) { lastIdx = (int)k; break; }
+                        int up = -1;
+                        for (const State::WILayer& Y : st.wiLayers) if (Y.id == pid) { up = Y.parentId; break; }
+                        if (up == pid || up < 0) break;
+                        pid = up;
+                    }
+                }
+                if (lastIdx != (int)li) continue;
+                if (!C->visible || !C->res.ok || !wiEditRenderable(st, *C)) continue;
+                if (scWorld && C->id != rootId) continue;       // 内嵌编辑只画当前容器自己的条
+                const LayerClip bc = clipShapeOf(*C);
+                if (bc.rectOn && (bc.rect.size.x <= 0.0f || bc.rect.size.y <= 0.0f)) continue;
+                const bool bon = (bc.rect.size.x > 0.0f && bc.rect.size.y > 0.0f);
+                RegionClip bscg(dev, win, bon, bc.rect);
+                if (bc.roundOn)
+                    dev->setRoundClip(bc.roundRect.pos.x, bc.roundRect.pos.y,
+                                      bc.roundRect.size.x, bc.roundRect.size.y, bc.radius);
+                wiScrollDrawBar(dev, *C, g, h, alpha, st.wiSbDrag != 0 && st.wiSbOwnerId == g.id);
+                if (bc.roundOn) dev->clearRoundClip();
+            }
         }
 
         ui::crashBreadcrumb("layout-elems");
 
         // 红线选「最前面」：元素画完之后补画，压在 UI 按钮上；选中框/手柄仍在其上（编辑不受挡）
-        if (st.sbGuideTop && st.sbSafe) wiDrawSafeRatio(dev, art, alpha, s);
-        if (canvasKind != CanvasKind::ScrollContainer && st.sbGuideTop)
+        if (canvasKind == CanvasKind::None && st.sbGuideTop && st.sbSafe) wiDrawSafeRatio(dev, art, alpha, s);   // 安全区只在主画板画（非 16:9 比例档预览），进入任何内嵌画布都不画
+        if (canvasKind == CanvasKind::None && st.sbGuideTop)
             wiDrawComposeGuides(dev, art, st.sbGuide, 0.55f * alpha, s);
 
         // 调节模式（按下画板元素进入）：蓝框围住元素真实大小 + 八个 + 手柄 +
@@ -411,16 +542,18 @@ void renderWIEditPage(RenderDevice* dev, WindowInstance& win, State& st, float a
                 }
                 if (false) { }  // 让下面结构不动，待定态跳过原按钮条
             } else {
-            Rect bar[7];
-            wiGizBarRectsBox(h, amn, amx, s, bar);
-            // 上排 4：复制 / 删除 / 编辑 / 多选；下排 3：移动 / 旋转 / 进入（PNG 图标 + 右侧文字）
+            Rect bar[8];
+            const bool isSandbox = (S.kind == 3 && S.tpl == wctl::CTL_SANDBOX);
+            wiGizBarRectsBox(h, amn, amx, s, bar, isSandbox);
+            // 上排 4：复制 / 删除 / 编辑 / 多选；下排：移动 / 旋转 / 进入（沙盘多一枚「锁」挨着移动）（PNG 图标 + 右侧文字）
             const WIGizBtnDef* bd = wiGizBtnDefs();
             // 「进入」只对容器型（滚轮容器/沙盘）或有子元素的元素显示；进不去的（叶子/分割线）整枚不画。
             bool canEnter = wiLayerCanEnter(st, S) && S.id != wiEditRootId(st);
-            for (int i = 0; i < 7; i++) {
+            for (int i = 0; i < 8; i++) {
                 if (i == 6 && !canEnter) continue;   // 进不去 → 不显示「进入」钮
+                if (i == 7 && !isSandbox) continue;  // 只有沙盘显示「锁」钮
                 const Rect& r = bar[i];
-                const bool on = ((i == 3) && st.wiMulti) || (i == 6);
+                const bool on = ((i == 3) && st.wiMulti) || (i == 6) || (i == 7 && st.wiSandboxLock);
                 const Color tb = currentColors().devOverlayBg;     // 底色 = 主题叠加层底（半透压住画面）
                 drawRoundedRect(dev, r,
                                 Color(tb.r, tb.g, tb.b, (on ? 0.72f : 0.62f) * alpha), 5.0f * s);
@@ -513,4 +646,5 @@ void renderWIEditPage(RenderDevice* dev, WindowInstance& win, State& st, float a
 
 } // namespace modpage
 } // namespace ui
+
 

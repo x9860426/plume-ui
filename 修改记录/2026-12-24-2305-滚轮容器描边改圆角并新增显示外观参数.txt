@@ -1,0 +1,8 @@
+2026-12-24-2305-滚轮容器描边改圆角并新增显示外观参数.txt
+
+同步 Vastbox：
+- CtlParams.h P_SB_SHOW=145（0 底+描边 / 1 仅描边 / 2 仅底 / 3 都隐藏）；ControlMeta_Lua 桥接 "sb_show"；
+  assets\ui\controls\controls.lua（及 0-Release 副本）scrollbox 加「显示」下拉。
+- WinControls.h CtlSpec.sbShow；ModPage_Tpl_LayerDraw.cpp 传入。
+- ControlDraw_Bodies.cpp b17：按 sbShow 开关底/描边；描边改 drawRoundedBorder(..., rad3) 圆角描边。
+验证：Plume-UI+ EXIT=0（Plume-UI.exe）。未肉眼验收。

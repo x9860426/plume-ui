@@ -305,6 +305,23 @@ constexpr const char* kStateFile = "engine/ui_state/mod_page.state";
 
 constexpr float kChipDragSlop = 6.0f;   // 标签拖拽阈值（×scale；小于它算点击，不算拖）
 
+// ---- 滚轮容器（CTL_SCROLLBOX）：编辑器「模拟滚动」模型（2026-12-25 重写，见 ScrollContainerCanvas.cpp）----
+// 每个容器存一份滚动偏移（世界单位，按容器元素 id）：拖滚动条/点轨道 = 改它 = 滚动内容（与运行时一致）。
+struct WiScrollSim { int id = -1; float ox = 0.0f, oy = 0.0f; };
+// ---- 沙盘元素（CTL_SANDBOX）主画板预览「画面平移」（2026-12-25，见 SoloSandboxCanvas.cpp）----
+// 拖动沙盘 = 移沙盘里面的画面（网格 + 子元素整体平移），不动元素位置；元素位置走下方【移动】钮。
+// 偏移存世界单位（与 res 同口径），只影响编辑器 State，不写进存档、不进页面数据。
+struct WiSandboxView { int id = -1; float ox = 0.0f, oy = 0.0f; };
+// 每帧布局解算末尾由 wiScrollSync 重建（绘制 / 命中 / 滚动条共用这一份，不另算）：
+struct WiScrollGeo {
+    int   id = -1;
+    Rect  box;                       // 可视框 = 容器自身矩形（世界坐标，未滚）
+    Rect  content;                   // 内容范围（世界坐标，未滚）= box ∪ 后代包围（沿滚动方向单向）
+    float ox = 0.0f, oy = 0.0f;      // 当前模拟偏移（已 clamp 到 [0,max]）
+    float maxOx = 0.0f, maxOy = 0.0f;
+    int   dir = 0;                   // 0 竖 / 1 横 / 2 双向
+};
+
 // ---- 类型（含 State）与模板 ----
 struct State {
     float w[kRegionCount]   = { 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };  // 宽度权重
@@ -495,6 +512,9 @@ struct State {
         // 矢量：圆角是否随尺寸放大（默认关）。关着的时候圆角半径取下面这套固化值，
         // 元素拉大只变长、不变圆（用户口径 2026-12-05）。
         bool  vradFollow = false;
+        int   vmode = -1;              // 矢量圆润方式：0 跟随系统（派发）/ 1 自定义（四角各自 px）/ 2 跟随放大；-1 旧档推断
+        bool  vstrokeOn = false;       // 矢量描边开关
+        bool  vstrokeWidthSys = true;  // 矢量描边宽：true 跟随系统边框宽（-1）/ false 自定义 strokeW
         float vradPx[4] = { -1.0f, -1.0f, -1.0f, -1.0f };   // 固化半径（设计像素，四角序；-1 = 未固化）
 
         int   vsides = 6;                  // 矢量多边形：边数 5..64（5 = 最少边，往上越来越接近圆）
@@ -560,7 +580,7 @@ struct State {
 
     // ---- 调节模式（按下画板元素进入）：蓝框围 UI 大小 + 八个 + 手柄 + 移动/旋转 ----
     int   wiGizSel = -1;                   // 处于调节模式的元素（-1 = 没进）
-    int   wiGiz = 0;                       // 正在拖：1 移动 2 拉伸 3 旋转 4 拖缝 5 集体缩放 6 集体旋转
+    int   wiGiz = 0;                       // 正在拖：1 移动 2 拉伸 3 旋转 4 拖缝 5 集体缩放 6 集体旋转 7 沙盘画面平移
     int   wiGizH = -1;                     // 拉伸手柄序号（0..7：四角 + 四边中点）
     Vec2  wiGizPress;                      // 按下时鼠标屏幕坐标
     Vec2  wiGizPressW;                     // 按下时鼠标世界坐标
@@ -604,6 +624,16 @@ struct State {
     double wiSnapT = -1.0;                 // 上一次压栈时刻（秒）
     // 中键平移画布：已由系统派发（WindowManager），页面侧不再持有状态
     int   wiSelSyncId = -1;                // 画板选中 ↔ 层级行选中的上一次同步 id（双向同步用）
+    // ---- 滚轮容器模拟滚动 / 沙盘画面平移（2026-12-25 移植自主引擎同步）----
+    std::vector<WiScrollSim> wiScrollSim;      // 按容器 id 存（换页由 wiScrollResetSim 清）
+    std::vector<WiSandboxView> wiSandboxViews; // 沙盘元素画面平移偏移（按元素 id 存；换页由 wiSandboxViewReset 清）
+    bool wiSandboxLock = false;                 // 沙盘按钮条「锁」：true = 拖沙盘本体正常移动元素（不再平移里面画面）
+    std::vector<WiScrollGeo> wiScrollGeos;     // 每帧重建（wiScrollSync）
+    int   wiSbDrag = 0;                        // 0 没在拖 / 1 竖条 / 2 横条
+    int   wiSbOwnerId = -1;                    // 正在拖的滚动条属于哪个容器
+    float wiSbGrab = 0.0f;                     // 按下点相对滑块起点的偏移（屏幕像素）
+    Rect  wiSbTrack;                           // 按下瞬间的轨道矩形（拖动期间不变）
+    Vec2  wiSbThumbSz;                         // 按下瞬间的滑块尺寸
 
     // ---- 【交互】模板选择面板（右中【交互】拉出，8 张卡片）----
     bool  wiIntOpen = false;
@@ -793,6 +823,7 @@ void visitLayer(State::WILayer& L, V& v) {
     }
     // 圆角是否随放大 + 关闭跟随后固化的半径（稀疏串，绝对长度；缺字段 = 关 + 未固化）
     v("vradFollow", L.vradFollow);
+        v("vmode", L.vmode); v("vstrokeOn", L.vstrokeOn); v("vstrokeWidthSys", L.vstrokeWidthSys);
     {
         std::string rs = wi::radText(L.vradPx, wi::kCornerRectCount);
         if (v.has("vradPx")) v("vradPx", rs);

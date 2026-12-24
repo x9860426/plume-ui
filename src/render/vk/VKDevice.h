@@ -38,6 +38,9 @@ public:
     void resetScissorRect() override;
     void pushScissorRect(int x, int y, int w, int h) override;
     void popScissorRect() override;
+    // 圆角裁剪（SDF 圆角矩形内才画；逻辑坐标 + 像素半径；push 常量随每条命令快照）
+    void setRoundClip(float x, float y, float w, float h, float radius) override;
+    void clearRoundClip() override;
 
     uint32_t createTexture(int w, int h, const uint8_t* rgba) override;
     void destroyTexture(uint32_t id) override;
@@ -229,6 +232,8 @@ private:
     float                aaOn_ = 1.0f;   // SDF 软边 AA（1=开 0=硬边）
     float                aaStr_ = 1.0f;  // 矢量图软边强度倍数（uAAOn 实际下发值）
     float                sdfRot_ = 0.0f; // SDF 图元整体旋转角（度）
+    // 圆角裁剪状态（逻辑坐标 + 半径；rClipR_<=0 = 不裁；随每条 VKCmd 快照）
+    float                rClipX_ = 0, rClipY_ = 0, rClipW_ = 0, rClipH_ = 0, rClipR_ = 0;
     // 全屏 FSAA 开关/强度：只有 GL 后端真正消费，但接口 inline 实现在本头里无条件存在
     bool                 fsaaOn_ = false;
     float                fsaaStr_ = 0.0f;

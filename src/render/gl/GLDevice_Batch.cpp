@@ -39,6 +39,10 @@ void GLDevice::flushBatch() {
         c.tex = batchTex_; c.textured = (batchTex_ != 0) ? 1 : 0;
         c.sdfMode = 0;
         c.rw = (float)tw_; c.rh = (float)th_;   // NDC 基准=渲染目标逻辑尺寸
+        c.clipOn = rClipOn_ ? 1 : 0;            // 圆角裁剪状态快照（批级 uniform，回放侧原样下发）
+        if (c.clipOn) {
+            c.clx = rClipX_; c.cly = rClipY_; c.clw = rClipW_; c.clh = rClipH_; c.clr = rClipR_;
+        }
         rec_->cmds.push_back(c);
         glTraceR("DRAW tex=%u icnt=%zu vcrc=%08x icrc=%08x sdf=0",
                  batchTex_, batchI_.size(),
@@ -61,6 +65,11 @@ void GLDevice::flushBatch() {
     glUniform1f(locTexAAStr_, aaTexStr_);                  // 图片软边强度
     glUniform1f(locFontAAStr_, aaFontStr_);                // 字体软边强度
     glUniform1f(locAAOn_, aaOn_ ? aaStr_ : 0.0f);          // 矢量图软边强度（关=0 → 硬边）
+    glUniform1i(locClipOn_, rClipOn_ ? 1 : 0);             // 圆角裁剪（批级状态）
+    if (rClipOn_) {
+        glUniform4f(locClipRect_, rClipX_, rClipY_, rClipW_, rClipH_);
+        glUniform1f(locClipRadius_, rClipR_);
+    }
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glBufferData(GL_ARRAY_BUFFER, batchV_.size() * sizeof(Vertex),
@@ -145,6 +154,10 @@ void GLDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
         c.rbr = sdfRadiusBR_; c.rbl = sdfRadiusBL_;
         c.thk = sdfThickness_;
         c.rot = sdfRot_;
+        c.clipOn = rClipOn_ ? 1 : 0;            // 圆角裁剪状态快照（SDF 绘制同样吃裁剪）
+        if (c.clipOn) {
+            c.clx = rClipX_; c.cly = rClipY_; c.clw = rClipW_; c.clh = rClipH_; c.clr = rClipR_;
+        }
 
         // 倾斜页面：页面坐标 SDF 状态随 Draw 命令快照（回放线程原样下发）
         c.pageOn = pageTransformOn() ? 1 : 0;
@@ -183,6 +196,11 @@ void GLDevice::drawTrianglesRaw(const Vertex* verts, int vcount,
         glUniform3f(locPageInv0_, m[0], m[1], m[2]);
         glUniform3f(locPageInv1_, m[3], m[4], m[5]);
         glUniform3f(locPageInv2_, m[6], m[7], m[8]);
+    }
+    if (locClipOn_ >= 0) glUniform1i(locClipOn_, rClipOn_ ? 1 : 0);
+    if (rClipOn_) {
+        glUniform4f(locClipRect_, rClipX_, rClipY_, rClipW_, rClipH_);
+        glUniform1f(locClipRadius_, rClipR_);
     }
 
     glBindVertexArray(vao_);
@@ -379,6 +397,12 @@ void GLDevice::replay(const FramePacket& p) {
                 glUniform3f(locPageInv0_, c.pInv[0], c.pInv[1], c.pInv[2]);
                 glUniform3f(locPageInv1_, c.pInv[3], c.pInv[4], c.pInv[5]);
                 glUniform3f(locPageInv2_, c.pInv[6], c.pInv[7], c.pInv[8]);
+            }
+            // 圆角裁剪（逐命令快照，与录制侧同值）
+            if (locClipOn_ >= 0) glUniform1i(locClipOn_, c.clipOn ? 1 : 0);
+            if (c.clipOn) {
+                glUniform4f(locClipRect_, c.clx, c.cly, c.clw, c.clh);
+                glUniform1f(locClipRadius_, c.clr);
             }
             glBindVertexArray(vao_);
             glBindBuffer(GL_ARRAY_BUFFER, vbo_);

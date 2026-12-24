@@ -95,6 +95,7 @@ RegionHandle RegionSystem::begin(RenderDevice* dev, WindowInstance& win, const R
     r->axis = req.axis;
     r->barThick = req.barThick;      // 区域级厚度覆盖（0 = 跟随模板）
     r->hideBar = req.hideBar;        // 不画条（仍可滚；不留轨，内容区不被裁窄）
+    r->noInput = req.noInput;        // 只做裁剪的辅助区域：不参与触摸区域拦截
     r->frameStamp = frame_;
     r->active = true;
     // 视口 = 窗口位置 + 相对偏移（屏幕绝对坐标）
@@ -145,6 +146,9 @@ RegionHandle RegionSystem::begin(RenderDevice* dev, WindowInstance& win, const R
         if (clipH < 1.0f) clipH = 1.0f;
         dev->pushScissorRect((int)h.clipX, (int)h.clipY, (int)clipW, (int)clipH);
     }
+    // 嵌套区域：记下 begin 时正开着的上一层区域（外层滚轮容器）→ 滚动条 / 命中都裁在祖先可视区里
+    r->parentSeq = openSeq_.empty() ? -1 : openSeq_.back();
+    openSeq_.push_back(r->seq);
     return h;
 }
 
@@ -152,6 +156,9 @@ void RegionSystem::end(RenderDevice* dev, const RegionHandle& h, float contentMa
     if (!h.valid || !dev) return;
     // 系统恢复裁剪（恢复到外层窗口级，而非完全禁用）
     dev->popScissorRect();
+    // 嵌套：begin/end 配对弹出（容错：不是栈顶也按值删，防中间某层早退把栈搞歪）
+    if (!openSeq_.empty() && openSeq_.back() == h.regionSeq) openSeq_.pop_back();
+    else openSeq_.erase(std::remove(openSeq_.begin(), openSeq_.end(), h.regionSeq), openSeq_.end());
 
     RegionState* r = nullptr;
     for (auto& reg : regions_) {
@@ -323,7 +330,7 @@ bool RegionSystem::handleWheel(WindowInstance& win, const Vec2& m, float delta, 
         RegionState& r = regions_[i];
         if (r.winId != win.id || !r.active) continue;
         if (r.tabId != win.tabSel) continue;      // 标签未激活 → 整组不响应（规范3.5）
-        if (!r.view.contains(m)) continue;
+        if (!pointInRegionView(r, m)) continue;   // 嵌套区域：要落在外层可视区里才算（外层滚出去的隐藏部分不吃滚轮）
         if (r.axis == 1) {
             float maxScroll = r.contentH - r.view.size.x;
             if (maxScroll <= 0) continue;         // 无滚动容器 → 不消费，允许穿透
@@ -362,6 +369,7 @@ bool RegionSystem::handlePress(WindowInstance& win, const Vec2& m) {
         if (r.winId != win.id || !r.active) continue;
         if (!r.hasScrollbar && !r.hasXBar) continue;
         if (r.tabId != win.tabSel) continue;
+        if (!pointInRegionView(r, m)) continue;   // 嵌套区域：被外层滚出可视区的条不接按下
 
         // 主轴纵向但带底部横条：先判横条（贴底，带上下宽容度）
         if (r.axis == 0 && r.hasXBar) {
@@ -508,6 +516,8 @@ void RegionSystem::updateHover(WindowInstance& win, const Vec2& m) {
             continue;
         }
         if (r.tabId != win.tabSel) { r.hoverScrollbar = false; r.hoverScrollbarX = false; r.hoverBtn = 0; continue; }
+        // 嵌套区域：被外层滚出可视区的那部分条不 hover（看起来没画就不该亮）
+        if (!pointInRegionView(r, m)) { r.hoverScrollbar = false; r.hoverScrollbarX = false; r.hoverBtn = 0; continue; }
         // 附加底部横条（axis=0）
         if (r.axis == 0 && r.hasXBar) {
             float pad = kHorizBarPad * g_uiCtx.scale;
@@ -559,12 +569,39 @@ float RegionSystem::getContentW(int winId, const char* id) const {
     return r ? r->contentW : 0.0f;
 }
 
+// 嵌套区域的可见范围 = r.view ∩ 祖先链每一层的 view（外层滚出可视区 → 内层这部分不算「看得见」）
+Rect RegionSystem::nestedVisibleClip(const RegionState& r) const {
+    Rect c = r.view;
+    int ps = r.parentSeq;
+    for (int g = 0; ps >= 0 && g < 16; g++) {
+        const RegionState* o = nullptr;
+        for (const auto& x : regions_) if (x.winId == r.winId && x.seq == ps) { o = &x; break; }
+        if (!o) break;
+        const float x0 = std::max(c.pos.x, o->view.pos.x);
+        const float y0 = std::max(c.pos.y, o->view.pos.y);
+        const float x1 = std::min(c.pos.x + c.size.x, o->view.pos.x + o->view.size.x);
+        const float y1 = std::min(c.pos.y + c.size.y, o->view.pos.y + o->view.size.y);
+        c = Rect(Vec2(x0, y0), Vec2(std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)));
+        ps = o->parentSeq;
+    }
+    return c;
+}
+
+bool RegionSystem::pointInRegionView(const RegionState& r, const Vec2& m) const {
+    if (!r.view.contains(m)) return false;
+    const Rect c = nestedVisibleClip(r);
+    return c.size.x > 0.0f && c.size.y > 0.0f && c.contains(m);
+}
+
 // 点落在哪个激活区域内（系统派发的「容器内部 / 外围空白」唯一判据）
+//   从后往前找（后申请的区域在上层 = 嵌套容器内层先命中）；嵌套区域要落在外层可视区里才算
 const char* RegionSystem::regionIdAt(int winId, const Vec2& m) const {
-    for (const auto& r : regions_) {
+    for (int i = (int)regions_.size() - 1; i >= 0; i--) {
+        const RegionState& r = regions_[(size_t)i];
         if (r.winId != winId || !r.active) continue;
+        if (r.noInput) continue;                 // 只做裁剪的辅助区域不接触摸（否则编辑器里按下被当成滚内容）
         if (r.view.size.x <= 0.0f || r.view.size.y <= 0.0f) continue;
-        if (r.view.contains(m)) return r.id.c_str();
+        if (pointInRegionView(r, m)) return r.id.c_str();
     }
     return nullptr;
 }
@@ -624,11 +661,16 @@ void RegionSystem::renderScrollbars(RenderDevice* dev, WindowInstance& win, floa
     for (auto& r : regions_) {
         if (r.winId != win.id || !r.active || (!r.hasScrollbar && !r.hasXBar)) continue;
         if (r.tabId != win.tabSel) continue;
-        // 裁剪矩形 = r.view ∩ winRect（无重叠则跳过本区域，绝不越窗）
+        // 裁剪矩形 = r.view ∩ 祖先区域可视区（嵌套容器：内层条不溢出外层容器）∩ winRect（无重叠则跳过，绝不越窗）
         float cx0 = std::max(r.view.pos.x, winRect.pos.x);
         float cy0 = std::max(r.view.pos.y, winRect.pos.y);
         float cx1 = std::min(r.view.pos.x + r.view.size.x, winRect.pos.x + winRect.size.x);
         float cy1 = std::min(r.view.pos.y + r.view.size.y, winRect.pos.y + winRect.size.y);
+        if (r.parentSeq >= 0) {
+            const Rect nv = nestedVisibleClip(r);
+            cx0 = std::max(cx0, nv.pos.x); cy0 = std::max(cy0, nv.pos.y);
+            cx1 = std::min(cx1, nv.pos.x + nv.size.x); cy1 = std::min(cy1, nv.pos.y + nv.size.y);
+        }
         if (cx1 <= cx0 || cy1 <= cy0) continue;
         dev->pushScissorRect((int)cx0, (int)cy0, (int)(cx1 - cx0), (int)(cy1 - cy0));
         // 附加底部横条（axis=0）：与横向主轴同一套「细轨 + 滑块」画法
@@ -685,6 +727,7 @@ void RegionSystem::endFrame() {
         if (r.frameStamp != frame_) r.active = false;
         if (!r.active) r.hoverScrollbar = false;
     }
+    openSeq_.clear();   // 帧级防御：begin/end 没配平也不能把「当前开着谁」带到下一帧
     frame_++;
 }
 

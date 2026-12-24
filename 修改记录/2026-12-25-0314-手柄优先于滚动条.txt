@@ -1,0 +1,10 @@
+一句话：布局页八拉伸手柄（多选 ≥2 = 组手柄/旋转柄）优先于滚动条命中——选中滚轮容器时右中/下中手柄拖 = 调大小，不再被滚动条吃走；与主引擎 Vastbox 同步
+
+原因：用户口径「滚轮容器调节发现右边上下中间调整大小成滑动滚轮」→ 只看结果直接改
+
+改动：
+- src/ui/win/ModPage_Tpl_Edit.cpp：新增 `wiEditHandlePress(st, win, m)`（只判手柄：组手柄 wiGroupHandleHit/wiGroupGizBegin；单块 8 手柄 ±8×scale → 分割线/折叠框架拦截 → wiGizBegin(kind=2,i)；没命中不改状态，与主引擎同内容）
+- src/ui/win/WinHandlers_ModPage.h：声明 wiEditHandlePress
+- src/ui/win/ModPage_Interact_Click.cpp：wiEditClickStage 与 clickWiBoard 在 wiScrollBarPress 之前加 wiEditHandlePress 命中；滚动条仍先于元素本体/按钮条
+
+验证：Release 零错误零警告；check_rules PASS。未肉眼验收。

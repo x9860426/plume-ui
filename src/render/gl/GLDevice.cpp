@@ -77,9 +77,21 @@ uniform vec3 uPageInv0;
 uniform vec3 uPageInv1;
 uniform vec3 uPageInv2;
 
+// 圆角裁剪（圆润容器裁子元素）：uClipOn=1 时只有 uClipRect 的圆角矩形内才画（覆盖率乘 alpha，弧线 AA）
+uniform int   uClipOn = 0;
+uniform vec4  uClipRect = vec4(0.0);   // x, y, w, h（逻辑坐标）
+uniform float uClipRadius = 0.0;
+
 )" GL_UI_SDF_TEXT R"(
 
 void main(){
+    float clipA = 1.0;
+    if (uClipOn == 1) {
+        vec2 cc = uClipRect.xy + uClipRect.zw * 0.5;
+        float cd = sdfRoundedBox4(vPos - cc, uClipRect.zw * 0.5,
+                                  uClipRadius, uClipRadius, uClipRadius, uClipRadius);
+        clipA = clamp(0.5 - cd, 0.0, 1.0);
+    }
     if (uSDFMode == 0) {
         vec4 tex = texture(uTex, vUV);
         if (uSdfTex == 1) {
@@ -234,6 +246,7 @@ void main(){
             frag = vec4(vColor.rgb, vColor.a * alpha);
         }
     }
+    frag.a *= clipA;   // 圆角裁剪：圆角矩形外的片元 alpha 归零（边缘按 SDF 覆盖率软边）
 }
 )";
 GLDevice::GLDevice() = default;
@@ -343,6 +356,9 @@ bool GLDevice::compileShaders() {
     locPageInv0_   = glGetUniformLocation(program_, "uPageInv0");
     locPageInv1_   = glGetUniformLocation(program_, "uPageInv1");
     locPageInv2_   = glGetUniformLocation(program_, "uPageInv2");
+    locClipOn_     = glGetUniformLocation(program_, "uClipOn");
+    locClipRect_   = glGetUniformLocation(program_, "uClipRect");
+    locClipRadius_ = glGetUniformLocation(program_, "uClipRadius");
     return true;
 }
 
@@ -435,6 +451,7 @@ void GLDevice::resize(int w, int h) { w_ = w; h_ = h; }
 void GLDevice::beginFrame() {
     if (!ready_) return;
     flushBatch();                     // 帧级防御：上帧残留批不得跨帧（上帧 endFrame 已收尾，此处兜底）
+    rClipOn_ = false;                 // 圆角裁剪帧首复位（调用方漏 clear 也不跨帧残留）
     ensureOffscreenMSAA();            // 离屏目标按需重建（尺寸变化时）
     if (msaaFbo_) glBindFramebuffer(GL_FRAMEBUFFER, msaaFbo_);
     if (rec_) {                       // 录制模式：清屏/视口复位命令化（回放线程执行）
@@ -537,6 +554,26 @@ void GLDevice::setScissorRect(int x, int y, int w, int h) {
     glEnable(GL_SCISSOR_TEST);
     glScissor(px, py, pw, ph);
     glTrace("SCIS %d %d %d %d", px, py, pw, ph);
+}
+
+// ---- 圆角裁剪（SDF 圆角矩形内才画；片元着色器乘覆盖率）----
+// 状态是批级 uniform（与 uSdfKind 同性质）：换状态必须先拆批，否则已累积批会用新状态画。
+// 录制模式下状态随每条 Draw 命令快照进帧包（回放侧原样下发 uniform），两路径逐位一致。
+void GLDevice::setRoundClip(float x, float y, float w, float h, float radius) {
+    const bool on = (radius > 0.0f && w > 0.0f && h > 0.0f);
+    const float rr = std::max(0.0f, radius);
+    if (rClipOn_ == on && (!on || (rClipX_ == x && rClipY_ == y && rClipW_ == w &&
+                                   rClipH_ == h && rClipR_ == rr)))
+        return;                       // 状态没变：不拆批
+    flushBatch();
+    rClipOn_ = on;
+    rClipX_ = x; rClipY_ = y; rClipW_ = w; rClipH_ = h; rClipR_ = rr;
+}
+
+void GLDevice::clearRoundClip() {
+    if (!rClipOn_) return;
+    flushBatch();
+    rClipOn_ = false;
 }
 
 void GLDevice::resetScissorRect() {

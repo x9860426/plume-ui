@@ -47,6 +47,9 @@ struct SandboxRequest {
     // 每档滚轮倍率（追加字段，只能加在末尾）：0 = 用系统默认 kDefaultWheelZoomStep。
     // 想要更细腻/更粗暴的缩放节奏在这里声明，不要改 handleWheel 里的常量。
     float wheelZoomStep = 0.0f;
+    // 自由平移（追加字段，只能加在末尾）：不按世界边钳 pan、缩到全貌也不强制居中。
+    //   沙盘内嵌编辑画布用 —— 用户口径 2026-12-25：滑动就能平移沙盘视图，不被世界边夹住。
+    bool  panFree = false;
 };
 
 struct SandboxHandle {
@@ -91,6 +94,7 @@ struct SandboxState {
     bool  wheelZoomOn = true;                        // false = 滚轮不缩放（退化为平移）
     float wheelZoomStep = kDefaultWheelZoomStep;     // 每档倍率
     Rect board;                    // 显示区白底（世界坐标）；size 0 = 不单独铺
+    bool panFree = false;          // 自由平移：不钳 pan、全貌不强制居中（见 SandboxRequest::panFree）
     bool panning = false;
     Vec2 panDragOff;
     bool hover = false;
@@ -130,6 +134,10 @@ public:
     bool fitWorld(WindowInstance& win, const char* id, float padPct = 0.92f);
     // 把世界 (0,0) 放回视口中心（不动倍率）。布局/窗口变化后由调用方逐帧对齐用。
     bool centerWorldView(WindowInstance& win, const char* id);
+    // 把**世界某一点**放到视口中心（不动倍率、不改缩放）：
+    //   滚轮容器内嵌编辑拖容器自己的滚动条用 —— 只把视图沿内容范围挪，不重排、不缩放。
+    //   centerWorldView 钉的是原点，容器画布不在原点用它就会被拽走，别混用。
+    bool centerWorldPoint(WindowInstance& win, const char* id, const Vec2& worldCenter);
 
     void endFrame();
     void removeWindow(int winId);

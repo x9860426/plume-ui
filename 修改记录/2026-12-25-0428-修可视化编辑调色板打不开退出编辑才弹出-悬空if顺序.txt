@@ -1,0 +1,20 @@
+一句话：修 Plume-UI+ 可视化编辑页调色板「点了打不开、退出编辑才突然弹出来」——ModPage_Interact.cpp 的 updateModPage 里「面板关闭时关调色板」的 if 块被错插在 `if (open && wantColorPicker)` 与它的函数体之间，把 modPageOpenColorPicker 劫持成悬空 if 的 else 分支
+
+原因：Plume src/ui/win/ModPage_Interact.cpp 的 updateModPage 写成：
+    if (st.elemProp.open && st.elemProp.wantColorPicker)
+    if (!st.elemProp.open && !st.wiTextQuick) { ...closeWindow(color_picker)... }
+        modPageOpenColorPicker(win, st);
+C++ 里第二个 if 成了第一个 if 的语句体、modPageOpenColorPicker 变成无条件执行：
+  · 面板开着（open=true）点颜色行 → wantColorPicker=true，但外层 if 体是「!open」的 if，直接跳过 → 调色板不打开；wantColorPicker 一直留 true；
+  · 关掉属性面板/退出编辑（open=false, wiTextQuick=false）→ 外层 if 条件（open && want）不成立，语句不执行；落到下一句无条件 modPageOpenColorPicker → 调色板突然弹出。
+（Vastbox 同文件顺序正确：先 modPageOpenColorPicker 再关窗块。）
+
+改动（F:\0-Plume-UI\Plume-UI+\src\ui\win\ModPage_Interact.cpp，仅 Plume；Vastbox 无需改）：
+- updateModPage 恢复为与 Vastbox 一致：
+    if (st.elemProp.open && st.elemProp.wantColorPicker)
+        modPageOpenColorPicker(win, st);
+    if (!st.elemProp.open && !st.wiTextQuick) { ...关闭绑在面板上的 color_picker... }
+- 逐行对齐检查（ModPage_Interact.cpp 去掉 editOpen/ModEdit 差异后与 Vastbox 一致，仅注释文字不同）。
+
+验证：Plume-UI+ Release 重编链接成功（Plume-UI.exe 04:27 更新），零错误零警告；check_rules 违规 0 条 PASS；冒烟启动 5 秒存活。
+未肉眼验收（需重开 Plume-UI 后在可视化编辑里点颜色行：调色板应立即弹出并能取色回写；关掉属性面板时调色板随之关闭；退出编辑不再凭空弹调色板）。
